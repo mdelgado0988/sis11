@@ -1354,13 +1354,14 @@
   const [newClaimPolicyPage, setNewClaimPolicyPage] = React.useState(1);
   const [newClaimPolicyTotal, setNewClaimPolicyTotal] = React.useState(0);
   const [newClaimFilters, setNewClaimFilters] = React.useState({
-    code: '', holderId: null, insuredId: null, lob: '', product: '', dates: null
+    code: '', holderId: null, insuredId: null, operatorId: null, lob: '', product: '', dates: null
   });
   const newClaimCodeInput = React.useRef(null);
-  const [newClaimContactOptions, setNewClaimContactOptions] = React.useState({ holder: [], insured: [] });
-  const [newClaimContactLoading, setNewClaimContactLoading] = React.useState({ holder: false, insured: false });
-  const newClaimContactTimers = React.useRef({ holder: null, insured: null });
-  const newClaimContactRequests = React.useRef({ holder: 0, insured: 0 });
+  const [newClaimContactOptions, setNewClaimContactOptions] = React.useState({ holder: [], insured: [], operator: [] });
+  const [newClaimContactLoading, setNewClaimContactLoading] = React.useState({ holder: false, insured: false, operator: false });
+  const newClaimContactTimers = React.useRef({ holder: null, insured: null, operator: null });
+  const newClaimContactRequests = React.useRef({ holder: 0, insured: 0, operator: 0 });
+  const newClaimOperatorRel = React.useRef({ promise: null, id: 0 });
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState('');
   const [valuationWarning, setValuationWarning] = React.useState('');
@@ -1793,11 +1794,7 @@
     if (isPerson === 0) return String(contact.surname2 || '').trim();
     return personName(contact);
   };
-  const policyContactNames = (policy) => {
-    const contacts = [];
-    (Array.isArray(policy && policy.Insureds) ? policy.Insureds : []).forEach((insured) => {
-      contacts.push(insured && (insured.Contact || insured.contact || insured));
-    });
+  const joinContactNames = (contacts, separator) => {
     const seenContacts = new Set();
     return contacts.reduce((names, contact) => {
       const name = policyClientName(contact);
@@ -1808,7 +1805,43 @@
       seenContacts.add(key);
       names.push(name);
       return names;
-    }, []).join(' ');
+    }, []).join(separator);
+  };
+  const policyContactNames = (policy) => {
+    const contacts = [];
+    (Array.isArray(policy && policy.Insureds) ? policy.Insureds : []).forEach((insured) => {
+      contacts.push(insured && (insured.Contact || insured.contact || insured));
+    });
+    return joinContactNames(contacts, ' ');
+  };
+  // Operado Por = the added insured (role 1) whose relationship is the catalog row "Operado Por".
+  const isOperatedInsured = (insured, operatorRelId) => operatorRelId > 0
+    && Number(insured && insured.role) === 1 && Number(insured && insured.relationship) === operatorRelId;
+  const policyInsuredLineNames = (policy, operatorRelId, operated) => {
+    const contacts = [];
+    (Array.isArray(policy && policy.Insureds) ? policy.Insureds : []).forEach((insured) => {
+      if (isOperatedInsured(insured, operatorRelId) === operated) {
+        contacts.push(insured && (insured.Contact || insured.contact || insured));
+      }
+    });
+    return joinContactNames(contacts, ', ');
+  };
+  const loadOperatorRelationId = () => {
+    const cache = newClaimOperatorRel.current;
+    if (cache.promise) return cache.promise;
+    cache.promise = exe('LoadEntities', {
+      entity: 'RelationshipCatalog', fields: 'id,name',
+      filter: "name = 'Operado Por' AND principalType = 'MAIN'", noTracking: true
+    }).then((result) => {
+      const rows = responseRows(result, 'las relaciones');
+      const id = Number(rows[0] && rows[0].id);
+      cache.id = Number.isSafeInteger(id) && id > 0 ? id : 0;
+      return cache.id;
+    }).catch(() => {
+      cache.promise = null;
+      return 0;
+    });
+    return cache.promise;
   };
   const policyContactSearchText = (policy) => {
     const contacts = [];
@@ -1917,14 +1950,16 @@
     newClaimCodeInput.current = null;
     newClaimContactRequests.current.holder += 1;
     newClaimContactRequests.current.insured += 1;
+    newClaimContactRequests.current.operator += 1;
     newClaimProductRequest.current += 1;
-    setNewClaimContactOptions({ holder: [], insured: [] });
-    setNewClaimContactLoading({ holder: false, insured: false });
+    setNewClaimContactOptions({ holder: [], insured: [], operator: [] });
+    setNewClaimContactLoading({ holder: false, insured: false, operator: false });
     setNewClaimProductOptions([]);
     setNewClaimProductLoading(false);
-    setNewClaimFilters((current) => Object.assign({}, current, { holderId: null, insuredId: null, product: '' }));
+    setNewClaimFilters((current) => Object.assign({}, current, { holderId: null, insuredId: null, operatorId: null, product: '' }));
     setNewClaimSelectedPolicy(null);
     setNewClaimModalOpen(true);
+    loadOperatorRelationId();
     if (preservedLob) loadNewClaimProducts(preservedLob);
     if (!newClaimLobOptions.length) {
       exe('LoadEntities', {
@@ -1945,13 +1980,15 @@
       ? newClaimFilters.code : newClaimCodeInput.current);
     const holderId = Number(newClaimFilters.holderId);
     const insuredId = Number(newClaimFilters.insuredId);
+    const operatorId = Number(newClaimFilters.operatorId);
     const lob = policySearchText(newClaimFilters.lob);
     const product = policySearchText(newClaimFilters.product);
     const dates = newClaimFilters.dates || [];
     const from = policySearchDate(dates[0]);
     const to = policySearchDate(dates[1]);
     if (!code && !(Number.isSafeInteger(holderId) && holderId > 0)
-      && !(Number.isSafeInteger(insuredId) && insuredId > 0) && !lob && !product && !from && !to) {
+      && !(Number.isSafeInteger(insuredId) && insuredId > 0)
+      && !(Number.isSafeInteger(operatorId) && operatorId > 0) && !lob && !product && !from && !to) {
       setNewClaimError('Indique al menos un criterio de búsqueda.');
       setNewClaimRows([]);
       setNewClaimPolicyPage(1);
@@ -1961,20 +1998,29 @@
     const conditions = ['active = 1'];
     if (code) conditions.push("[code] LIKE N'%" + code.replace(/'/g, "''").replace(/[%_]/g, '[$&]') + "%'");
     if (Number.isSafeInteger(holderId) && holderId > 0) conditions.push('[holderId] = ' + holderId);
-    if (Number.isSafeInteger(insuredId) && insuredId > 0) {
-      conditions.push('id IN (SELECT lifePolicyId FROM Insured WHERE contactId = ' + insuredId + ')');
-    }
     if (lob) conditions.push("[lob] = '" + lob.replace(/'/g, "''") + "'");
     if (product) conditions.push("[productCode] = '" + product.replace(/'/g, "''") + "'");
     if (from) conditions.push("[end] >= '" + from + "T00:00:00Z'");
     if (to) conditions.push("[start] <= '" + to + "T23:59:59Z'");
     setNewClaimLoading(true);
     setNewClaimError('');
-    return exe('RepoLifePolicy', {
-      operation: 'GET',
-      filter: conditions.join(' AND '),
-      include: ['Holder', 'Insureds.Contact', 'Product', 'Lob', 'Branch', 'Coverages'],
-      orderBy: 'id', orderDir: 'DESC', page: page - 1, size: 15
+    return loadOperatorRelationId().then((operatorRelId) => {
+      if (Number.isSafeInteger(insuredId) && insuredId > 0) {
+        conditions.push('id IN (SELECT lifePolicyId FROM Insured WHERE contactId = ' + insuredId
+          + (operatorRelId > 0 ? ' AND NOT (role = 1 AND relationship = ' + operatorRelId + ')' : '') + ')');
+      }
+      if (Number.isSafeInteger(operatorId) && operatorId > 0) {
+        conditions.push(operatorRelId > 0
+          ? 'id IN (SELECT lifePolicyId FROM Insured WHERE contactId = ' + operatorId
+            + ' AND role = 1 AND relationship = ' + operatorRelId + ')'
+          : '1 = 0');
+      }
+      return exe('RepoLifePolicy', {
+        operation: 'GET',
+        filter: conditions.join(' AND '),
+        include: ['Holder', 'Insureds.Contact', 'Product', 'Lob', 'Branch', 'Coverages'],
+        orderBy: 'id', orderDir: 'DESC', page: page - 1, size: 15
+      });
     }).then((result) => {
       if (!mountedRef.current) return;
       const rows = responseRows(result, 'las pólizas');
@@ -1983,7 +2029,9 @@
       setNewClaimPolicyPage(page);
       setNewClaimPolicyTotal(Number.isFinite(total) ? total : filtered.length);
       setNewClaimRows(filtered.map((policy) => Object.assign({}, policy, {
-        __insuredLabel: policyContactNames(policy),
+        __holderLabel: policyClientName(policy && (policy.Holder || policy.holder)),
+        __insuredLabel: policyInsuredLineNames(policy, newClaimOperatorRel.current.id, false),
+        __operatorLabel: policyInsuredLineNames(policy, newClaimOperatorRel.current.id, true),
         __lobLabel: firstValue(policy && policy.Lob && policy.Lob.name, policy && policy.lobName,
           policy && policy.lob),
         __productLabel: firstValue(policy && policy.Product && policy.Product.name,
@@ -9200,6 +9248,8 @@ END CATCH;`;
       .resumen-new-claim-modal .resumen-new-claim-results .ant-table-tbody>tr>td{padding:7px 10px;border-bottom:1px solid #e2e8f0;vertical-align:middle}
       .resumen-new-claim-modal .resumen-new-claim-results .ant-table-tbody>tr:hover>td{background:#f5f9ff}
       .resumen-new-claim-modal .resumen-new-claim-results .ant-pagination{margin:10px 8px}
+      .resumen-new-claim-policy-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 18px;line-height:1.6}
+      .resumen-new-claim-policy-line em{color:#60708a;font-style:normal;font-weight:600}
       .resumen-new-claim-modal .ant-alert{margin-bottom:12px;border-radius:5px}
       .resumen-shell .resumen-stage-control{min-width:0}
       .resumen-shell .resumen-stage-control>.ant-select{width:100%}
@@ -9560,6 +9610,22 @@ END CATCH;`;
                   ? event.target.value : '';
               }} />
           </div>
+          <div className="resumen-new-claim-search-field"><label>Ramo</label>
+            <Select size="small" allowClear showSearch optionFilterProp="label" value={newClaimFilters.lob || undefined}
+              placeholder="Seleccione el ramo" options={newClaimLobOptions}
+              onChange={(value) => {
+                setNewClaimFilters((current) => Object.assign({}, current, { lob: value || '', product: '' }));
+                loadNewClaimProducts(value || '');
+              }} />
+          </div>
+          <div className="resumen-new-claim-search-field"><label>Producto</label>
+            <Select size="small" allowClear showSearch optionFilterProp="label"
+              value={newClaimFilters.product || undefined} loading={newClaimProductLoading}
+              disabled={!newClaimFilters.lob || newClaimProductLoading}
+              placeholder={newClaimFilters.lob ? 'Seleccione el producto' : 'Seleccione primero el ramo'}
+              options={newClaimProductOptions}
+              onChange={(value) => setNewClaimFilters((current) => Object.assign({}, current, { product: value || '' }))} />
+          </div>
           <div className="resumen-new-claim-search-field"><label>Tenedor</label>
             <Select size="small" showSearch allowClear filterOption={false}
               value={newClaimFilters.holderId || undefined} loading={newClaimContactLoading.holder}
@@ -9576,21 +9642,13 @@ END CATCH;`;
               onSearch={(value) => searchNewClaimContacts('insured', value)}
               onChange={(value) => setNewClaimFilters((current) => Object.assign({}, current, { insuredId: value || null }))} />
           </div>
-          <div className="resumen-new-claim-search-field"><label>Ramo</label>
-            <Select size="small" allowClear showSearch optionFilterProp="label" value={newClaimFilters.lob || undefined}
-              placeholder="Seleccione el ramo" options={newClaimLobOptions}
-              onChange={(value) => {
-                setNewClaimFilters((current) => Object.assign({}, current, { lob: value || '', product: '' }));
-                loadNewClaimProducts(value || '');
-              }} />
-          </div>
-          <div className="resumen-new-claim-search-field"><label>Producto</label>
-            <Select size="small" allowClear showSearch optionFilterProp="label"
-              value={newClaimFilters.product || undefined} loading={newClaimProductLoading}
-              disabled={!newClaimFilters.lob || newClaimProductLoading}
-              placeholder={newClaimFilters.lob ? 'Seleccione el producto' : 'Seleccione primero el ramo'}
-              options={newClaimProductOptions}
-              onChange={(value) => setNewClaimFilters((current) => Object.assign({}, current, { product: value || '' }))} />
+          <div className="resumen-new-claim-search-field"><label>Operado Por</label>
+            <Select size="small" showSearch allowClear filterOption={false}
+              value={newClaimFilters.operatorId || undefined} loading={newClaimContactLoading.operator}
+              options={newClaimContactOptions.operator} placeholder="Nombre, ID, identificación o Cobis"
+              notFoundContent={newClaimContactLoading.operator ? 'Buscando...' : 'Escriba al menos 2 caracteres o un ID'}
+              onSearch={(value) => searchNewClaimContacts('operator', value)}
+              onChange={(value) => setNewClaimFilters((current) => Object.assign({}, current, { operatorId: value || null }))} />
           </div>
           <div className="resumen-new-claim-search-field"><label>Vigencia</label>
             <DatePicker.RangePicker size="small" format="DD/MM/YYYY" style={{ width: '100%' }}

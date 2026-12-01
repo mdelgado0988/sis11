@@ -41,7 +41,144 @@ const cspWhereParts = [];
 if (cspFilter) cspWhereParts.push('(' + cspFilter + ')');
 if (cspStatus) cspWhereParts.push("[policyStatus] = N'" + cspStatus + "'");
 const cspWhere = cspWhereParts.length ? 'WHERE ' + cspWhereParts.join(' AND ') : '';
-const cspSql = `
+// Si no se filtra por policyStatus, el filtro puede aplicarse directamente sobre
+// LifePolicy antes de paginar. El estado se calcula únicamente para las filas devueltas.
+// Se conserva la consulta original cuando el estado forma parte del filtro.
+const cspFastPage = !cspStatus;
+const cspCurrentPage = cspStatus === 'CURRENT';
+const cspCancelledPage = cspStatus === 'CANCELLED';
+const cspFastWhere = cspFilter ? 'WHERE (' + cspFilter + ')' : '';
+const cspSql = cspCurrentPage ? `
+WITH candidates AS (
+    SELECT lp.[id]
+    FROM [LifePolicy] lp
+    OUTER APPLY (
+        SELECT TOP 1 chLast.[Discriminator]
+        FROM [Change] chLast
+        WHERE chLast.[lifePolicyId] = lp.[id]
+        ORDER BY COALESCE(chLast.[executionDate], chLast.[creationDate], '19000101') DESC, chLast.[id] DESC
+    ) lastChange
+    ${cspFastWhere}
+    ${cspFastWhere ? 'AND' : 'WHERE'} lp.[activeDate] IS NOT NULL
+      AND (lastChange.[Discriminator] IS NULL OR lastChange.[Discriminator] <> 'CancellationChange')
+      AND NOT EXISTS (
+          SELECT 1
+          FROM [LifePolicy] renewed
+          WHERE renewed.[originalPolicyId] = lp.[id]
+            AND renewed.[activeDate] IS NOT NULL
+      )
+),
+pg AS (
+    SELECT [id], COUNT(*) OVER() AS totalRows
+    FROM candidates
+    ORDER BY [id] DESC
+    OFFSET ${cspPage * cspSize} ROWS FETCH NEXT ${cspSize} ROWS ONLY
+)
+SELECT pg.totalRows,
+    p.[id], p.[code], p.[lob], p.[productCode], p.[start], p.[end], p.[entityState], p.[created],
+    'CURRENT' AS [policyStatus],
+    p.[organizationId], p.[branchCode],
+    b.[name] AS branchName, pr.[name] AS productName, pc.[usuario] AS processUser,
+    i.[id] AS insId, i.[contactId] AS insContactId, i.[role] AS insRole, i.[name] AS insName,
+    c.[id] AS cId, c.[name] AS cName, c.[surname1] AS cSurname1, c.[surname2] AS cSurname2,
+    c.[isPerson] AS cIsPerson, c.[nif] AS cNif, c.[cnp] AS cCnp, c.[nationalId] AS cNationalId
+FROM pg
+JOIN [LifePolicy] p ON p.[id] = pg.[id]
+LEFT JOIN [Branch] b ON b.[code] = p.[branchCode]
+LEFT JOIN [Product] pr ON pr.[code] = p.[productCode]
+LEFT JOIN [Proceso] pc ON pc.[id] = p.[processId]
+OUTER APPLY (
+    SELECT TOP 1 ins.[id], ins.[contactId], ins.[role], ins.[name]
+    FROM [Insured] ins
+    WHERE ins.[lifePolicyId] = p.[id]
+    ORDER BY CASE WHEN ISNULL(ins.[role], 0) = 0 THEN 0 ELSE 1 END, ins.[id]
+) i
+LEFT JOIN [Contact] c ON c.[id] = i.[contactId]
+ORDER BY p.[id] DESC` : cspCancelledPage ? `
+WITH candidates AS (
+    SELECT lp.[id]
+    FROM [LifePolicy] lp
+    OUTER APPLY (
+        SELECT TOP 1 chLast.[Discriminator]
+        FROM [Change] chLast
+        WHERE chLast.[lifePolicyId] = lp.[id]
+        ORDER BY COALESCE(chLast.[executionDate], chLast.[creationDate], '19000101') DESC, chLast.[id] DESC
+    ) lastChange
+    ${cspFastWhere}
+    ${cspFastWhere ? 'AND' : 'WHERE'} lp.[activeDate] IS NOT NULL
+      AND lastChange.[Discriminator] = 'CancellationChange'
+),
+pg AS (
+    SELECT [id], COUNT(*) OVER() AS totalRows
+    FROM candidates
+    ORDER BY [id] DESC
+    OFFSET ${cspPage * cspSize} ROWS FETCH NEXT ${cspSize} ROWS ONLY
+)
+SELECT pg.totalRows,
+    p.[id], p.[code], p.[lob], p.[productCode], p.[start], p.[end], p.[entityState], p.[created],
+    'CANCELLED' AS [policyStatus],
+    p.[organizationId], p.[branchCode],
+    b.[name] AS branchName, pr.[name] AS productName, pc.[usuario] AS processUser,
+    i.[id] AS insId, i.[contactId] AS insContactId, i.[role] AS insRole, i.[name] AS insName,
+    c.[id] AS cId, c.[name] AS cName, c.[surname1] AS cSurname1, c.[surname2] AS cSurname2,
+    c.[isPerson] AS cIsPerson, c.[nif] AS cNif, c.[cnp] AS cCnp, c.[nationalId] AS cNationalId
+FROM pg
+JOIN [LifePolicy] p ON p.[id] = pg.[id]
+LEFT JOIN [Branch] b ON b.[code] = p.[branchCode]
+LEFT JOIN [Product] pr ON pr.[code] = p.[productCode]
+LEFT JOIN [Proceso] pc ON pc.[id] = p.[processId]
+OUTER APPLY (
+    SELECT TOP 1 ins.[id], ins.[contactId], ins.[role], ins.[name]
+    FROM [Insured] ins
+    WHERE ins.[lifePolicyId] = p.[id]
+    ORDER BY CASE WHEN ISNULL(ins.[role], 0) = 0 THEN 0 ELSE 1 END, ins.[id]
+) i
+LEFT JOIN [Contact] c ON c.[id] = i.[contactId]
+ORDER BY p.[id] DESC` : cspFastPage ? `
+WITH pg AS (
+    SELECT [id], COUNT(*) OVER() AS totalRows
+    FROM [LifePolicy]
+    ${cspFastWhere}
+    ORDER BY [id] DESC
+    OFFSET ${cspPage * cspSize} ROWS FETCH NEXT ${cspSize} ROWS ONLY
+)
+SELECT pg.totalRows,
+    p.[id], p.[code], p.[lob], p.[productCode], p.[start], p.[end], p.[entityState], p.[created],
+    CASE
+        WHEN p.[activeDate] IS NULL THEN 'OFFERED'
+        WHEN lastChange.[Discriminator] = 'CancellationChange' THEN 'CANCELLED'
+        WHEN EXISTS (
+            SELECT 1
+            FROM [LifePolicy] renewed
+            WHERE renewed.[originalPolicyId] = p.[id]
+              AND renewed.[activeDate] IS NOT NULL
+        ) THEN 'RENEWED'
+        ELSE 'CURRENT'
+    END AS [policyStatus],
+    p.[organizationId], p.[branchCode],
+    b.[name] AS branchName, pr.[name] AS productName, pc.[usuario] AS processUser,
+    i.[id] AS insId, i.[contactId] AS insContactId, i.[role] AS insRole, i.[name] AS insName,
+    c.[id] AS cId, c.[name] AS cName, c.[surname1] AS cSurname1, c.[surname2] AS cSurname2,
+    c.[isPerson] AS cIsPerson, c.[nif] AS cNif, c.[cnp] AS cCnp, c.[nationalId] AS cNationalId
+FROM pg
+JOIN [LifePolicy] p ON p.[id] = pg.[id]
+OUTER APPLY (
+    SELECT TOP 1 chLast.[Discriminator]
+    FROM [Change] chLast
+    WHERE chLast.[lifePolicyId] = p.[id]
+    ORDER BY COALESCE(chLast.[executionDate], chLast.[creationDate], '19000101') DESC, chLast.[id] DESC
+) lastChange
+LEFT JOIN [Branch] b ON b.[code] = p.[branchCode]
+LEFT JOIN [Product] pr ON pr.[code] = p.[productCode]
+LEFT JOIN [Proceso] pc ON pc.[id] = p.[processId]
+OUTER APPLY (
+    SELECT TOP 1 ins.[id], ins.[contactId], ins.[role], ins.[name]
+    FROM [Insured] ins
+    WHERE ins.[lifePolicyId] = p.[id]
+    ORDER BY CASE WHEN ISNULL(ins.[role], 0) = 0 THEN 0 ELSE 1 END, ins.[id]
+) i
+LEFT JOIN [Contact] c ON c.[id] = i.[contactId]
+ORDER BY p.[id] DESC` : `
 WITH policyState AS (
     SELECT lp.*,
         CASE
@@ -99,7 +236,36 @@ const cspRows = Array.isArray(cspQ.outData) ? cspQ.outData : [];
 let cspTotal = cspRows.length ? Number(cspRows[0].totalRows || 0) : 0;
 if (!cspRows.length && cspPage > 0) {
     // Pagina fuera de rango: el total sale de un conteo aparte.
-    const cspCountSql = `
+    const cspCountSql = cspCancelledPage ? `
+SELECT COUNT(*) AS total
+FROM [LifePolicy] lp
+OUTER APPLY (
+    SELECT TOP 1 chLast.[Discriminator]
+    FROM [Change] chLast
+    WHERE chLast.[lifePolicyId] = lp.[id]
+    ORDER BY COALESCE(chLast.[executionDate], chLast.[creationDate], '19000101') DESC, chLast.[id] DESC
+) lastChange
+${cspFastWhere}
+${cspFastWhere ? 'AND' : 'WHERE'} lp.[activeDate] IS NOT NULL
+  AND lastChange.[Discriminator] = 'CancellationChange'` : cspCurrentPage ? `
+SELECT COUNT(*) AS total
+FROM [LifePolicy] lp
+OUTER APPLY (
+    SELECT TOP 1 chLast.[Discriminator]
+    FROM [Change] chLast
+    WHERE chLast.[lifePolicyId] = lp.[id]
+    ORDER BY COALESCE(chLast.[executionDate], chLast.[creationDate], '19000101') DESC, chLast.[id] DESC
+) lastChange
+${cspFastWhere}
+${cspFastWhere ? 'AND' : 'WHERE'} lp.[activeDate] IS NOT NULL
+  AND (lastChange.[Discriminator] IS NULL OR lastChange.[Discriminator] <> 'CancellationChange')
+  AND NOT EXISTS (
+      SELECT 1
+      FROM [LifePolicy] renewed
+      WHERE renewed.[originalPolicyId] = lp.[id]
+        AND renewed.[activeDate] IS NOT NULL
+  )` : cspFastPage ? `
+SELECT COUNT(*) AS total FROM [LifePolicy] ${cspFastWhere}` : `
 WITH policyState AS (
     SELECT lp.*,
         CASE

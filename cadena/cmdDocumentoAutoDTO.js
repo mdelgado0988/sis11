@@ -14,6 +14,7 @@
   *          MSN-000232 - Deducible: el deducible numérico se imprime con separador de miles y dos decimales (1200 -> 1,200.00), como Límites y Prima, en la oferta y en la póliza.
   *          MSN-000231 - Recuadro «Asegurado» de la oferta y la póliza: Direccion, Telefono, Celular, Fax, Correo, Email, Pais, Provincia y Ciudad salen del asegurado principal (antes, del tomador), con la dirección completa (Barriada/Ubicación + Corregimiento, AXX-2418). Tenedor e Identificacion (firma) siguen siendo del tomador.
   *          MSN-000276 - Cuadro de coberturas de la oferta y la póliza: Incendio y/o Rayo y Robo o Hurto Total van inmediatamente después de Colisión. Un límite de texto que ya trae separador de miles (10,000.00) se imprime igual (antes salía 10.00,0.00).
+  *          MSN-000293 - OperadoPor y OperadoPorIdentificacion: nombre y Céd/R.U.C del asegurado agregado con la relación «Operado Por» (vacíos si la póliza no lo tiene), para la línea bajo el Asegurado de la oferta y la póliza.
 */
 
 const policyId = toValidNumber(context?.policyId);
@@ -102,6 +103,10 @@ resultado.AnioNac = isValidDate(fnacimiento) ? fnacimiento.getUTCFullYear() : ""
 resultado.Asegurado = getNombreCompleto(insured);
 resultado.FNacimiento = toFecha(insured.birth);
 resultado.IdentificacionAseg = insured.isPerson == true ? insured.cnp : insured.nif;
+//MSN-000293: Operado Por (asegurado agregado con esa relación). Vacío cuando la póliza no lo tiene: las plantillas ocultan la línea.
+const operadoPor = getOperadoPor();
+resultado.OperadoPor = operadoPor ? getNombreCompleto(operadoPor) : "";
+resultado.OperadoPorIdentificacion = operadoPor ? ((operadoPor.isPerson == true ? operadoPor.cnp : operadoPor.nif) ?? "") : "";
 resultado.insuredCelular = findByType(insured?.Phones, celPhoneType)?.num ?? "";
 resultado.insuredCelular = resultado.insuredCelular 
                                   ? resultado.insuredCelular 
@@ -289,6 +294,20 @@ function getInsured() {
   if(!data)
     throw new Error(`No se pudo recuperar el asegurado de la póliza: ${GetContacts.msg}`);
   return data;
+}
+
+//MSN-000293: contacto del asegurado agregado (role 1) cuya relación es «Operado Por» (RelationshipCatalog, principalType MAIN). null si no hay.
+function getOperadoPor() {
+  const agregados = (Array.isArray(policy?.Insureds) ? policy.Insureds : []).filter(x => toValidNumber(x?.role) === 1 && toValidNumber(x?.relationship) > 0 && toValidNumber(x?.contactId) > 0);
+  if (agregados.length === 0) return null;
+  doCmd({cmd: "RepoRelationshipCatalog", data: { operation: "GET", filter: `name = 'Operado Por' AND principalType = 'MAIN'` }});
+  if (!RepoRelationshipCatalog.ok) return null;
+  const relacionId = toValidNumber(RepoRelationshipCatalog.outData?.[0]?.id);
+  const operado = relacionId > 0 ? agregados.find(x => toValidNumber(x.relationship) === relacionId) : null;
+  if (!operado) return null;
+  doCmd({cmd: "GetContacts", data: { operation: "GET", filter: `id = ${toValidNumber(operado.contactId)}` }});
+  if (!GetContacts.ok) return null;
+  return Array.isArray(GetContacts.outData) ? (GetContacts.outData[0] ?? null) : null;
 }
 
 function getInsuredObject() {

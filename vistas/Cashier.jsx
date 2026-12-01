@@ -383,6 +383,9 @@
   const [payerOptions, setPayerOptions] = React.useState([]);
   const [payerLoading, setPayerLoading] = React.useState(false);
   const payerSearchTimer = React.useRef(null);
+  const [operatorOptions, setOperatorOptions] = React.useState([]);
+  const [operatorLoading, setOperatorLoading] = React.useState(false);
+  const operatorSearchTimer = React.useRef(null);
   const movementPayerSearchTimer = React.useRef(null);
   const [refundBeneficiaryOptions, setRefundBeneficiaryOptions] = React.useState([]);
   const [refundDestinationAccountOptions, setRefundDestinationAccountOptions] = React.useState([]);
@@ -5887,21 +5890,29 @@
   }, [reversalFormConfig]);
 
   function searchPayers(value) {
+    searchContactOptions(value, payerSearchTimer, setPayerOptions, setPayerLoading);
+  }
+
+  function searchOperators(value) {
+    searchContactOptions(value, operatorSearchTimer, setOperatorOptions, setOperatorLoading);
+  }
+
+  function searchContactOptions(value, searchTimer, setOptions, setLoading) {
     const text = getTrimmedString(value);
     const isNumericId = /^\d+$/.test(text);
 
-    if (payerSearchTimer.current) {
-      clearTimeout(payerSearchTimer.current);
-      payerSearchTimer.current = null;
+    if (searchTimer.current) {
+      clearTimeout(searchTimer.current);
+      searchTimer.current = null;
     }
 
     if (text.length < 3 && !isNumericId) {
-      setPayerOptions([]);
-      setPayerLoading(false);
+      setOptions([]);
+      setLoading(false);
       return;
     }
 
-    payerSearchTimer.current = setTimeout(() => {
+    searchTimer.current = setTimeout(() => {
       const escaped = escapeSqlString(text);
       const numericId = isNumericId ? Number(text) : 0;
       const idFilter = numericId > 0 ? ` OR [id] = ${numericId}` : '';
@@ -5909,7 +5920,7 @@
         ? `(inactive=0) AND [id] = ${numericId}`
         : `(inactive=0) AND (([name] LIKE N'%${escaped}%') OR ([surname1] LIKE N'%${escaped}%') OR ([surname2] LIKE N'%${escaped}%') OR ([cnp] LIKE N'%${escaped}%') OR ([nif] LIKE N'%${escaped}%')${idFilter})`;
 
-      setPayerLoading(true);
+      setLoading(true);
       exe('GetContacts', { operation: 'GET', filter: filter, size: 15 })
         .then(response => {
           if (!response || response.ok === false) {
@@ -5941,13 +5952,13 @@
             };
           }).filter(item => item.value !== undefined && item.value !== null);
 
-          setPayerOptions(options);
+          setOptions(options);
         })
         .catch(error => {
-          setPayerOptions([]);
+          setOptions([]);
           message.error(error && error.message ? error.message : String(error));
         })
-        .finally(() => setPayerLoading(false));
+        .finally(() => setLoading(false));
     }, 400);
   }
 
@@ -6917,6 +6928,7 @@
       page: currentPage,
       size: pageSize,
       holderId: filters.holderId || null,
+      operatedById: filters.operatedById || null,
       lob: filters.lob || null,
       policyId: filters.policyId ? Number(filters.policyId) : null,
       policyCode: filters.policyCode || null,
@@ -6974,6 +6986,7 @@
       page: page,
       size: size,
       holderId: source.holderId || null,
+      operatedById: source.operatedById || null,
       lob: source.lob || null,
       policyId: source.policyId ? Number(source.policyId) : null,
       policyCode: source.policyCode || null,
@@ -6987,6 +7000,7 @@
     const source = filters || {};
     return [
       source.holderId,
+      source.operatedById,
       source.lob,
       source.policyId,
       source.policyCode,
@@ -7128,6 +7142,7 @@
   function clearCollectionFilters() {
     collectionFilterForm.resetFields();
     setPayerOptions([]);
+    setOperatorOptions([]);
     setPolicyOptions([]);
     setCollectionFilters({});
     setCollectionRows([]);
@@ -12762,6 +12777,20 @@
                 optionLabelProp="name"
                 placeholder={t('Type at least 3 characters')}
                 notFoundContent={t('No payers found')}
+              />
+            </Form.Item>
+
+            <Form.Item label={t('Operado Por')} name="operatedById">
+              <Select
+                showSearch
+                allowClear
+                filterOption={false}
+                options={operatorOptions}
+                loading={operatorLoading}
+                onSearch={searchOperators}
+                optionLabelProp="name"
+                placeholder={t('Type at least 3 characters')}
+                notFoundContent={t('No contacts found')}
               />
             </Form.Item>
 

@@ -12,6 +12,7 @@
  *   page?: number,
  *   size?: number,
  *   clientId?: number,
+ *   operatedById?: number,
  *   policyCode?: string,
  *   policyId?: number,
  *   line?: string,
@@ -259,6 +260,7 @@ function normalizeInput(source) {
     page: Math.max(toPositiveInteger(value.page) || 1, 1),
     size: Math.min(Math.max(toPositiveInteger(value.size) || 25, 1), 25),
     clientId: toPositiveInteger(value.clientId),
+    operatedById: toPositiveInteger(value.operatedById),
     policyCode: normalizeText(value.policyCode),
     policyId: toPositiveInteger(value.policyId),
     line: normalizeText(value.line),
@@ -275,6 +277,18 @@ function buildFilter(input) {
   const conditions = ['AND lp.[activeDate] IS NOT NULL'];
 
   if (input.clientId > 0) conditions.push(`AND lp.[holderId] = ${input.clientId}`);
+  // MSN-000293: optional filter, the person who operates the leased vehicle (added insured with the Operado Por relationship)
+  if (input.operatedById > 0) {
+    conditions.push(`AND EXISTS (
+      SELECT 1 FROM [Insured] ins
+      INNER JOIN [RelationshipCatalog] rel ON rel.[id] = ins.[relationship]
+      WHERE ins.[lifePolicyId] = lp.[id]
+        AND ins.[role] = 1
+        AND ins.[contactId] = ${input.operatedById}
+        AND rel.[name] = N'Operado Por'
+        AND rel.[principalType] = N'MAIN'
+    )`);
+  }
   if (input.policyId > 0) conditions.push(`AND lp.[id] = ${input.policyId}`);
   if (input.policyCode) conditions.push(`AND lp.[code] LIKE N'%${escapeSql(input.policyCode)}%'`);
   if (input.line) conditions.push(`AND lp.[lob] = N'${escapeSql(input.line)}'`);

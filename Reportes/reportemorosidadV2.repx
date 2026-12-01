@@ -1,9 +1,9 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
-<XtraReportsLayoutSerializer SerializerVersion="22.1.5.0" Ref="1" ControlType="DevExpress.XtraReports.UI.XtraReport, DevExpress.XtraReports.v22.1, Version=22.1.5.0, Culture=neutral, PublicKeyToken=b88d1754d700e49a" Name="XtraReport" DisplayName="reportemorosidadV2" SnapGridSize="12.5" ReportUnit="Pixels" Landscape="true" Margins="50, 50, 50, 87" PaperKind="Custom" PageWidth="4800" PageHeight="1024" Version="22.1" DataMember="CustomSqlQuery" DataSource="#Ref-0" Dpi="96" Font="Arial, 9.75pt">
+<XtraReportsLayoutSerializer SerializerVersion="22.1.5.0" Ref="1" ControlType="DevExpress.XtraReports.UI.XtraReport, DevExpress.XtraReports.v22.1, Version=22.1.5.0, Culture=neutral, PublicKeyToken=b88d1754d700e49a" Name="XtraReport" DisplayName="reportemorosidadV2" SnapGridSize="12.5" ReportUnit="Pixels" Landscape="true" Margins="50, 50, 50, 87" PaperKind="Custom" PageWidth="5152" PageHeight="1024" Version="22.1" DataMember="CustomSqlQuery" DataSource="#Ref-0" Dpi="96" Font="Arial, 9.75pt">
   <Parameters>
     <Item1 Ref="3" Description="Fecha Corte" ValueInfo="2025-12-23" Name="Fecha" Type="#Ref-2">
       <ExpressionBindings>
-        <Item1 Ref="4" PropertyName="Value" Expression="today()" />
+        <Item1 Ref="4" PropertyName="Value" Expression="GetDate(AddHours(UtcNow(), -5))" />
       </ExpressionBindings>
     </Item1>
     <Item2 Ref="7" Description="Sucursal" ValueSourceSettings="#Ref-5" ValueInfo="1" AllowNull="true" Name="sucursal" />
@@ -11,394 +11,434 @@
     <Item4 Ref="11" Description="Producto" ValueSourceSettings="#Ref-10" AllowNull="true" Name="producto" />
     <Item5 Ref="12" Description="Poliza" AllowNull="true" Name="poliza" />
     <Item6 Ref="14" Description="Contratante" ValueSourceSettings="#Ref-13" AllowNull="true" Name="contratante" />
+    <Item7 Ref="15" Visible="false" Description="Usuario que genera el reporte" Name="_user" />
   </Parameters>
   <Bands>
-    <Item1 Ref="15" ControlType="TopMarginBand" Name="TopMargin" HeightF="50" Dpi="96" />
-    <Item2 Ref="16" ControlType="ReportHeaderBand" Name="ReportHeader" HeightF="57.6" Dpi="96">
+    <Item1 Ref="16" ControlType="TopMarginBand" Name="TopMargin" HeightF="50" Dpi="96" />
+    <Item2 Ref="17" ControlType="ReportHeaderBand" Name="ReportHeader" HeightF="122.219" Dpi="96">
       <Controls>
-        <Item1 Ref="17" ControlType="XRLabel" Name="label1" Text="Reporte de Morosidad" SizeF="4700.011,34.219" LocationFloat="0,0" Dpi="96" StyleName="Title" />
+        <Item1 Ref="18" ControlType="XRLabel" Name="label1" Text="Reporte de Morosidad" SizeF="4700.011,34.219" LocationFloat="0,0" Dpi="96" StyleName="Title" />
+        <Item2 Ref="19" ControlType="XRLabel" Name="lblCompania" SizeF="698.336,22" LocationFloat="0,34.219" Dpi="96" StyleName="PageInfo">
+          <ExpressionBindings>
+            <Item1 Ref="20" EventName="BeforePrint" PropertyName="Text" Expression="'Compañía: ' + [Cabecera.compania]" />
+          </ExpressionBindings>
+        </Item2>
+        <Item3 Ref="21" ControlType="XRLabel" Name="lblFechaCorte" SizeF="698.336,22" LocationFloat="0,56.219" Dpi="96" StyleName="PageInfo">
+          <ExpressionBindings>
+            <Item1 Ref="22" EventName="BeforePrint" PropertyName="Text" Expression="'Fecha de Corte: ' + [Cabecera.fechaCorte]" />
+          </ExpressionBindings>
+        </Item3>
+        <Item4 Ref="23" ControlType="XRLabel" Name="lblFechaExportacion" SizeF="698.336,22" LocationFloat="0,78.219" Dpi="96" StyleName="PageInfo">
+          <ExpressionBindings>
+            <Item1 Ref="24" EventName="BeforePrint" PropertyName="Text" Expression="'Fecha de Exportación: ' + [Cabecera.generado]" />
+          </ExpressionBindings>
+        </Item4>
+        <Item5 Ref="25" ControlType="XRLabel" Name="lblExportadoPor" SizeF="698.336,22" LocationFloat="0,100.219" Dpi="96" StyleName="PageInfo">
+          <ExpressionBindings>
+            <Item1 Ref="26" EventName="BeforePrint" PropertyName="Text" Expression="'Exportado Por: ' + Iif(IsNullOrEmpty(?_user), 'No disponible', Iif(IsNullOrEmpty([Cabecera.usuario]), ?_user, [Cabecera.usuario]))" />
+          </ExpressionBindings>
+        </Item5>
       </Controls>
     </Item2>
-    <Item3 Ref="18" ControlType="GroupHeaderBand" Name="GroupHeader1" RepeatEveryPage="true" GroupUnion="WithFirstDetail" HeightF="26.96" Dpi="96">
+    <Item3 Ref="27" ControlType="GroupHeaderBand" Name="GroupHeader1" RepeatEveryPage="true" GroupUnion="WithFirstDetail" HeightF="26.96" Dpi="96">
       <Controls>
-        <Item1 Ref="19" ControlType="XRTable" Name="table1" SizeF="4700.011,26.96" LocationFloat="0,0" Dpi="96">
+        <Item1 Ref="28" ControlType="XRTable" Name="table1" SizeF="5051.723,26.96" LocationFloat="0,0" Dpi="96">
           <Rows>
-            <Item1 Ref="20" ControlType="XRTableRow" Name="tableRow1" Weight="1" Dpi="96">
+            <Item1 Ref="29" ControlType="XRTableRow" Name="tableRow1" Weight="1" Dpi="96">
               <Cells>
-                <Item1 Ref="21" ControlType="XRTableCell" Name="tableCell1" Weight="0.009826708706942472" Text="Id" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailCaption1" Borders="None">
-                  <StylePriority Ref="22" UseBorders="false" UseTextAlignment="false" />
+                <Item1 Ref="30" ControlType="XRTableCell" Name="tableCell1" Weight="0.009826708706942472" Text="Id" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailCaption1" Borders="None">
+                  <StylePriority Ref="31" UseBorders="false" UseTextAlignment="false" />
                 </Item1>
-                <Item2 Ref="23" ControlType="XRTableCell" Name="tableCell2" Weight="0.020944068215110086" Text="Recibo" Dpi="96" StyleName="DetailCaption1" />
-                <Item3 Ref="24" ControlType="XRTableCell" Name="tableCell3" Weight="0.028465912225066944" Text="Póliza" TextAlignment="MiddleCenter" Dpi="96" StyleName="DetailCaption1">
-                  <StylePriority Ref="25" UseTextAlignment="false" />
+                <Item2 Ref="32" ControlType="XRTableCell" Name="tableCell2" Weight="0.020944068215110086" Text="Recibo" Dpi="96" StyleName="DetailCaption1" />
+                <Item3 Ref="33" ControlType="XRTableCell" Name="tableCell3" Weight="0.028465912225066944" Text="Póliza" TextAlignment="MiddleCenter" Dpi="96" StyleName="DetailCaption1">
+                  <StylePriority Ref="34" UseTextAlignment="false" />
                 </Item3>
-                <Item4 Ref="26" ControlType="XRTableCell" Name="tableCell4" Weight="0.01872772933469035" Text="Ref Banco" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailCaption1">
-                  <StylePriority Ref="27" UseTextAlignment="false" />
+                <Item4 Ref="35" ControlType="XRTableCell" Name="tableCell4" Weight="0.01872772933469035" Text="Ref Banco" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailCaption1">
+                  <StylePriority Ref="36" UseTextAlignment="false" />
                 </Item4>
-                <Item5 Ref="28" ControlType="XRTableCell" Name="tableCell5" Weight="0.01841779882257635" Text="Ramo" Dpi="96" StyleName="DetailCaption1" />
-                <Item6 Ref="29" ControlType="XRTableCell" Name="tableCell6" Weight="0.021345000164272553" Text="Plan" Dpi="96" StyleName="DetailCaption1" />
-                <Item7 Ref="30" ControlType="XRTableCell" Name="tableCell7" Weight="0.021553181984056542" Text="F  Ingreso" TextAlignment="MiddleCenter" Dpi="96" StyleName="DetailCaption1">
-                  <StylePriority Ref="31" UseTextAlignment="false" />
+                <Item5 Ref="37" ControlType="XRTableCell" Name="tableCell5" Weight="0.01841779882257635" Text="Ramo" Dpi="96" StyleName="DetailCaption1" />
+                <Item6 Ref="38" ControlType="XRTableCell" Name="tableCell6" Weight="0.021345000164272553" Text="Plan" Dpi="96" StyleName="DetailCaption1" />
+                <Item7 Ref="39" ControlType="XRTableCell" Name="tableCell7" Weight="0.021553181984056542" Text="F  Ingreso" TextAlignment="MiddleCenter" Dpi="96" StyleName="DetailCaption1">
+                  <StylePriority Ref="40" UseTextAlignment="false" />
                 </Item7>
-                <Item8 Ref="32" ControlType="XRTableCell" Name="tableCell8" Weight="0.019432301954789594" Text="Desde" TextAlignment="MiddleCenter" Dpi="96" StyleName="DetailCaption1">
-                  <StylePriority Ref="33" UseTextAlignment="false" />
+                <Item8 Ref="41" ControlType="XRTableCell" Name="tableCell8" Weight="0.019432301954789594" Text="Desde" TextAlignment="MiddleCenter" Dpi="96" StyleName="DetailCaption1">
+                  <StylePriority Ref="42" UseTextAlignment="false" />
                 </Item8>
-                <Item9 Ref="34" ControlType="XRTableCell" Name="tableCell9" Weight="0.018169167258522727" Text="Hasta" TextAlignment="MiddleCenter" Dpi="96" StyleName="DetailCaption1">
-                  <StylePriority Ref="35" UseTextAlignment="false" />
+                <Item9 Ref="43" ControlType="XRTableCell" Name="tableCell9" Weight="0.018169167258522727" Text="Hasta" TextAlignment="MiddleCenter" Dpi="96" StyleName="DetailCaption1">
+                  <StylePriority Ref="44" UseTextAlignment="false" />
                 </Item9>
-                <Item10 Ref="36" ControlType="XRTableCell" Name="tableCell10" Weight="0.019396364544438136" Text="Cod  Tenedor" TextAlignment="MiddleCenter" Dpi="96" StyleName="DetailCaption1">
-                  <StylePriority Ref="37" UseTextAlignment="false" />
-                </Item10>
-                <Item11 Ref="38" ControlType="XRTableCell" Name="tableCell11" Weight="0.019890002613938827" Text="Id Cliente" TextAlignment="MiddleCenter" Dpi="96" StyleName="DetailCaption1">
-                  <StylePriority Ref="39" UseTextAlignment="false" />
-                </Item11>
-                <Item12 Ref="40" ControlType="XRTableCell" Name="tableCell12" Weight="0.01704909499820779" Text="Cobis" Dpi="96" StyleName="DetailCaption1" />
-                <Item13 Ref="41" ControlType="XRTableCell" Name="tableCell13" Weight="0.06632819985599885" Text="Cliente" Dpi="96" StyleName="DetailCaption1" />
-                <Item14 Ref="42" ControlType="XRTableCell" Name="tableCell14" Weight="0.03509069136102283" Text="IDENTIDAD PERSONAL" Dpi="96" StyleName="DetailCaption1" />
-                <Item15 Ref="43" ControlType="XRTableCell" Name="tableCell15" Weight="0.022182049180178066" Text="RUC" Dpi="96" StyleName="DetailCaption1" />
-                <Item16 Ref="44" ControlType="XRTableCell" Name="tableCell16" Weight="0.03359591473358136" Text="TIPO PERSONA" Dpi="96" StyleName="DetailCaption1" />
-                <Item17 Ref="45" ControlType="XRTableCell" Name="tableCell17" Weight="0.02119491923939098" Text="Cuotas" TextAlignment="MiddleCenter" Dpi="96" StyleName="DetailCaption1">
+                <Item10 Ref="45" ControlType="XRTableCell" Name="tableCell10" Weight="0.019396364544438136" Text="Cod  Tenedor" TextAlignment="MiddleCenter" Dpi="96" StyleName="DetailCaption1">
                   <StylePriority Ref="46" UseTextAlignment="false" />
+                </Item10>
+                <Item11 Ref="47" ControlType="XRTableCell" Name="tableCell11" Weight="0.019890002613938827" Text="Id Cliente" TextAlignment="MiddleCenter" Dpi="96" StyleName="DetailCaption1">
+                  <StylePriority Ref="48" UseTextAlignment="false" />
+                </Item11>
+                <Item12 Ref="49" ControlType="XRTableCell" Name="tableCell12" Weight="0.01704909499820779" Text="Cobis" Dpi="96" StyleName="DetailCaption1" />
+                <Item13 Ref="50" ControlType="XRTableCell" Name="tableCell13" Weight="0.06632819985599885" Text="Cliente" Dpi="96" StyleName="DetailCaption1" />
+                <Item14 Ref="51" ControlType="XRTableCell" Name="tableCell14" Weight="0.03509069136102283" Text="IDENTIDAD PERSONAL" Dpi="96" StyleName="DetailCaption1" />
+                <Item15 Ref="52" ControlType="XRTableCell" Name="tableCell15" Weight="0.022182049180178066" Text="RUC" Dpi="96" StyleName="DetailCaption1" />
+                <Item16 Ref="53" ControlType="XRTableCell" Name="tableCell16" Weight="0.03359591473358136" Text="TIPO PERSONA" Dpi="96" StyleName="DetailCaption1" />
+                <Item17 Ref="54" ControlType="XRTableCell" Name="tableCell17" Weight="0.02119491923939098" Text="Cuotas" TextAlignment="MiddleCenter" Dpi="96" StyleName="DetailCaption1">
+                  <StylePriority Ref="55" UseTextAlignment="false" />
                 </Item17>
-                <Item18 Ref="47" ControlType="XRTableCell" Name="tableCell18" Weight="0.03357319571755149" Text="Forma cobro" Dpi="96" StyleName="DetailCaption1" />
-                <Item19 Ref="48" ControlType="XRTableCell" Name="tableCell19" Weight="0.028529536507346413" Text="Frecuencia" Dpi="96" StyleName="DetailCaption1" />
-                <Item20 Ref="49" ControlType="XRTableCell" Name="tableCell20" Weight="0.02650718862360174" Text="Préstamo" Dpi="96" StyleName="DetailCaption1" />
-                <Item21 Ref="50" ControlType="XRTableCell" Name="tableCell21" Weight="0.01766080682927912" Text="Finca" Dpi="96" StyleName="DetailCaption1" />
-                <Item22 Ref="51" ControlType="XRTableCell" Name="tableCell22" Weight="0.027763663205233487" Text="Facturado" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailCaption1">
-                  <StylePriority Ref="52" UseTextAlignment="false" />
+                <Item18 Ref="56" ControlType="XRTableCell" Name="tableCell18" Weight="0.03357319571755149" Text="Forma cobro" Dpi="96" StyleName="DetailCaption1" />
+                <Item19 Ref="57" ControlType="XRTableCell" Name="tableCell19" Weight="0.028529536507346413" Text="Frecuencia" Dpi="96" StyleName="DetailCaption1" />
+                <Item20 Ref="58" ControlType="XRTableCell" Name="tableCell20" Weight="0.02650718862360174" Text="Préstamo" Dpi="96" StyleName="DetailCaption1" />
+                <Item21 Ref="59" ControlType="XRTableCell" Name="tableCell21" Weight="0.01766080682927912" Text="Finca" Dpi="96" StyleName="DetailCaption1" />
+                <Item22 Ref="60" ControlType="XRTableCell" Name="tableCell22" Weight="0.027763663205233487" Text="Facturado" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailCaption1">
+                  <StylePriority Ref="61" UseTextAlignment="false" />
                 </Item22>
-                <Item23 Ref="53" ControlType="XRTableCell" Name="tableCell23" Weight="0.022207202911376952" Text="Pagado" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailCaption1">
-                  <StylePriority Ref="54" UseTextAlignment="false" />
+                <Item23 Ref="62" ControlType="XRTableCell" Name="tableCell23" Weight="0.022207202911376952" Text="Pagado" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailCaption1">
+                  <StylePriority Ref="63" UseTextAlignment="false" />
                 </Item23>
-                <Item24 Ref="55" ControlType="XRTableCell" Name="tableCell24" Weight="0.02751281218095259" Text="Pendiente" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailCaption1">
-                  <StylePriority Ref="56" UseTextAlignment="false" />
+                <Item24 Ref="64" ControlType="XRTableCell" Name="cellCanceladaCaption" Weight="0.022207202911376952" Text="Cancelada" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailCaption1">
+                  <StylePriority Ref="65" UseTextAlignment="false" />
                 </Item24>
-                <Item25 Ref="57" ControlType="XRTableCell" Name="tableCell25" Weight="0.025996607000177557" Text="Corriente" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailCaption1">
-                  <StylePriority Ref="58" UseTextAlignment="false" />
+                <Item25 Ref="66" ControlType="XRTableCell" Name="tableCell24" Weight="0.02751281218095259" Text="Pendiente" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailCaption1">
+                  <StylePriority Ref="67" UseTextAlignment="false" />
                 </Item25>
-                <Item26 Ref="59" ControlType="XRTableCell" Name="tableCell26" Weight="0.01741439645940607" Text="30-60" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailCaption1">
-                  <StylePriority Ref="60" UseTextAlignment="false" />
+                <Item26 Ref="68" ControlType="XRTableCell" Name="tableCell25" Weight="0.025996607000177557" Text="Corriente" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailCaption1">
+                  <StylePriority Ref="69" UseTextAlignment="false" />
                 </Item26>
-                <Item27 Ref="61" ControlType="XRTableCell" Name="tableCell27" Weight="0.01741439645940607" Text="60-90" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailCaption1">
-                  <StylePriority Ref="62" UseTextAlignment="false" />
+                <Item27 Ref="70" ControlType="XRTableCell" Name="tableCell26" Weight="0.01741439645940607" Text="30-60" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailCaption1">
+                  <StylePriority Ref="71" UseTextAlignment="false" />
                 </Item27>
-                <Item28 Ref="63" ControlType="XRTableCell" Name="tableCell28" Weight="0.019942883578213777" Text="90-120" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailCaption1">
-                  <StylePriority Ref="64" UseTextAlignment="false" />
-                </Item28>
-                <Item29 Ref="65" ControlType="XRTableCell" Name="tableCell29" Weight="0.013371921886097302" Text="120" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailCaption1">
-                  <StylePriority Ref="66" UseTextAlignment="false" />
-                </Item29>
-                <Item30 Ref="67" ControlType="XRTableCell" Name="tableCell30" Weight="0.020191817261800932" Text="Por vencer" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailCaption1">
-                  <StylePriority Ref="68" UseTextAlignment="false" />
-                </Item30>
-                <Item31 Ref="69" ControlType="XRTableCell" Name="tableCell31" Weight="0.020514999054358985" Text="Vencido" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailCaption1">
-                  <StylePriority Ref="70" UseTextAlignment="false" />
-                </Item31>
-                <Item32 Ref="71" ControlType="XRTableCell" Name="tableCell32" Weight="0.027851589610407852" Text="Fecha Último Pago" Dpi="96" StyleName="DetailCaption1" />
-                <Item33 Ref="72" ControlType="XRTableCell" Name="tableCell33" Weight="0.025269996056601816" Text="Dias Vencidos" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailCaption1">
+                <Item28 Ref="72" ControlType="XRTableCell" Name="tableCell27" Weight="0.01741439645940607" Text="60-90" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailCaption1">
                   <StylePriority Ref="73" UseTextAlignment="false" />
-                </Item33>
-                <Item34 Ref="74" ControlType="XRTableCell" Name="tableCell34" Weight="0.02261363475448836" Text="Codigo Ramo" Dpi="96" StyleName="DetailCaption1" />
-                <Item35 Ref="75" ControlType="XRTableCell" Name="tableCell35" Weight="0.018117951459600178" Text="Estatus" TextAlignment="MiddleCenter" Dpi="96" StyleName="DetailCaption1">
-                  <StylePriority Ref="76" UseTextAlignment="false" />
-                </Item35>
-                <Item36 Ref="77" ControlType="XRTableCell" Name="tableCell36" Weight="0.025948180055057668" Text="Tipo Operacion" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailCaption1">
-                  <StylePriority Ref="78" UseTextAlignment="false" />
-                </Item36>
-                <Item37 Ref="79" ControlType="XRTableCell" Name="tableCell37" Weight="0.05776636350293377" Text="Acredor" Dpi="96" StyleName="DetailCaption1" />
-                <Item38 Ref="80" ControlType="XRTableCell" Name="tableCell38" Weight="0.06319249985403674" Text="Corredor" Dpi="96" StyleName="DetailCaption1" />
-                <Item39 Ref="81" ControlType="XRTableCell" Name="tableCell39" Weight="0.029029314615693518" Text="Descuento" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailCaption1">
-                  <StylePriority Ref="82" UseTextAlignment="false" />
-                </Item39>
-                <Item40 Ref="83" ControlType="XRTableCell" Name="tableCell80" Weight="0.02181817913791386" Multiline="true" Text="Placa" TextAlignment="MiddleCenter" Dpi="96" StyleName="DetailCaption1" Padding="6,6,0,0,96">
+                </Item28>
+                <Item29 Ref="74" ControlType="XRTableCell" Name="tableCell28" Weight="0.019942883578213777" Text="90-120" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailCaption1">
+                  <StylePriority Ref="75" UseTextAlignment="false" />
+                </Item29>
+                <Item30 Ref="76" ControlType="XRTableCell" Name="tableCell29" Weight="0.013371921886097302" Text="120" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailCaption1">
+                  <StylePriority Ref="77" UseTextAlignment="false" />
+                </Item30>
+                <Item31 Ref="78" ControlType="XRTableCell" Name="tableCell30" Weight="0.020191817261800932" Text="Por vencer" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailCaption1">
+                  <StylePriority Ref="79" UseTextAlignment="false" />
+                </Item31>
+                <Item32 Ref="80" ControlType="XRTableCell" Name="tableCell31" Weight="0.020514999054358985" Text="Vencido" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailCaption1">
+                  <StylePriority Ref="81" UseTextAlignment="false" />
+                </Item32>
+                <Item33 Ref="82" ControlType="XRTableCell" Name="tableCell32" Weight="0.027851589610407852" Text="Fecha Último Pago" Dpi="96" StyleName="DetailCaption1" />
+                <Item34 Ref="83" ControlType="XRTableCell" Name="tableCell33" Weight="0.025269996056601816" Text="Dias Vencidos" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailCaption1">
                   <StylePriority Ref="84" UseTextAlignment="false" />
-                </Item40>
-                <Item41 Ref="85" ControlType="XRTableCell" Name="tableCell79" Weight="0.04636590528126094" Multiline="true" Text="Correo del Pagador" TextAlignment="MiddleCenter" Dpi="96" StyleName="DetailCaption1" Padding="6,6,0,0,96">
-                  <StylePriority Ref="86" UseTextAlignment="false" />
+                </Item34>
+                <Item35 Ref="85" ControlType="XRTableCell" Name="tableCell34" Weight="0.02261363475448836" Text="Codigo Ramo" Dpi="96" StyleName="DetailCaption1" />
+                <Item36 Ref="86" ControlType="XRTableCell" Name="tableCell35" Weight="0.018117951459600178" Text="Estatus" TextAlignment="MiddleCenter" Dpi="96" StyleName="DetailCaption1">
+                  <StylePriority Ref="87" UseTextAlignment="false" />
+                </Item36>
+                <Item37 Ref="88" ControlType="XRTableCell" Name="tableCell36" Weight="0.025948180055057668" Text="Tipo Operacion" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailCaption1">
+                  <StylePriority Ref="89" UseTextAlignment="false" />
+                </Item37>
+                <Item38 Ref="90" ControlType="XRTableCell" Name="tableCell37" Weight="0.05776636350293377" Text="Acredor" Dpi="96" StyleName="DetailCaption1" />
+                <Item39 Ref="91" ControlType="XRTableCell" Name="tableCell83" Weight="0.057727259978779" Text="Operado Por" Dpi="96" StyleName="DetailCaption1" />
+                <Item40 Ref="92" ControlType="XRTableCell" Name="tableCell38" Weight="0.06319249985403674" Text="Corredor" Dpi="96" StyleName="DetailCaption1" />
+                <Item41 Ref="93" ControlType="XRTableCell" Name="tableCell39" Weight="0.029029314615693518" Text="Descuento" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailCaption1">
+                  <StylePriority Ref="94" UseTextAlignment="false" />
                 </Item41>
+                <Item42 Ref="95" ControlType="XRTableCell" Name="tableCell80" Weight="0.02181817913791386" Multiline="true" Text="Placa" TextAlignment="MiddleCenter" Dpi="96" StyleName="DetailCaption1" Padding="6,6,0,0,96">
+                  <StylePriority Ref="96" UseTextAlignment="false" />
+                </Item42>
+                <Item43 Ref="97" ControlType="XRTableCell" Name="tableCell79" Weight="0.04636590528126094" Multiline="true" Text="Correo del Pagador" TextAlignment="MiddleCenter" Dpi="96" StyleName="DetailCaption1" Padding="6,6,0,0,96">
+                  <StylePriority Ref="98" UseTextAlignment="false" />
+                </Item43>
               </Cells>
             </Item1>
           </Rows>
         </Item1>
       </Controls>
     </Item3>
-    <Item4 Ref="87" ControlType="DetailBand" Name="Detail" HeightF="25" Dpi="96">
-      <HierarchyPrintOptions Ref="88" Indent="19.2" />
+    <Item4 Ref="99" ControlType="DetailBand" Name="Detail" HeightF="25" Dpi="96">
+      <HierarchyPrintOptions Ref="100" Indent="19.2" />
       <SortFields>
-        <Item1 Ref="89" FieldName="Póliza" />
-        <Item2 Ref="90" FieldName="Id" />
+        <Item1 Ref="101" FieldName="Póliza" />
+        <Item2 Ref="102" FieldName="Id" />
       </SortFields>
       <Controls>
-        <Item1 Ref="91" ControlType="XRTable" Name="table2" SizeF="4700.011,25" LocationFloat="0,0" Dpi="96" OddStyleName="DetailData3_Odd">
+        <Item1 Ref="103" ControlType="XRTable" Name="table2" SizeF="5051.723,25" LocationFloat="0,0" Dpi="96" OddStyleName="DetailData3_Odd">
           <Rows>
-            <Item1 Ref="92" ControlType="XRTableRow" Name="tableRow2" Weight="11.039999961853027" Dpi="96">
+            <Item1 Ref="104" ControlType="XRTableRow" Name="tableRow2" Weight="11.039999961853027" Dpi="96">
               <Cells>
-                <Item1 Ref="93" ControlType="XRTableCell" Name="tableCell40" Weight="0.009826708706942472" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailData1" Borders="None">
+                <Item1 Ref="105" ControlType="XRTableCell" Name="tableCell40" Weight="0.009826708706942472" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailData1" Borders="None">
                   <ExpressionBindings>
-                    <Item1 Ref="94" EventName="BeforePrint" PropertyName="Text" Expression="[Id]" />
+                    <Item1 Ref="106" EventName="BeforePrint" PropertyName="Text" Expression="[Id]" />
                   </ExpressionBindings>
-                  <StylePriority Ref="95" UseBorders="false" UseTextAlignment="false" />
+                  <StylePriority Ref="107" UseBorders="false" UseTextAlignment="false" />
                 </Item1>
-                <Item2 Ref="96" ControlType="XRTableCell" Name="tableCell41" Weight="0.020944068215110086" Dpi="96" StyleName="DetailData1">
+                <Item2 Ref="108" ControlType="XRTableCell" Name="tableCell41" Weight="0.020944068215110086" Dpi="96" StyleName="DetailData1">
                   <ExpressionBindings>
-                    <Item1 Ref="97" EventName="BeforePrint" PropertyName="Text" Expression="[Recibo]" />
+                    <Item1 Ref="109" EventName="BeforePrint" PropertyName="Text" Expression="[Recibo]" />
                   </ExpressionBindings>
                 </Item2>
-                <Item3 Ref="98" ControlType="XRTableCell" Name="tableCell42" Weight="0.028465912225066944" Dpi="96" StyleName="DetailData1">
+                <Item3 Ref="110" ControlType="XRTableCell" Name="tableCell42" Weight="0.028465912225066944" Dpi="96" StyleName="DetailData1">
                   <ExpressionBindings>
-                    <Item1 Ref="99" EventName="BeforePrint" PropertyName="Text" Expression="[Póliza]" />
+                    <Item1 Ref="111" EventName="BeforePrint" PropertyName="Text" Expression="[Póliza]" />
                   </ExpressionBindings>
                 </Item3>
-                <Item4 Ref="100" ControlType="XRTableCell" Name="tableCell43" Weight="0.01872772933469035" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailData1">
+                <Item4 Ref="112" ControlType="XRTableCell" Name="tableCell43" Weight="0.01872772933469035" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailData1">
                   <ExpressionBindings>
-                    <Item1 Ref="101" EventName="BeforePrint" PropertyName="Text" Expression="[Ref_Banco]" />
+                    <Item1 Ref="113" EventName="BeforePrint" PropertyName="Text" Expression="[Ref_Banco]" />
                   </ExpressionBindings>
-                  <StylePriority Ref="102" UseTextAlignment="false" />
+                  <StylePriority Ref="114" UseTextAlignment="false" />
                 </Item4>
-                <Item5 Ref="103" ControlType="XRTableCell" Name="tableCell44" Weight="0.01841779882257635" Dpi="96" StyleName="DetailData1">
+                <Item5 Ref="115" ControlType="XRTableCell" Name="tableCell44" Weight="0.01841779882257635" Dpi="96" StyleName="DetailData1">
                   <ExpressionBindings>
-                    <Item1 Ref="104" EventName="BeforePrint" PropertyName="Text" Expression="[Ramo]" />
+                    <Item1 Ref="116" EventName="BeforePrint" PropertyName="Text" Expression="[Ramo]" />
                   </ExpressionBindings>
                 </Item5>
-                <Item6 Ref="105" ControlType="XRTableCell" Name="tableCell45" Weight="0.021345000164272553" Dpi="96" StyleName="DetailData1">
+                <Item6 Ref="117" ControlType="XRTableCell" Name="tableCell45" Weight="0.021345000164272553" Dpi="96" StyleName="DetailData1">
                   <ExpressionBindings>
-                    <Item1 Ref="106" EventName="BeforePrint" PropertyName="Text" Expression="[Plan]" />
+                    <Item1 Ref="118" EventName="BeforePrint" PropertyName="Text" Expression="[Plan]" />
                   </ExpressionBindings>
                 </Item6>
-                <Item7 Ref="107" ControlType="XRTableCell" Name="tableCell46" Weight="0.021553181984056542" TextAlignment="MiddleCenter" Dpi="96" StyleName="DetailData1">
+                <Item7 Ref="119" ControlType="XRTableCell" Name="tableCell46" Weight="0.021553181984056542" TextAlignment="MiddleCenter" Dpi="96" StyleName="DetailData1">
                   <ExpressionBindings>
-                    <Item1 Ref="108" EventName="BeforePrint" PropertyName="Text" Expression="[F. Ingreso]" />
-                  </ExpressionBindings>
-                  <StylePriority Ref="109" UseTextAlignment="false" />
-                </Item7>
-                <Item8 Ref="110" ControlType="XRTableCell" Name="tableCell47" Weight="0.019432301954789594" TextAlignment="MiddleCenter" Dpi="96" StyleName="DetailData1">
-                  <ExpressionBindings>
-                    <Item1 Ref="111" EventName="BeforePrint" PropertyName="Text" Expression="[Desde]" />
-                  </ExpressionBindings>
-                  <StylePriority Ref="112" UseTextAlignment="false" />
-                </Item8>
-                <Item9 Ref="113" ControlType="XRTableCell" Name="tableCell48" Weight="0.018169167258522727" TextAlignment="MiddleCenter" Dpi="96" StyleName="DetailData1">
-                  <ExpressionBindings>
-                    <Item1 Ref="114" EventName="BeforePrint" PropertyName="Text" Expression="[Hasta]" />
-                  </ExpressionBindings>
-                  <StylePriority Ref="115" UseTextAlignment="false" />
-                </Item9>
-                <Item10 Ref="116" ControlType="XRTableCell" Name="tableCell49" Weight="0.019396364544438136" TextAlignment="MiddleCenter" Dpi="96" StyleName="DetailData1">
-                  <ExpressionBindings>
-                    <Item1 Ref="117" EventName="BeforePrint" PropertyName="Text" Expression="[Cod. Tenedor]" />
-                  </ExpressionBindings>
-                  <StylePriority Ref="118" UseTextAlignment="false" />
-                </Item10>
-                <Item11 Ref="119" ControlType="XRTableCell" Name="tableCell50" Weight="0.019890002613938827" TextAlignment="MiddleCenter" Dpi="96" StyleName="DetailData1">
-                  <ExpressionBindings>
-                    <Item1 Ref="120" EventName="BeforePrint" PropertyName="Text" Expression="[Id Cliente]" />
+                    <Item1 Ref="120" EventName="BeforePrint" PropertyName="Text" Expression="[F. Ingreso]" />
                   </ExpressionBindings>
                   <StylePriority Ref="121" UseTextAlignment="false" />
-                </Item11>
-                <Item12 Ref="122" ControlType="XRTableCell" Name="tableCell51" Weight="0.01704909499820779" Dpi="96" StyleName="DetailData1">
+                </Item7>
+                <Item8 Ref="122" ControlType="XRTableCell" Name="tableCell47" Weight="0.019432301954789594" TextAlignment="MiddleCenter" Dpi="96" StyleName="DetailData1">
                   <ExpressionBindings>
-                    <Item1 Ref="123" EventName="BeforePrint" PropertyName="Text" Expression="[Cobis]" />
+                    <Item1 Ref="123" EventName="BeforePrint" PropertyName="Text" Expression="[Desde]" />
+                  </ExpressionBindings>
+                  <StylePriority Ref="124" UseTextAlignment="false" />
+                </Item8>
+                <Item9 Ref="125" ControlType="XRTableCell" Name="tableCell48" Weight="0.018169167258522727" TextAlignment="MiddleCenter" Dpi="96" StyleName="DetailData1">
+                  <ExpressionBindings>
+                    <Item1 Ref="126" EventName="BeforePrint" PropertyName="Text" Expression="[Hasta]" />
+                  </ExpressionBindings>
+                  <StylePriority Ref="127" UseTextAlignment="false" />
+                </Item9>
+                <Item10 Ref="128" ControlType="XRTableCell" Name="tableCell49" Weight="0.019396364544438136" TextAlignment="MiddleCenter" Dpi="96" StyleName="DetailData1">
+                  <ExpressionBindings>
+                    <Item1 Ref="129" EventName="BeforePrint" PropertyName="Text" Expression="[Cod. Tenedor]" />
+                  </ExpressionBindings>
+                  <StylePriority Ref="130" UseTextAlignment="false" />
+                </Item10>
+                <Item11 Ref="131" ControlType="XRTableCell" Name="tableCell50" Weight="0.019890002613938827" TextAlignment="MiddleCenter" Dpi="96" StyleName="DetailData1">
+                  <ExpressionBindings>
+                    <Item1 Ref="132" EventName="BeforePrint" PropertyName="Text" Expression="[Id Cliente]" />
+                  </ExpressionBindings>
+                  <StylePriority Ref="133" UseTextAlignment="false" />
+                </Item11>
+                <Item12 Ref="134" ControlType="XRTableCell" Name="tableCell51" Weight="0.01704909499820779" Dpi="96" StyleName="DetailData1">
+                  <ExpressionBindings>
+                    <Item1 Ref="135" EventName="BeforePrint" PropertyName="Text" Expression="[Cobis]" />
                   </ExpressionBindings>
                 </Item12>
-                <Item13 Ref="124" ControlType="XRTableCell" Name="tableCell52" Weight="0.06632819985599885" Dpi="96" StyleName="DetailData1">
+                <Item13 Ref="136" ControlType="XRTableCell" Name="tableCell52" Weight="0.06632819985599885" Dpi="96" StyleName="DetailData1">
                   <ExpressionBindings>
-                    <Item1 Ref="125" EventName="BeforePrint" PropertyName="Text" Expression="[Cliente]" />
+                    <Item1 Ref="137" EventName="BeforePrint" PropertyName="Text" Expression="[Cliente]" />
                   </ExpressionBindings>
                 </Item13>
-                <Item14 Ref="126" ControlType="XRTableCell" Name="tableCell53" Weight="0.03509069136102283" Dpi="96" StyleName="DetailData1">
+                <Item14 Ref="138" ControlType="XRTableCell" Name="tableCell53" Weight="0.03509069136102283" Dpi="96" StyleName="DetailData1">
                   <ExpressionBindings>
-                    <Item1 Ref="127" EventName="BeforePrint" PropertyName="Text" Expression="[IDENTIDAD PERSONAL]" />
+                    <Item1 Ref="139" EventName="BeforePrint" PropertyName="Text" Expression="[IDENTIDAD PERSONAL]" />
                   </ExpressionBindings>
                 </Item14>
-                <Item15 Ref="128" ControlType="XRTableCell" Name="tableCell54" Weight="0.022182049180178066" Dpi="96" StyleName="DetailData1">
+                <Item15 Ref="140" ControlType="XRTableCell" Name="tableCell54" Weight="0.022182049180178066" Dpi="96" StyleName="DetailData1">
                   <ExpressionBindings>
-                    <Item1 Ref="129" EventName="BeforePrint" PropertyName="Text" Expression="[RUC]" />
+                    <Item1 Ref="141" EventName="BeforePrint" PropertyName="Text" Expression="[RUC]" />
                   </ExpressionBindings>
                 </Item15>
-                <Item16 Ref="130" ControlType="XRTableCell" Name="tableCell55" Weight="0.03359591473358136" Dpi="96" StyleName="DetailData1">
+                <Item16 Ref="142" ControlType="XRTableCell" Name="tableCell55" Weight="0.03359591473358136" Dpi="96" StyleName="DetailData1">
                   <ExpressionBindings>
-                    <Item1 Ref="131" EventName="BeforePrint" PropertyName="Text" Expression="[TIPO PERSONA]" />
+                    <Item1 Ref="143" EventName="BeforePrint" PropertyName="Text" Expression="[TIPO PERSONA]" />
                   </ExpressionBindings>
                 </Item16>
-                <Item17 Ref="132" ControlType="XRTableCell" Name="tableCell56" Weight="0.02119491923939098" TextAlignment="MiddleCenter" Dpi="96" StyleName="DetailData1">
+                <Item17 Ref="144" ControlType="XRTableCell" Name="tableCell56" Weight="0.02119491923939098" TextAlignment="MiddleCenter" Dpi="96" StyleName="DetailData1">
                   <ExpressionBindings>
-                    <Item1 Ref="133" EventName="BeforePrint" PropertyName="Text" Expression="[Cuotas]" />
+                    <Item1 Ref="145" EventName="BeforePrint" PropertyName="Text" Expression="[Cuotas]" />
                   </ExpressionBindings>
-                  <StylePriority Ref="134" UseTextAlignment="false" />
+                  <StylePriority Ref="146" UseTextAlignment="false" />
                 </Item17>
-                <Item18 Ref="135" ControlType="XRTableCell" Name="tableCell57" Weight="0.03357319571755149" Dpi="96" StyleName="DetailData1">
+                <Item18 Ref="147" ControlType="XRTableCell" Name="tableCell57" Weight="0.03357319571755149" Dpi="96" StyleName="DetailData1">
                   <ExpressionBindings>
-                    <Item1 Ref="136" EventName="BeforePrint" PropertyName="Text" Expression="[Forma cobro]" />
+                    <Item1 Ref="148" EventName="BeforePrint" PropertyName="Text" Expression="[Forma cobro]" />
                   </ExpressionBindings>
                 </Item18>
-                <Item19 Ref="137" ControlType="XRTableCell" Name="tableCell58" Weight="0.028529536507346413" Dpi="96" StyleName="DetailData1">
+                <Item19 Ref="149" ControlType="XRTableCell" Name="tableCell58" Weight="0.028529536507346413" Dpi="96" StyleName="DetailData1">
                   <ExpressionBindings>
-                    <Item1 Ref="138" EventName="BeforePrint" PropertyName="Text" Expression="[frecuencia]" />
+                    <Item1 Ref="150" EventName="BeforePrint" PropertyName="Text" Expression="[frecuencia]" />
                   </ExpressionBindings>
                 </Item19>
-                <Item20 Ref="139" ControlType="XRTableCell" Name="tableCell59" Weight="0.02650718862360174" Dpi="96" StyleName="DetailData1">
+                <Item20 Ref="151" ControlType="XRTableCell" Name="tableCell59" Weight="0.02650718862360174" Dpi="96" StyleName="DetailData1">
                   <ExpressionBindings>
-                    <Item1 Ref="140" EventName="BeforePrint" PropertyName="Text" Expression="[Prestamo]" />
+                    <Item1 Ref="152" EventName="BeforePrint" PropertyName="Text" Expression="[Prestamo]" />
                   </ExpressionBindings>
                 </Item20>
-                <Item21 Ref="141" ControlType="XRTableCell" Name="tableCell60" Weight="0.01766080682927912" Dpi="96" StyleName="DetailData1">
+                <Item21 Ref="153" ControlType="XRTableCell" Name="tableCell60" Weight="0.01766080682927912" Dpi="96" StyleName="DetailData1">
                   <ExpressionBindings>
-                    <Item1 Ref="142" EventName="BeforePrint" PropertyName="Text" Expression="[Finca]" />
+                    <Item1 Ref="154" EventName="BeforePrint" PropertyName="Text" Expression="[Finca]" />
                   </ExpressionBindings>
                 </Item21>
-                <Item22 Ref="143" ControlType="XRTableCell" Name="tableCell61" Weight="0.027763663205233487" TextFormatString="{0:C2}" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailData1">
+                <Item22 Ref="155" ControlType="XRTableCell" Name="tableCell61" Weight="0.027763663205233487" TextFormatString="{0:C2}" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailData1">
                   <ExpressionBindings>
-                    <Item1 Ref="144" EventName="BeforePrint" PropertyName="Text" Expression="[Facturado]" />
-                  </ExpressionBindings>
-                  <StylePriority Ref="145" UseTextAlignment="false" />
-                </Item22>
-                <Item23 Ref="146" ControlType="XRTableCell" Name="tableCell62" Weight="0.022207202911376952" TextFormatString="{0:C2}" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailData1">
-                  <ExpressionBindings>
-                    <Item1 Ref="147" EventName="BeforePrint" PropertyName="Text" Expression="[Pagado]" />
-                  </ExpressionBindings>
-                  <StylePriority Ref="148" UseTextAlignment="false" />
-                </Item23>
-                <Item24 Ref="149" ControlType="XRTableCell" Name="tableCell63" Weight="0.02751281218095259" TextFormatString="{0:C2}" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailData1">
-                  <ExpressionBindings>
-                    <Item1 Ref="150" EventName="BeforePrint" PropertyName="Text" Expression="[Pendiente]" />
-                  </ExpressionBindings>
-                  <StylePriority Ref="151" UseTextAlignment="false" />
-                </Item24>
-                <Item25 Ref="152" ControlType="XRTableCell" Name="tableCell64" Weight="0.025996607000177557" TextFormatString="{0:C2}" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailData1">
-                  <ExpressionBindings>
-                    <Item1 Ref="153" EventName="BeforePrint" PropertyName="Text" Expression="[Corriente]" />
-                  </ExpressionBindings>
-                  <StylePriority Ref="154" UseTextAlignment="false" />
-                </Item25>
-                <Item26 Ref="155" ControlType="XRTableCell" Name="tableCell65" Weight="0.01741439645940607" TextFormatString="{0:C2}" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailData1">
-                  <ExpressionBindings>
-                    <Item1 Ref="156" EventName="BeforePrint" PropertyName="Text" Expression="[30-60]" />
+                    <Item1 Ref="156" EventName="BeforePrint" PropertyName="Text" Expression="[Facturado]" />
                   </ExpressionBindings>
                   <StylePriority Ref="157" UseTextAlignment="false" />
-                </Item26>
-                <Item27 Ref="158" ControlType="XRTableCell" Name="tableCell66" Weight="0.01741439645940607" TextFormatString="{0:C2}" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailData1">
+                </Item22>
+                <Item23 Ref="158" ControlType="XRTableCell" Name="tableCell62" Weight="0.022207202911376952" TextFormatString="{0:C2}" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailData1">
                   <ExpressionBindings>
-                    <Item1 Ref="159" EventName="BeforePrint" PropertyName="Text" Expression="[60-90]" />
+                    <Item1 Ref="159" EventName="BeforePrint" PropertyName="Text" Expression="[Pagado]" />
                   </ExpressionBindings>
                   <StylePriority Ref="160" UseTextAlignment="false" />
-                </Item27>
-                <Item28 Ref="161" ControlType="XRTableCell" Name="tableCell67" Weight="0.019942883578213777" TextFormatString="{0:C2}" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailData1">
+                </Item23>
+                <Item24 Ref="161" ControlType="XRTableCell" Name="cellCancelada" Weight="0.022207202911376952" TextFormatString="{0:C2}" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailData1">
                   <ExpressionBindings>
-                    <Item1 Ref="162" EventName="BeforePrint" PropertyName="Text" Expression="[90-120]" />
+                    <Item1 Ref="162" EventName="BeforePrint" PropertyName="Text" Expression="[Cancelada]" />
                   </ExpressionBindings>
                   <StylePriority Ref="163" UseTextAlignment="false" />
-                </Item28>
-                <Item29 Ref="164" ControlType="XRTableCell" Name="tableCell68" Weight="0.013371921886097302" TextFormatString="{0:C2}" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailData1">
+                </Item24>
+                <Item25 Ref="164" ControlType="XRTableCell" Name="tableCell63" Weight="0.02751281218095259" TextFormatString="{0:C2}" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailData1">
                   <ExpressionBindings>
-                    <Item1 Ref="165" EventName="BeforePrint" PropertyName="Text" Expression="[120]" />
+                    <Item1 Ref="165" EventName="BeforePrint" PropertyName="Text" Expression="[Pendiente]" />
                   </ExpressionBindings>
                   <StylePriority Ref="166" UseTextAlignment="false" />
-                </Item29>
-                <Item30 Ref="167" ControlType="XRTableCell" Name="tableCell69" Weight="0.020191817261800932" TextFormatString="{0:C2}" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailData1">
+                </Item25>
+                <Item26 Ref="167" ControlType="XRTableCell" Name="tableCell64" Weight="0.025996607000177557" TextFormatString="{0:C2}" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailData1">
                   <ExpressionBindings>
-                    <Item1 Ref="168" EventName="BeforePrint" PropertyName="Text" Expression="[Por vencer]" />
+                    <Item1 Ref="168" EventName="BeforePrint" PropertyName="Text" Expression="[Corriente]" />
                   </ExpressionBindings>
                   <StylePriority Ref="169" UseTextAlignment="false" />
-                </Item30>
-                <Item31 Ref="170" ControlType="XRTableCell" Name="tableCell70" Weight="0.020514999054358985" TextFormatString="{0:C2}" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailData1">
+                </Item26>
+                <Item27 Ref="170" ControlType="XRTableCell" Name="tableCell65" Weight="0.01741439645940607" TextFormatString="{0:C2}" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailData1">
                   <ExpressionBindings>
-                    <Item1 Ref="171" EventName="BeforePrint" PropertyName="Text" Expression="[Vencido]" />
+                    <Item1 Ref="171" EventName="BeforePrint" PropertyName="Text" Expression="[30-60]" />
                   </ExpressionBindings>
                   <StylePriority Ref="172" UseTextAlignment="false" />
+                </Item27>
+                <Item28 Ref="173" ControlType="XRTableCell" Name="tableCell66" Weight="0.01741439645940607" TextFormatString="{0:C2}" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailData1">
+                  <ExpressionBindings>
+                    <Item1 Ref="174" EventName="BeforePrint" PropertyName="Text" Expression="[60-90]" />
+                  </ExpressionBindings>
+                  <StylePriority Ref="175" UseTextAlignment="false" />
+                </Item28>
+                <Item29 Ref="176" ControlType="XRTableCell" Name="tableCell67" Weight="0.019942883578213777" TextFormatString="{0:C2}" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailData1">
+                  <ExpressionBindings>
+                    <Item1 Ref="177" EventName="BeforePrint" PropertyName="Text" Expression="[90-120]" />
+                  </ExpressionBindings>
+                  <StylePriority Ref="178" UseTextAlignment="false" />
+                </Item29>
+                <Item30 Ref="179" ControlType="XRTableCell" Name="tableCell68" Weight="0.013371921886097302" TextFormatString="{0:C2}" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailData1">
+                  <ExpressionBindings>
+                    <Item1 Ref="180" EventName="BeforePrint" PropertyName="Text" Expression="[120]" />
+                  </ExpressionBindings>
+                  <StylePriority Ref="181" UseTextAlignment="false" />
+                </Item30>
+                <Item31 Ref="182" ControlType="XRTableCell" Name="tableCell69" Weight="0.020191817261800932" TextFormatString="{0:C2}" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailData1">
+                  <ExpressionBindings>
+                    <Item1 Ref="183" EventName="BeforePrint" PropertyName="Text" Expression="[Por vencer]" />
+                  </ExpressionBindings>
+                  <StylePriority Ref="184" UseTextAlignment="false" />
                 </Item31>
-                <Item32 Ref="173" ControlType="XRTableCell" Name="tableCell71" Weight="0.027851589610407852" Dpi="96" StyleName="DetailData1">
+                <Item32 Ref="185" ControlType="XRTableCell" Name="tableCell70" Weight="0.020514999054358985" TextFormatString="{0:C2}" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailData1">
                   <ExpressionBindings>
-                    <Item1 Ref="174" EventName="BeforePrint" PropertyName="Text" Expression="[Fecha Último Pago]" />
+                    <Item1 Ref="186" EventName="BeforePrint" PropertyName="Text" Expression="[Vencido]" />
                   </ExpressionBindings>
+                  <StylePriority Ref="187" UseTextAlignment="false" />
                 </Item32>
-                <Item33 Ref="175" ControlType="XRTableCell" Name="tableCell72" Weight="0.025269996056601816" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailData1">
+                <Item33 Ref="188" ControlType="XRTableCell" Name="tableCell71" Weight="0.027851589610407852" Dpi="96" StyleName="DetailData1">
                   <ExpressionBindings>
-                    <Item1 Ref="176" EventName="BeforePrint" PropertyName="Text" Expression="[Dias Vencidos]" />
+                    <Item1 Ref="189" EventName="BeforePrint" PropertyName="Text" Expression="[Fecha Último Pago]" />
                   </ExpressionBindings>
-                  <StylePriority Ref="177" UseTextAlignment="false" />
                 </Item33>
-                <Item34 Ref="178" ControlType="XRTableCell" Name="tableCell73" Weight="0.02261363475448836" Dpi="96" StyleName="DetailData1">
+                <Item34 Ref="190" ControlType="XRTableCell" Name="tableCell72" Weight="0.025269996056601816" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailData1">
                   <ExpressionBindings>
-                    <Item1 Ref="179" EventName="BeforePrint" PropertyName="Text" Expression="[Codigo Ramo]" />
-                  </ExpressionBindings>
-                </Item34>
-                <Item35 Ref="180" ControlType="XRTableCell" Name="tableCell74" Weight="0.018117951459600178" TextAlignment="MiddleCenter" Dpi="96" StyleName="DetailData1">
-                  <ExpressionBindings>
-                    <Item1 Ref="181" EventName="BeforePrint" PropertyName="Text" Expression="[Estatus]" />
-                  </ExpressionBindings>
-                  <StylePriority Ref="182" UseTextAlignment="false" />
-                </Item35>
-                <Item36 Ref="183" ControlType="XRTableCell" Name="tableCell75" Weight="0.025948180055057668" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailData1">
-                  <ExpressionBindings>
-                    <Item1 Ref="184" EventName="BeforePrint" PropertyName="Text" Expression="[Tipo Operacion]" />
-                  </ExpressionBindings>
-                  <StylePriority Ref="185" UseTextAlignment="false" />
-                </Item36>
-                <Item37 Ref="186" ControlType="XRTableCell" Name="tableCell76" Weight="0.05776636350293377" Dpi="96" StyleName="DetailData1">
-                  <ExpressionBindings>
-                    <Item1 Ref="187" EventName="BeforePrint" PropertyName="Text" Expression="[Acredor]" />
-                  </ExpressionBindings>
-                </Item37>
-                <Item38 Ref="188" ControlType="XRTableCell" Name="tableCell77" Weight="0.06319249985403674" Dpi="96" StyleName="DetailData1">
-                  <ExpressionBindings>
-                    <Item1 Ref="189" EventName="BeforePrint" PropertyName="Text" Expression="[Corredor]" />
-                  </ExpressionBindings>
-                </Item38>
-                <Item39 Ref="190" ControlType="XRTableCell" Name="tableCell78" Weight="0.029029314615693518" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailData1">
-                  <ExpressionBindings>
-                    <Item1 Ref="191" EventName="BeforePrint" PropertyName="Text" Expression="[Descuento]" />
+                    <Item1 Ref="191" EventName="BeforePrint" PropertyName="Text" Expression="[Dias Vencidos]" />
                   </ExpressionBindings>
                   <StylePriority Ref="192" UseTextAlignment="false" />
-                </Item39>
-                <Item40 Ref="193" ControlType="XRTableCell" Name="tableCell81" Weight="0.02181817913791386" Multiline="true" Dpi="96" StyleName="DetailData1" Padding="2,2,0,0,96">
+                </Item34>
+                <Item35 Ref="193" ControlType="XRTableCell" Name="tableCell73" Weight="0.02261363475448836" Dpi="96" StyleName="DetailData1">
                   <ExpressionBindings>
-                    <Item1 Ref="194" EventName="BeforePrint" PropertyName="Text" Expression="[Placa]" />
+                    <Item1 Ref="194" EventName="BeforePrint" PropertyName="Text" Expression="[Codigo Ramo]" />
+                  </ExpressionBindings>
+                </Item35>
+                <Item36 Ref="195" ControlType="XRTableCell" Name="tableCell74" Weight="0.018117951459600178" TextAlignment="MiddleCenter" Dpi="96" StyleName="DetailData1">
+                  <ExpressionBindings>
+                    <Item1 Ref="196" EventName="BeforePrint" PropertyName="Text" Expression="[Estatus]" />
+                  </ExpressionBindings>
+                  <StylePriority Ref="197" UseTextAlignment="false" />
+                </Item36>
+                <Item37 Ref="198" ControlType="XRTableCell" Name="tableCell75" Weight="0.025948180055057668" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailData1">
+                  <ExpressionBindings>
+                    <Item1 Ref="199" EventName="BeforePrint" PropertyName="Text" Expression="[Tipo Operacion]" />
+                  </ExpressionBindings>
+                  <StylePriority Ref="200" UseTextAlignment="false" />
+                </Item37>
+                <Item38 Ref="201" ControlType="XRTableCell" Name="tableCell76" Weight="0.05776636350293377" Dpi="96" StyleName="DetailData1">
+                  <ExpressionBindings>
+                    <Item1 Ref="202" EventName="BeforePrint" PropertyName="Text" Expression="[Acredor]" />
+                  </ExpressionBindings>
+                </Item38>
+                <Item39 Ref="203" ControlType="XRTableCell" Name="tableCell84" Weight="0.057727259978779" Dpi="96" StyleName="DetailData1">
+                  <ExpressionBindings>
+                    <Item1 Ref="204" EventName="BeforePrint" PropertyName="Text" Expression="[OperadoPor]" />
+                  </ExpressionBindings>
+                </Item39>
+                <Item40 Ref="205" ControlType="XRTableCell" Name="tableCell77" Weight="0.06319249985403674" Dpi="96" StyleName="DetailData1">
+                  <ExpressionBindings>
+                    <Item1 Ref="206" EventName="BeforePrint" PropertyName="Text" Expression="[Corredor]" />
                   </ExpressionBindings>
                 </Item40>
-                <Item41 Ref="195" ControlType="XRTableCell" Name="tableCell82" Weight="0.04636590528126094" Multiline="true" Dpi="96" StyleName="DetailData1" Padding="2,2,0,0,96">
+                <Item41 Ref="207" ControlType="XRTableCell" Name="tableCell78" Weight="0.029029314615693518" TextAlignment="MiddleRight" Dpi="96" StyleName="DetailData1">
                   <ExpressionBindings>
-                    <Item1 Ref="196" EventName="BeforePrint" PropertyName="Text" Expression="[Correo del Pagador]" />
+                    <Item1 Ref="208" EventName="BeforePrint" PropertyName="Text" Expression="[Descuento]" />
                   </ExpressionBindings>
+                  <StylePriority Ref="209" UseTextAlignment="false" />
                 </Item41>
+                <Item42 Ref="210" ControlType="XRTableCell" Name="tableCell81" Weight="0.02181817913791386" Multiline="true" Dpi="96" StyleName="DetailData1" Padding="2,2,0,0,96">
+                  <ExpressionBindings>
+                    <Item1 Ref="211" EventName="BeforePrint" PropertyName="Text" Expression="[Placa]" />
+                  </ExpressionBindings>
+                </Item42>
+                <Item43 Ref="212" ControlType="XRTableCell" Name="tableCell82" Weight="0.04636590528126094" Multiline="true" Dpi="96" StyleName="DetailData1" Padding="2,2,0,0,96">
+                  <ExpressionBindings>
+                    <Item1 Ref="213" EventName="BeforePrint" PropertyName="Text" Expression="[Correo del Pagador]" />
+                  </ExpressionBindings>
+                </Item43>
               </Cells>
             </Item1>
           </Rows>
         </Item1>
       </Controls>
     </Item4>
-    <Item5 Ref="197" ControlType="BottomMarginBand" Name="BottomMargin" HeightF="87" Dpi="96">
+    <Item5 Ref="214" ControlType="BottomMarginBand" Name="BottomMargin" HeightF="87" Dpi="96">
       <Controls>
-        <Item1 Ref="198" ControlType="XRPageInfo" Name="pageInfo1" PageInfo="DateTime" SizeF="2200.964,22" LocationFloat="0,0" Dpi="96" StyleName="PageInfo" />
-        <Item2 Ref="199" ControlType="XRPageInfo" Name="pageInfo2" TextFormatString="Page {0} of {1}" TextAlignment="TopRight" SizeF="2499.047,22" LocationFloat="2200.964,0" Dpi="96" StyleName="PageInfo" />
+        <Item1 Ref="215" ControlType="XRLabel" Name="lblPieExportacion" SizeF="2200.964,22" LocationFloat="0,0" Dpi="96" StyleName="PageInfo">
+          <ExpressionBindings>
+            <Item1 Ref="216" EventName="BeforePrint" PropertyName="Text" Expression="[Cabecera.generado]" />
+          </ExpressionBindings>
+        </Item1>
+        <Item2 Ref="217" ControlType="XRPageInfo" Name="pageInfo2" TextFormatString="Page {0} of {1}" TextAlignment="TopRight" SizeF="2499.047,22" LocationFloat="2200.964,0" Dpi="96" StyleName="PageInfo" />
       </Controls>
     </Item5>
   </Bands>
   <StyleSheet>
-    <Item1 Ref="200" Name="Title" BorderStyle="Inset" Padding="6,6,0,0,96" Font="Arial, 21.25pt" ForeColor="255,64,70,80" BackColor="Transparent" BorderColor="Black" Sides="None" StringFormat="Near;Near;0;None;Character;GenericDefault" BorderWidthSerializable="1" />
-    <Item2 Ref="201" Name="DetailCaption1" BorderStyle="Inset" Padding="6,6,0,0,96" Font="Arial, 8.25pt, style=Bold" ForeColor="White" BackColor="255,23,104,196" BorderColor="White" Sides="Left" StringFormat="Near;Center;0;None;Character;GenericDefault" TextAlignment="MiddleLeft" BorderWidthSerializable="2" />
-    <Item3 Ref="202" Name="DetailData1" BorderStyle="Inset" Padding="6,6,0,0,96" Font="Arial, 8.25pt" ForeColor="Black" BorderColor="Transparent" Sides="Left" StringFormat="Near;Center;0;None;Character;GenericDefault" TextAlignment="MiddleLeft" BorderWidthSerializable="2" />
-    <Item4 Ref="203" Name="DetailData3_Odd" BorderStyle="Inset" Padding="6,6,0,0,96" Font="Arial, 8.25pt" ForeColor="Black" BackColor="255,243,245,248" BorderColor="Transparent" Sides="None" StringFormat="Near;Center;0;None;Character;GenericDefault" TextAlignment="MiddleLeft" BorderWidthSerializable="1" />
-    <Item5 Ref="204" Name="PageInfo" BorderStyle="Inset" Padding="6,6,0,0,96" Font="Arial, 8.25pt, style=Bold" ForeColor="255,64,70,80" StringFormat="Near;Near;0;None;Character;GenericDefault" />
+    <Item1 Ref="218" Name="Title" BorderStyle="Inset" Padding="6,6,0,0,96" Font="Arial, 21.25pt" ForeColor="255,64,70,80" BackColor="Transparent" BorderColor="Black" Sides="None" StringFormat="Near;Near;0;None;Character;GenericDefault" BorderWidthSerializable="1" />
+    <Item2 Ref="219" Name="DetailCaption1" BorderStyle="Inset" Padding="6,6,0,0,96" Font="Arial, 8.25pt, style=Bold" ForeColor="White" BackColor="255,23,104,196" BorderColor="White" Sides="Left" StringFormat="Near;Center;0;None;Character;GenericDefault" TextAlignment="MiddleLeft" BorderWidthSerializable="2" />
+    <Item3 Ref="220" Name="DetailData1" BorderStyle="Inset" Padding="6,6,0,0,96" Font="Arial, 8.25pt" ForeColor="Black" BorderColor="Transparent" Sides="Left" StringFormat="Near;Center;0;None;Character;GenericDefault" TextAlignment="MiddleLeft" BorderWidthSerializable="2" />
+    <Item4 Ref="221" Name="DetailData3_Odd" BorderStyle="Inset" Padding="6,6,0,0,96" Font="Arial, 8.25pt" ForeColor="Black" BackColor="255,243,245,248" BorderColor="Transparent" Sides="None" StringFormat="Near;Center;0;None;Character;GenericDefault" TextAlignment="MiddleLeft" BorderWidthSerializable="1" />
+    <Item5 Ref="222" Name="PageInfo" BorderStyle="Inset" Padding="6,6,0,0,96" Font="Arial, 8.25pt, style=Bold" ForeColor="255,64,70,80" StringFormat="Near;Near;0;None;Character;GenericDefault" />
   </StyleSheet>
   <ParameterPanelLayoutItems>
-    <Item1 Ref="205" LayoutItemType="Parameter" Parameter="#Ref-3" />
-    <Item2 Ref="206" LayoutItemType="Parameter" Parameter="#Ref-7" />
-    <Item3 Ref="207" LayoutItemType="Parameter" Parameter="#Ref-9" />
-    <Item4 Ref="208" LayoutItemType="Parameter" Parameter="#Ref-11" />
-    <Item5 Ref="209" LayoutItemType="Parameter" Parameter="#Ref-12" />
-    <Item6 Ref="210" LayoutItemType="Parameter" Parameter="#Ref-14" />
+    <Item1 Ref="223" LayoutItemType="Parameter" Parameter="#Ref-3" />
+    <Item2 Ref="224" LayoutItemType="Parameter" Parameter="#Ref-7" />
+    <Item3 Ref="225" LayoutItemType="Parameter" Parameter="#Ref-9" />
+    <Item4 Ref="226" LayoutItemType="Parameter" Parameter="#Ref-11" />
+    <Item5 Ref="227" LayoutItemType="Parameter" Parameter="#Ref-12" />
+    <Item6 Ref="228" LayoutItemType="Parameter" Parameter="#Ref-14" />
   </ParameterPanelLayoutItems>
   <ObjectStorage>
     <Item1 ObjectType="DevExpress.XtraReports.Serialization.ObjectStorageInfo, DevExpress.XtraReports.v22.1" Ref="2" Content="System.DateTime" Type="System.Type" />
     <Item2 Ref="5" ObjectType="DevExpress.XtraReports.Parameters.StaticListLookUpSettings, DevExpress.Printing.v22.1.Core">
       <LookUpValues>
-        <Item1 Ref="212" Value="#Ref-211" Description="Casa Matriz" />
+        <Item1 Ref="230" Value="#Ref-229" Description="Casa Matriz" />
       </LookUpValues>
     </Item2>
-    <Item3 Ref="8" ObjectType="DevExpress.XtraReports.Parameters.DynamicListLookUpSettings, DevExpress.Printing.v22.1.Core" DataMember="FilterCtgRamo" ValueMember="code" DisplayMember="name" SortMember="name" SortOrder="Ascending" />
+    <Item3 Ref="8" ObjectType="DevExpress.XtraReports.Parameters.DynamicListLookUpSettings, DevExpress.Printing.v22.1.Core" DataSource="#Ref-0" DataMember="FilterCtgRamo" ValueMember="code" DisplayMember="name" SortMember="name" SortOrder="Ascending" />
     <Item4 Ref="10" ObjectType="DevExpress.XtraReports.Parameters.DynamicListLookUpSettings, DevExpress.Printing.v22.1.Core" DataMember="FilterCtgProd" ValueMember="code" DisplayMember="name" SortMember="name" SortOrder="Ascending" />
     <Item5 Ref="13" ObjectType="DevExpress.XtraReports.Parameters.DynamicListLookUpSettings, DevExpress.Printing.v22.1.Core" DataMember="FilterCtgHolder" ValueMember="id" DisplayMember="Nombre Completo" SortMember="Nombre Completo" SortOrder="Ascending" />
-    <Item6 Ref="0" ObjectType="DevExpress.DataAccess.Sql.SqlDataSource,DevExpress.DataAccess.v22.1" Name="sqlDataSource1" Base64="PFNxbERhdGFTb3VyY2UgTmFtZT0ic3FsRGF0YVNvdXJjZTEiPjxDb25uZWN0aW9uIE5hbWU9IlNpczExRGF0YWJhc2UiIEZyb21BcHBDb25maWc9InRydWUiIC8+PFF1ZXJ5IFR5cGU9IkN1c3RvbVNxbFF1ZXJ5IiBOYW1lPSJDdXN0b21TcWxRdWVyeSI+PFBhcmFtZXRlciBOYW1lPSJGZWNoYSIgVHlwZT0iRGV2RXhwcmVzcy5EYXRhQWNjZXNzLkV4cHJlc3Npb24iPihTeXN0ZW0uRGF0ZVRpbWUpKD9GZWNoYSk8L1BhcmFtZXRlcj48UGFyYW1ldGVyIE5hbWU9InJhbW8iIFR5cGU9IkRldkV4cHJlc3MuRGF0YUFjY2Vzcy5FeHByZXNzaW9uIj4oU3lzdGVtLlN0cmluZykoP3JhbW8pPC9QYXJhbWV0ZXI+PFBhcmFtZXRlciBOYW1lPSJwb2xpemEiIFR5cGU9IkRldkV4cHJlc3MuRGF0YUFjY2Vzcy5FeHByZXNzaW9uIj4oU3lzdGVtLlN0cmluZykoP3BvbGl6YSk8L1BhcmFtZXRlcj48UGFyYW1ldGVyIE5hbWU9InByb2R1Y3RvIiBUeXBlPSJEZXZFeHByZXNzLkRhdGFBY2Nlc3MuRXhwcmVzc2lvbiI+KFN5c3RlbS5TdHJpbmcpKD9wcm9kdWN0byk8L1BhcmFtZXRlcj48UGFyYW1ldGVyIE5hbWU9ImhvbGRlciIgVHlwZT0iRGV2RXhwcmVzcy5EYXRhQWNjZXNzLkV4cHJlc3Npb24iPihTeXN0ZW0uU3RyaW5nKSg/Y29udHJhdGFudGUpPC9QYXJhbWV0ZXI+PFNxbD5TRUxFQ1QgDQoNCiAgICBwLmlkIEFTIElkLA0KCUNBU0UgV0hFTiBJU05VTEwoYW4uY29udHJhY3RZZWFyLDApID0gMSBUSEVOIElTTlVMTChmci5maXNjYWxOdW1iZXIsJzAnKSBFTFNFIElTTlVMTChhbi5maXNjYWxOdW1iZXIsSVNOVUxMKHAuZmlzY2FsTnVtYmVyLCcwJykpIEVORCBBUyBSZWNpYm8sDQogICAgcC5jb2RlIEFTIFtQw7NsaXphXSwNCiAgICAwIEFTIFJlZl9CYW5jbywNCiAgICBwci5uYW1lIEFTIFJhbW8sDQogICAgcC5jb21tZXJjaWFsIEFTIFtQbGFuXSwNCiAgICBGT1JNQVQoQ0FTVChwLmFjdGl2ZURhdGUgQVMgZGF0ZXRpbWUyKSBBVCBUSU1FIFpPTkUgJ1VUQycgQVQgVElNRSBaT05FICdTQSBQYWNpZmljIFN0YW5kYXJkIFRpbWUnLCAnZGQvTU0veXl5eScpIEFTIFtGLiBJbmdyZXNvXSwNCglGT1JNQVQoQ0FTVChmZWNoYXMuW3N0YXJ0XSBBUyBkYXRldGltZTIpIEFUIFRJTUUgWk9ORSAnVVRDJyBBVCBUSU1FIFpPTkUgJ1NBIFBhY2lmaWMgU3RhbmRhcmQgVGltZScsICdkZC9NTS95eXl5JykgQVMgRGVzZGUsDQoJRk9STUFUKENBU1QoZmVjaGFzLltlbmRdIEFTIGRhdGV0aW1lMikgQVQgVElNRSBaT05FICdVVEMnIEFUIFRJTUUgWk9ORSAnU0EgUGFjaWZpYyBTdGFuZGFyZCBUaW1lJywgJ2RkL01NL3l5eXknKSBBUyBIYXN0YSwNCg0KICAgIHAuaG9sZGVySWQgQVMgW0NvZC4gVGVuZWRvcl0sDQogICAgYy5pZCBbSWQgQ2xpZW50ZV0sDQogICAgSVNOVUxMKGMubmF0aW9uYWxJZCwnMCcpIEFTIENvYmlzLA0KICAgIElTTlVMTChjLmVtYWlsLCAnJykgQVMgW0NvcnJlbyBkZWwgUGFnYWRvcl0sDQoNCiAgICBDQVNFDQogICAgICAgIFdIRU4gYy5pc1BlcnNvbiA9IDEgVEhFTiBMVFJJTShSVFJJTShDT05DQVRfV1MoJyAnLCBjLm5hbWUsIGMuc3VybmFtZTEsIGMuc3VybmFtZTIpKSkNCiAgICAgICAgRUxTRSBjLnN1cm5hbWUyDQogICAgRU5EIEFTIENsaWVudGUsDQoNCiAgICBDQVNFIFdIRU4gYy5pc1BlcnNvbiA9IDEgVEhFTiBJU05VTEwoYy5jbnAsICcwJykgRUxTRSAnMCcgRU5EIEFTIFtJREVOVElEQUQgUEVSU09OQUxdLA0KICAgIENBU0UgV0hFTiBjLmlzUGVyc29uID0gMCBUSEVOIElTTlVMTChjLm5pZiwgJzAnKSBFTFNFICcwJyBFTkQgQVMgUlVDLA0KICAgIENBU0UgV0hFTiBjLmlzUGVyc29uID0gMSBUSEVOICdOQVRVUkFMJyBFTFNFICdKVVJJRElDQScgRU5EIEFTIFtUSVBPIFBFUlNPTkFdLA0KICAgIC8qW2N1b3RhXS5DdW90YXMsKi8NCglzLkN1b3RhcywNCglJU05VTEwocG0ubmFtZSwgJycpIEFTIFtGb3JtYSBjb2Jyb10sDQoNCiAgICBDQVNFDQogICAgICAgIFdIRU4gTE9XRVIoSVNOVUxMKHAucGVyaW9kaWNpdHksJycpKSA9ICdhJyBUSEVOICdBbnVhbCcNCiAgICAgICAgV0hFTiBMT1dFUihJU05VTEwocC5wZXJpb2RpY2l0eSwnJykpID0gJ3knIFRIRU4gJ0FudWFsJw0KICAgICAgICBXSEVOIExPV0VSKElTTlVMTChwLnBlcmlvZGljaXR5LCcnKSkgPSAnbScgVEhFTiAnTWVuc3VhbCcNCiAgICAgICAgV0hFTiBMT1dFUihJU05VTEwocC5wZXJpb2RpY2l0eSwnJykpID0gJ3EnIFRIRU4gJ1RyaW1lc3RyYWwnDQogICAgICAgIFdIRU4gTE9XRVIoSVNOVUxMKHAucGVyaW9kaWNpdHksJycpKSA9ICdzJyBUSEVOICdTZW1lc3RyYWwnDQogICAgICAgIFdIRU4gTE9XRVIoSVNOVUxMKHAucGVyaW9kaWNpdHksJycpKSA9ICdiJyBUSEVOICdCaW1lbnN1YWwnDQogICAgICAgIEVMU0UgJycNCiAgICBFTkQgQVMgZnJlY3VlbmNpYSwNCg0KICAgIElTTlVMTChvYS5OdW1lcm9QcmVzdGFtbywnMCcpIEFTIFByZXN0YW1vLA0KCUlTTlVMTChvYS5OdW1lcm9GaW5jYSwnMCcpIEFTIEZpbmNhLA0KICAgIElTTlVMTChvYS5QbGFjYSwgJycpIEFTIFBsYWNhLA0KICAgIElTTlVMTChmLkZhY3R1cmFkbywgMCkgQVMgRmFjdHVyYWRvLA0KICAgIElTTlVMTChbc10uUGFnYWRvLCAwKSAgICBBUyBQYWdhZG8sDQogICAgSVNOVUxMKFtzXS5QZW5kaWVudGUsIDApIEFTIFBlbmRpZW50ZSwNCiAgICBJU05VTEwoW3NdLkNvcnJpZW50ZSwgMCkgQVMgQ29ycmllbnRlLA0KICAgIElTTlVMTChbc10uWzMwLTYwXSwgMCkgICBBUyBbMzAtNjBdLA0KICAgIElTTlVMTChbc10uWzYwLTkwXSwgMCkgICBBUyBbNjAtOTBdLA0KICAgIElTTlVMTChbc10uWzkwLTEyMF0sIDApICBBUyBbOTAtMTIwXSwNCiAgICBJU05VTEwoW3NdLlsxMjBdLCAwKSAgICAgQVMgWzEyMF0sDQogICAgSVNOVUxMKFtzXS5bUG9yIHZlbmNlcl0sIDApIEFTIFtQb3IgdmVuY2VyXSwNCiAgICBJU05VTEwoW3NdLltWZW5jaWRvXSwgMCkgICAgQVMgW1ZlbmNpZG9dLA0KCXMuRmVjaGFQYWdvIFtGZWNoYSDDmmx0aW1vIFBhZ29dLA0KCUlTTlVMTChEQVRFRElGRihEQVksIHMuRk1heFZlbmNlLCBARmVjaGEpLDApIFtEaWFzIFZlbmNpZG9zXSwNCiAgICBwLmxvYiBBUyBbQ29kaWdvIFJhbW9dLA0KICAgIENBU0UgV0hFTiBwLmFjdGl2ZSA9IDEgVEhFTiAnVicgRUxTRSAnSScgRU5EIEFTIEVzdGF0dXMsDQogICAgMCBBUyBbVGlwbyBPcGVyYWNpb25dLA0KICAgIElTTlVMTCgNCiAgICAgICAgQ0FTRQ0KICAgICAgICAgICAgV0hFTiBhYy5pc1BlcnNvbiA9IDEgVEhFTiBDT05DQVRfV1MoJyAnLCBhYy5uYW1lLCBhYy5zdXJuYW1lMSwgYWMuc3VybmFtZTIpDQogICAgICAgICAgICBXSEVOIGFjLmlkIElTIE5VTEwgVEhFTiAnTm8gVGllbmUnDQogICAgICAgICAgICBFTFNFIGFjLnN1cm5hbWUyDQogICAgICAgIEVORCwNCiAgICAnTm8gVGllbmUnKSBBUyBBY3JlZG9yLA0KCUlTTlVMTCgNCiAgICAgICAgQ0FTRQ0KICAgICAgICAgICAgV0hFTiBzbC5pc1BlcnNvbiA9IDEgVEhFTiBDT05DQVRfV1MoJyAnLCBzbC5uYW1lLCBzbC5zdXJuYW1lMSwgc2wuc3VybmFtZTIpDQogICAgICAgICAgICBXSEVOIHNsLmlkIElTIE5VTEwgVEhFTiAnTm8gVGllbmUnDQogICAgICAgICAgICBFTFNFIHNsLnN1cm5hbWUyDQogICAgICAgIEVORCwNCiAgICAnTm8gVGllbmUnKSBBUyBDb3JyZWRvciwNCiAgICAwIEFTIERlc2N1ZW50bw0KDQpGUk9NIExpZmVQb2xpY3kgcA0KTEVGVCBKT0lOIEFubml2ZXJzYXJ5IGFuIG9uIGFuLmxpZmVQb2xpY3lJZCA9IHAuaWQgQU5EIGFuLmNvbnRyYWN0WWVhciA9IDENCk9VVEVSIEFQUExZIChTRUxFQ1QgQ0FTRSBXSEVOIGFuLltzdGFydF0gSVMgTk9UIE5VTEwgVEhFTiBhbi5bc3RhcnRdIEVMU0UgcC5bc3RhcnRdIEVORCBBUyBbc3RhcnRdDQoJCQkJLCBDQVNFIFdIRU4gYW4uYW5uaXZlcnNhcnkgSVMgTk9UIE5VTEwgVEhFTiBhbi5hbm5pdmVyc2FyeSBFTFNFIHAuW2VuZF0gRU5EIEFTIFtlbmRdKSBmZWNoYXMNCg0KLyogaW5mb3JtYWNpw7NuIGRlIGxhIHDDs2xpemEgc2Vnw7puIHNuYXBzaG90ICAqLw0KTEVGVCBKT0lOIFtkYm9dLltGaXNjYWxEb2NHZW5lcmF0ZWRdIGZyIE9OIGZyLnBvbGljeUlkID0gcC5pZCBBTkQgZnIuW2FjdGlvbl0gPSAnSXNzdWVQb2xpY3knDQpJTk5FUiBKT0lOIFByb2R1Y3QgcHIgT04gcHIuY29kZSA9IHAucHJvZHVjdENvZGUNCklOTkVSIEpPSU4gQ29udGFjdCBjICBPTiBjLmlkID0gcC5ob2xkZXJJZA0KTEVGVCBKT0lOIENvbnRhY3QgYWMgT04gYWMuaWQgPSBwLmNlc3Npb25CZW5lZmljaWFyeQ0KTEVGVCBKT0lOIENvbnRhY3Qgc2wgT04gc2wuaWQgPSBwLnNlbGxlcklkDQoNCk9VVEVSIEFQUExZIChTRUxFQ1QgVE9QICgxKSAxIFRpZW5lDQoJCQkgRlJPTSBQYXlQbGFuIHBsDQoJCQkgV0hFUkUgcGwubGlmZVBvbGljeUlkID0gcC5pZA0KCQkJIEFORCBwbC5jYW5jZWxsYXRpb25EYXRlIElTIE5VTEwNCgkJCSBBTkQgcGwucGF5ZWQgPSAwIEFORCBwbC5taW5pbXVtICZndDsgMCkgdHBsDQoNCkxFRlQgSk9JTiBQYXltZW50TWV0aG9kQ2F0YWxvZyBwbSBPTiBwbS5jb2RlID0gcC5wYXltZW50TWV0aG9kDQoNCk9VVEVSIEFQUExZICgNCiAgICBTRUxFQ1QNCiAgICAgICAgU1VNKElTTlVMTChOVUxMSUYocHBGYWN0LmV4cGVjdGVkLCAwKSwgcHBGYWN0Lm1pbmltdW0pKSBBUyBGYWN0dXJhZG8NCiAgICBGUk9NIFBheVBsYW4gcHBGYWN0DQogICAgV0hFUkUgcHBGYWN0LmxpZmVQb2xpY3lJZCA9IHAuaWQNCiAgICAgIEFORCBJU05VTEwocHBGYWN0LmNvbmNlcHQsICcnKSAmbHQ7Jmd0OyAnQ2FuY2VsbGF0aW9uJw0KKSBmDQoNCk9VVEVSIEFQUExZICgNCiAgICBTRUxFQ1QNCiAgICAgICAgU1VNKElTTlVMTChOVUxMSUYocHAuZXhwZWN0ZWQsMCksIHBwLm1pbmltdW0pKSBBUyBGYWN0dXJhZG8sDQoJCQ0KICAgICAgICBTVU0oSVNOVUxMKHBwLnBheWVkLDApKSBBUyBQYWdhZG8sDQoJCUNPTlZFUlQoVkFSQ0hBUixNQVgocHAucGF5ZWREYXRlKSwxMDMpIEFTIEZlY2hhUGFnbywNCg0KCQlNQVgoQ0FTRQ0KICAgICAgICAgICAgICBXSEVOIHBwLmR1ZURhdGUgJmx0Oz0gQEZlY2hhIEFORCBJU05VTEwocHAucGF5ZWQsIDApICZsdDsgSVNOVUxMKE5VTExJRihwcC5leHBlY3RlZCwgMCksIHBwLm1pbmltdW0pDQogICAgICAgICAgICAgIFRIRU4gcHAuZHVlRGF0ZQ0KICAgICAgICAgICAgICBFTFNFIG51bGwNCiAgICAgICAgRU5EKSBBUyBGTWF4VmVuY2UsDQoNCiAgICAgICAgU1VNKElTTlVMTChOVUxMSUYocHAuZXhwZWN0ZWQsMCksIHBwLm1pbmltdW0pIC0gSVNOVUxMKHBwLnBheWVkLDApKSBBUyBQZW5kaWVudGUsDQoNCiAgICAgICAgU1VNKENBU0UNCiAgICAgICAgICAgICAgV0hFTiBwcC5kdWVEYXRlICZndDsgQEZlY2hhDQogICAgICAgICAgICAgICBBTkQgREFURURJRkYoREFZLCBARmVjaGEsIHBwLmR1ZURhdGUpIEJFVFdFRU4gMSBBTkQgMzANCiAgICAgICAgICAgICAgIEFORCBJU05VTEwocHAucGF5ZWQsIDApICZsdDsgSVNOVUxMKE5VTExJRihwcC5leHBlY3RlZCwgMCksIHBwLm1pbmltdW0pDQogICAgICAgICAgICAgIFRIRU4gKElTTlVMTChOVUxMSUYocHAuZXhwZWN0ZWQsMCksIHBwLm1pbmltdW0pIC0gSVNOVUxMKHBwLnBheWVkLDApKQ0KICAgICAgICAgICAgICBFTFNFIDANCiAgICAgICAgRU5EKSBBUyBDb3JyaWVudGUsDQoNCiAgICAgICAgU1VNKENBU0UNCiAgICAgICAgICAgICAgV0hFTiBwcC5kdWVEYXRlICZsdDs9IEBGZWNoYQ0KICAgICAgICAgICAgICAgQU5EIERBVEVESUZGKERBWSwgcHAuZHVlRGF0ZSwgQEZlY2hhKSBCRVRXRUVOIDMxIEFORCA2MA0KICAgICAgICAgICAgICAgQU5EIElTTlVMTChwcC5wYXllZCwgMCkgJmx0OyBJU05VTEwoTlVMTElGKHBwLmV4cGVjdGVkLCAwKSwgcHAubWluaW11bSkNCiAgICAgICAgICAgICAgVEhFTiAoSVNOVUxMKE5VTExJRihwcC5leHBlY3RlZCwwKSwgcHAubWluaW11bSkgLSBJU05VTEwocHAucGF5ZWQsMCkpDQogICAgICAgICAgICAgIEVMU0UgMA0KICAgICAgICBFTkQpIEFTIFszMC02MF0sDQoNCiAgICAgICAgU1VNKENBU0UNCiAgICAgICAgICAgICAgV0hFTiBwcC5kdWVEYXRlICZsdDs9IEBGZWNoYQ0KICAgICAgICAgICAgICAgQU5EIERBVEVESUZGKERBWSwgcHAuZHVlRGF0ZSwgQEZlY2hhKSBCRVRXRUVOIDYxIEFORCA5MA0KICAgICAgICAgICAgICAgQU5EIElTTlVMTChwcC5wYXllZCwgMCkgJmx0OyBJU05VTEwoTlVMTElGKHBwLmV4cGVjdGVkLCAwKSwgcHAubWluaW11bSkNCiAgICAgICAgICAgICAgVEhFTiAoSVNOVUxMKE5VTExJRihwcC5leHBlY3RlZCwwKSwgcHAubWluaW11bSkgLSBJU05VTEwocHAucGF5ZWQsMCkpDQogICAgICAgICAgICAgIEVMU0UgMA0KICAgICAgICBFTkQpIEFTIFs2MC05MF0sDQoNCiAgICAgICAgU1VNKENBU0UNCiAgICAgICAgICAgICAgV0hFTiBwcC5kdWVEYXRlICZsdDs9IEBGZWNoYQ0KICAgICAgICAgICAgICAgQU5EIERBVEVESUZGKERBWSwgcHAuZHVlRGF0ZSwgQEZlY2hhKSBCRVRXRUVOIDkxIEFORCAxMjANCiAgICAgICAgICAgICAgIEFORCBJU05VTEwocHAucGF5ZWQsIDApICZsdDsgSVNOVUxMKE5VTExJRihwcC5leHBlY3RlZCwgMCksIHBwLm1pbmltdW0pDQogICAgICAgICAgICAgIFRIRU4gKElTTlVMTChOVUxMSUYocHAuZXhwZWN0ZWQsMCksIHBwLm1pbmltdW0pIC0gSVNOVUxMKHBwLnBheWVkLDApKQ0KICAgICAgICAgICAgICBFTFNFIDANCiAgICAgICAgRU5EKSBBUyBbOTAtMTIwXSwNCg0KICAgICAgICBTVU0oQ0FTRQ0KICAgICAgICAgICAgICBXSEVOIHBwLmR1ZURhdGUgJmx0Oz0gQEZlY2hhDQogICAgICAgICAgICAgICBBTkQgREFURURJRkYoREFZLCBwcC5kdWVEYXRlLCBARmVjaGEpICZndDsgMTIwDQogICAgICAgICAgICAgICBBTkQgSVNOVUxMKHBwLnBheWVkLCAwKSAmbHQ7IElTTlVMTChOVUxMSUYocHAuZXhwZWN0ZWQsIDApLCBwcC5taW5pbXVtKQ0KICAgICAgICAgICAgICBUSEVOIChJU05VTEwoTlVMTElGKHBwLmV4cGVjdGVkLDApLCBwcC5taW5pbXVtKSAtIElTTlVMTChwcC5wYXllZCwwKSkNCiAgICAgICAgICAgICAgRUxTRSAwDQogICAgICAgIEVORCkgQVMgWzEyMF0sDQoNCiAgICAgICAgU1VNKENBU0UNCiAgICAgICAgICAgICAgV0hFTiBwcC5kdWVEYXRlICZndDsgREFURUFERChEQVksIDMwLCBARmVjaGEpDQogICAgICAgICAgICAgICBBTkQgSVNOVUxMKHBwLnBheWVkLCAwKSAmbHQ7IElTTlVMTChOVUxMSUYocHAuZXhwZWN0ZWQsIDApLCBwcC5taW5pbXVtKQ0KICAgICAgICAgICAgICBUSEVOIChJU05VTEwoTlVMTElGKHBwLmV4cGVjdGVkLDApLCBwcC5taW5pbXVtKSAtIElTTlVMTChwcC5wYXllZCwwKSkNCiAgICAgICAgICAgICAgRUxTRSAwDQogICAgICAgIEVORCkgQVMgW1BvciB2ZW5jZXJdLA0KDQogICAgICAgIFNVTShDQVNFDQogICAgICAgICAgICAgIFdIRU4gcHAuZHVlRGF0ZSAmbHQ7PSBARmVjaGENCiAgICAgICAgICAgICAgIEFORCBJU05VTEwocHAucGF5ZWQsIDApICZsdDsgSVNOVUxMKE5VTExJRihwcC5leHBlY3RlZCwgMCksIHBwLm1pbmltdW0pDQogICAgICAgICAgICAgIFRIRU4gKElTTlVMTChOVUxMSUYocHAuZXhwZWN0ZWQsMCksIHBwLm1pbmltdW0pIC0gSVNOVUxMKHBwLnBheWVkLDApKQ0KICAgICAgICAgICAgICBFTFNFIDANCiAgICAgICAgRU5EKSBBUyBbVmVuY2lkb10NCg0KCQksQ09VTlQoRElTVElOQ1QgcHAubnVtYmVySW5ZZWFyKSBDdW90YXMNCg0KICAgIEZST00gUGF5UGxhbiBwcA0KICAgIFdIRVJFIHBwLmxpZmVQb2xpY3lJZCA9IHAuaWQNCiAgICAgIEFORCAoDQogICAgICAgICAgICAoDQogICAgICAgICAgICAgICAgcHAuY29uY2VwdCA9ICdDYW5jZWxsYXRpb24nDQogICAgICAgICAgICAgICAgQU5EIElTTlVMTChOVUxMSUYocHAuZXhwZWN0ZWQsIDApLCBwcC5taW5pbXVtKSAmZ3Q7IDANCiAgICAgICAgICAgICkNCiAgICAgICAgICAgIE9SDQogICAgICAgICAgICAoDQogICAgICAgICAgICAgICAgSVNOVUxMKHBwLmNvbmNlcHQsICcnKSAmbHQ7Jmd0OyAnQ2FuY2VsbGF0aW9uJw0KICAgICAgICAgICAgICAgIEFORCBwcC5jYW5jZWxsYXRpb25EYXRlIElTIE5VTEwNCiAgICAgICAgICAgICkNCiAgICAgICAgICApDQopIEFTIFtzXQ0KDQovKi0tIE9iamV0byBBc2VndXJhZG8gKi8NCk9VVEVSIEFQUExZICgNCiAgICBTRUxFQ1QgVE9QICgxKQ0KICAgICAgICBNQVgoQ0FTRQ0KICAgICAgICAgICAgICAgIFdIRU4gSlNPTl9WQUxVRShjb21wb25lbnQudmFsdWUsICckLm5hbWUnKSA9ICd0YnBsYWNhJw0KICAgICAgICAgICAgICAgIFRIRU4gSlNPTl9WQUxVRShjb21wb25lbnQudmFsdWUsICckLnVzZXJEYXRhWzBdJykNCiAgICAgICAgICAgIEVORCkgQVMgUGxhY2EsDQoNCiAgICAgICAgTUFYKENBU0UgDQogICAgICAgICAgICAgICAgV0hFTiBKU09OX1ZBTFVFKGNvbXBvbmVudC52YWx1ZSwgJyQubmFtZScpID0gJ3R4dEZpbmNhJw0KICAgICAgICAgICAgICAgIFRIRU4gSlNPTl9WQUxVRShjb21wb25lbnQudmFsdWUsICckLnVzZXJEYXRhWzBdJykNCiAgICAgICAgICAgIEVORCkgQVMgTnVtZXJvRmluY2EsDQoNCiAgICAgICAgTUFYKENBU0UgDQogICAgICAgICAgICAgICAgV0hFTiBKU09OX1ZBTFVFKGNvbXBvbmVudC52YWx1ZSwgJyQubmFtZScpID0gJ3R4dE5vUHJlc3RhbW8nDQogICAgICAgICAgICAgICAgVEhFTiBKU09OX1ZBTFVFKGNvbXBvbmVudC52YWx1ZSwgJyQudXNlckRhdGFbMF0nKQ0KICAgICAgICAgICAgRU5EKSBBUyBOdW1lcm9QcmVzdGFtbw0KICAgIEZST00gaW5zdXJlZE9iamVjdCBpbw0KICAgIENST1NTIEFQUExZIE9QRU5KU09OKA0KICAgICAgICBDQVNFIA0KICAgICAgICAgICAgV0hFTiBJU0pTT04oaW8ualZhbHVlcykgPSAxIFRIRU4gaW8ualZhbHVlcw0KICAgICAgICAgICAgRUxTRSAnW10nDQogICAgICAgIEVORA0KICAgICkgY29tcG9uZW50DQogICAgV0hFUkUgaW8ubGlmZVBvbGljeUlkID0gcC5pZA0KICAgICAgQU5EIElTSlNPTihjb21wb25lbnQudmFsdWUpID0gMQ0KICAgICAgQU5EIEpTT05fVkFMVUUoY29tcG9uZW50LnZhbHVlLCAnJC5uYW1lJykgSU4gKCd0YnBsYWNhJywgJ3R4dEZpbmNhJywgJ3R4dE5vUHJlc3RhbW8nKQ0KKSBvYQ0KDQpXSEVSRQ0KICAgICgoQEZlY2hhIEJFVFdFRU4gZmVjaGFzLltzdGFydF0gQU5EIGZlY2hhcy5bZW5kXSkgT1IgSVNOVUxMKFtzXS5QZW5kaWVudGUsIDApICZsdDsmZ3Q7IDApDQogICAgQU5EIChAcmFtbyBJUyBOVUxMIE9SIHAubG9iID0gQHJhbW8pDQogICAgQU5EIChAcG9saXphIElTIE5VTEwgT1IgcC5jb2RlID0gQHBvbGl6YSkNCiAgICBBTkQgKEBwcm9kdWN0byBJUyBOVUxMIE9SIHAucHJvZHVjdENvZGUgPSBAcHJvZHVjdG8pDQogICAgQU5EIChAaG9sZGVyIElTIE5VTEwgT1IgcC5ob2xkZXJJZCA9IEBob2xkZXIpDQoJQU5EIChDQVNFIFdIRU4gcC5hY3RpdmUgPSAxIFRIRU4gMSBFTFNFIElTTlVMTCh0cGwuVGllbmUsMCkgRU5EKSA9IDENCglBTkQgYWN0aXZlRGF0ZSBJUyBOT1QgTlVMTA0KCUFORCBJU05VTEwoW3NdLlBlbmRpZW50ZSwgMCkgJmx0OyZndDsgMA0KDQpPUkRFUiBCWSBwLmNvZGU7PC9TcWw+PC9RdWVyeT48UXVlcnkgVHlwZT0iU2VsZWN0UXVlcnkiIE5hbWU9IkZpbHRlckN0Z1JhbW8iPjxUYWJsZXM+PFRhYmxlIE5hbWU9IkxvYiIgLz48L1RhYmxlcz48Q29sdW1ucz48QWxsQ29sdW1ucyBUYWJsZT0iTG9iIiAvPjwvQ29sdW1ucz48L1F1ZXJ5PjxRdWVyeSBUeXBlPSJTZWxlY3RRdWVyeSIgTmFtZT0iRmlsdGVyQ3RnUHJvZCI+PFRhYmxlcz48VGFibGUgTmFtZT0iUHJvZHVjdCIgLz48L1RhYmxlcz48Q29sdW1ucz48Q29sdW1uIFRhYmxlPSJQcm9kdWN0IiBOYW1lPSJjb2RlIiAvPjxDb2x1bW4gVGFibGU9IlByb2R1Y3QiIE5hbWU9Im5hbWUiIC8+PC9Db2x1bW5zPjwvUXVlcnk+PFF1ZXJ5IFR5cGU9IkN1c3RvbVNxbFF1ZXJ5IiBOYW1lPSJGaWx0ZXJDdGdIb2xkZXIiPjxTcWw+U0VMRUNUIA0KICAgICJDb250YWN0Ii4iaWQiLA0KICAgIENBU0UgDQogICAgICAgIFdIRU4gIkNvbnRhY3QiLiJpc1BlcnNvbiIgPSAxIFRIRU4gQ09OQ0FUX1dTKCcgJywgIkNvbnRhY3QiLiJuYW1lIiwgIkNvbnRhY3QiLiJzdXJuYW1lMSIpDQogICAgICAgIEVMU0UgIkNvbnRhY3QiLiJzdXJuYW1lMiINCiAgICBFTkQgQVMgW05vbWJyZSBDb21wbGV0b10NCkZST00gImRibyIuIkNvbnRhY3QiICJDb250YWN0IjwvU3FsPjwvUXVlcnk+PFJlc3VsdFNjaGVtYT48RGF0YVNldCBOYW1lPSJzcWxEYXRhU291cmNlMSI+PFZpZXcgTmFtZT0iQ3VzdG9tU3FsUXVlcnkiPjxGaWVsZCBOYW1lPSJJZCIgVHlwZT0iSW50MzIiIC8+PEZpZWxkIE5hbWU9IlJlY2libyIgVHlwZT0iU3RyaW5nIiAvPjxGaWVsZCBOYW1lPSJQw7NsaXphIiBUeXBlPSJTdHJpbmciIC8+PEZpZWxkIE5hbWU9IlJlZl9CYW5jbyIgVHlwZT0iSW50MzIiIC8+PEZpZWxkIE5hbWU9IlJhbW8iIFR5cGU9IlN0cmluZyIgLz48RmllbGQgTmFtZT0iUGxhbiIgVHlwZT0iU3RyaW5nIiAvPjxGaWVsZCBOYW1lPSJGLiBJbmdyZXNvIiBUeXBlPSJTdHJpbmciIC8+PEZpZWxkIE5hbWU9IkRlc2RlIiBUeXBlPSJTdHJpbmciIC8+PEZpZWxkIE5hbWU9Ikhhc3RhIiBUeXBlPSJTdHJpbmciIC8+PEZpZWxkIE5hbWU9IkNvZC4gVGVuZWRvciIgVHlwZT0iSW50MzIiIC8+PEZpZWxkIE5hbWU9IklkIENsaWVudGUiIFR5cGU9IkludDMyIiAvPjxGaWVsZCBOYW1lPSJDb2JpcyIgVHlwZT0iU3RyaW5nIiAvPjxGaWVsZCBOYW1lPSJDb3JyZW8gZGVsIFBhZ2Fkb3IiIFR5cGU9IlN0cmluZyIgLz48RmllbGQgTmFtZT0iQ2xpZW50ZSIgVHlwZT0iU3RyaW5nIiAvPjxGaWVsZCBOYW1lPSJJREVOVElEQUQgUEVSU09OQUwiIFR5cGU9IlN0cmluZyIgLz48RmllbGQgTmFtZT0iUlVDIiBUeXBlPSJTdHJpbmciIC8+PEZpZWxkIE5hbWU9IlRJUE8gUEVSU09OQSIgVHlwZT0iU3RyaW5nIiAvPjxGaWVsZCBOYW1lPSJDdW90YXMiIFR5cGU9IkludDMyIiAvPjxGaWVsZCBOYW1lPSJGb3JtYSBjb2JybyIgVHlwZT0iU3RyaW5nIiAvPjxGaWVsZCBOYW1lPSJmcmVjdWVuY2lhIiBUeXBlPSJTdHJpbmciIC8+PEZpZWxkIE5hbWU9IlByZXN0YW1vIiBUeXBlPSJTdHJpbmciIC8+PEZpZWxkIE5hbWU9IkZpbmNhIiBUeXBlPSJTdHJpbmciIC8+PEZpZWxkIE5hbWU9IlBsYWNhIiBUeXBlPSJTdHJpbmciIC8+PEZpZWxkIE5hbWU9IkZhY3R1cmFkbyIgVHlwZT0iRGVjaW1hbCIgLz48RmllbGQgTmFtZT0iUGFnYWRvIiBUeXBlPSJEZWNpbWFsIiAvPjxGaWVsZCBOYW1lPSJQZW5kaWVudGUiIFR5cGU9IkRlY2ltYWwiIC8+PEZpZWxkIE5hbWU9IkNvcnJpZW50ZSIgVHlwZT0iRGVjaW1hbCIgLz48RmllbGQgTmFtZT0iMzAtNjAiIFR5cGU9IkRlY2ltYWwiIC8+PEZpZWxkIE5hbWU9IjYwLTkwIiBUeXBlPSJEZWNpbWFsIiAvPjxGaWVsZCBOYW1lPSI5MC0xMjAiIFR5cGU9IkRlY2ltYWwiIC8+PEZpZWxkIE5hbWU9IjEyMCIgVHlwZT0iRGVjaW1hbCIgLz48RmllbGQgTmFtZT0iUG9yIHZlbmNlciIgVHlwZT0iRGVjaW1hbCIgLz48RmllbGQgTmFtZT0iVmVuY2lkbyIgVHlwZT0iRGVjaW1hbCIgLz48RmllbGQgTmFtZT0iRmVjaGEgw5psdGltbyBQYWdvIiBUeXBlPSJTdHJpbmciIC8+PEZpZWxkIE5hbWU9IkRpYXMgVmVuY2lkb3MiIFR5cGU9IkludDMyIiAvPjxGaWVsZCBOYW1lPSJDb2RpZ28gUmFtbyIgVHlwZT0iU3RyaW5nIiAvPjxGaWVsZCBOYW1lPSJFc3RhdHVzIiBUeXBlPSJTdHJpbmciIC8+PEZpZWxkIE5hbWU9IlRpcG8gT3BlcmFjaW9uIiBUeXBlPSJJbnQzMiIgLz48RmllbGQgTmFtZT0iQWNyZWRvciIgVHlwZT0iU3RyaW5nIiAvPjxGaWVsZCBOYW1lPSJDb3JyZWRvciIgVHlwZT0iU3RyaW5nIiAvPjxGaWVsZCBOYW1lPSJEZXNjdWVudG8iIFR5cGU9IkludDMyIiAvPjwvVmlldz48VmlldyBOYW1lPSJGaWx0ZXJDdGdIb2xkZXIiPjxGaWVsZCBOYW1lPSJpZCIgVHlwZT0iSW50MzIiIC8+PEZpZWxkIE5hbWU9Ik5vbWJyZSBDb21wbGV0byIgVHlwZT0iU3RyaW5nIiAvPjwvVmlldz48VmlldyBOYW1lPSJGaWx0ZXJDdGdQcm9kIj48RmllbGQgTmFtZT0iY29kZSIgVHlwZT0iU3RyaW5nIiAvPjxGaWVsZCBOYW1lPSJuYW1lIiBUeXBlPSJTdHJpbmciIC8+PC9WaWV3PjxWaWV3IE5hbWU9IkZpbHRlckN0Z1JhbW8iPjxGaWVsZCBOYW1lPSJjb2RlIiBUeXBlPSJTdHJpbmciIC8+PEZpZWxkIE5hbWU9Im5hbWUiIFR5cGU9IlN0cmluZyIgLz48RmllbGQgTmFtZT0iZ3JvdXAiIFR5cGU9IlN0cmluZyIgLz48RmllbGQgTmFtZT0iaWZyc0NvZGUiIFR5cGU9IlN0cmluZyIgLz48RmllbGQgTmFtZT0ibGVnYWxDb2RlIiBUeXBlPSJTdHJpbmciIC8+PEZpZWxkIE5hbWU9InByb2R1Y3RUeXBlIiBUeXBlPSJTdHJpbmciIC8+PC9WaWV3PjwvRGF0YVNldD48L1Jlc3VsdFNjaGVtYT48Q29ubmVjdGlvbk9wdGlvbnMgQ2xvc2VDb25uZWN0aW9uPSJ0cnVlIiAvPjwvU3FsRGF0YVNvdXJjZT4=" />
-    <Item7 ObjectType="DevExpress.XtraReports.Serialization.ObjectStorageInfo, DevExpress.XtraReports.v22.1" Ref="211" Content="1" Type="System.String" />
+    <Item6 Ref="0" ObjectType="DevExpress.DataAccess.Sql.SqlDataSource,DevExpress.DataAccess.v22.1" Name="sqlDataSource1" Base64="PFNxbERhdGFTb3VyY2UgTmFtZT0ic3FsRGF0YVNvdXJjZTEiPjxDb25uZWN0aW9uIE5hbWU9IlNpczExRGF0YWJhc2UiIEZyb21BcHBDb25maWc9InRydWUiIC8+PFF1ZXJ5IFR5cGU9IkN1c3RvbVNxbFF1ZXJ5IiBOYW1lPSJDdXN0b21TcWxRdWVyeSI+PFBhcmFtZXRlciBOYW1lPSJGZWNoYSIgVHlwZT0iRGV2RXhwcmVzcy5EYXRhQWNjZXNzLkV4cHJlc3Npb24iPihTeXN0ZW0uRGF0ZVRpbWUpKD9GZWNoYSk8L1BhcmFtZXRlcj48UGFyYW1ldGVyIE5hbWU9InJhbW8iIFR5cGU9IkRldkV4cHJlc3MuRGF0YUFjY2Vzcy5FeHByZXNzaW9uIj4oU3lzdGVtLlN0cmluZykoP3JhbW8pPC9QYXJhbWV0ZXI+PFBhcmFtZXRlciBOYW1lPSJwb2xpemEiIFR5cGU9IkRldkV4cHJlc3MuRGF0YUFjY2Vzcy5FeHByZXNzaW9uIj4oU3lzdGVtLlN0cmluZykoP3BvbGl6YSk8L1BhcmFtZXRlcj48UGFyYW1ldGVyIE5hbWU9InByb2R1Y3RvIiBUeXBlPSJEZXZFeHByZXNzLkRhdGFBY2Nlc3MuRXhwcmVzc2lvbiI+KFN5c3RlbS5TdHJpbmcpKD9wcm9kdWN0byk8L1BhcmFtZXRlcj48UGFyYW1ldGVyIE5hbWU9ImhvbGRlciIgVHlwZT0iRGV2RXhwcmVzcy5EYXRhQWNjZXNzLkV4cHJlc3Npb24iPihTeXN0ZW0uU3RyaW5nKSg/Y29udHJhdGFudGUpPC9QYXJhbWV0ZXI+PFNxbD5TRUxFQ1QgDQoNCiAgICBwLmlkIEFTIElkLA0KCUNBU0UgV0hFTiBJU05VTEwoYW4uY29udHJhY3RZZWFyLDApID0gMSBUSEVOIElTTlVMTChmci5maXNjYWxOdW1iZXIsJzAnKSBFTFNFIElTTlVMTChhbi5maXNjYWxOdW1iZXIsSVNOVUxMKHAuZmlzY2FsTnVtYmVyLCcwJykpIEVORCBBUyBSZWNpYm8sDQogICAgcC5jb2RlIEFTIFtQw7NsaXphXSwNCiAgICAwIEFTIFJlZl9CYW5jbywNCiAgICBwci5uYW1lIEFTIFJhbW8sDQogICAgcC5jb21tZXJjaWFsIEFTIFtQbGFuXSwNCiAgICBGT1JNQVQoQ0FTVChwLmFjdGl2ZURhdGUgQVMgZGF0ZXRpbWUyKSBBVCBUSU1FIFpPTkUgJ1VUQycgQVQgVElNRSBaT05FICdTQSBQYWNpZmljIFN0YW5kYXJkIFRpbWUnLCAnZGQvTU0veXl5eScpIEFTIFtGLiBJbmdyZXNvXSwNCglGT1JNQVQoQ0FTVChmZWNoYXMuW3N0YXJ0XSBBUyBkYXRldGltZTIpIEFUIFRJTUUgWk9ORSAnVVRDJyBBVCBUSU1FIFpPTkUgJ1NBIFBhY2lmaWMgU3RhbmRhcmQgVGltZScsICdkZC9NTS95eXl5JykgQVMgRGVzZGUsDQoJRk9STUFUKENBU1QoZmVjaGFzLltlbmRdIEFTIGRhdGV0aW1lMikgQVQgVElNRSBaT05FICdVVEMnIEFUIFRJTUUgWk9ORSAnU0EgUGFjaWZpYyBTdGFuZGFyZCBUaW1lJywgJ2RkL01NL3l5eXknKSBBUyBIYXN0YSwNCg0KICAgIHAuaG9sZGVySWQgQVMgW0NvZC4gVGVuZWRvcl0sDQogICAgYy5pZCBbSWQgQ2xpZW50ZV0sDQogICAgSVNOVUxMKGMubmF0aW9uYWxJZCwnMCcpIEFTIENvYmlzLA0KICAgIElTTlVMTChjLmVtYWlsLCAnJykgQVMgW0NvcnJlbyBkZWwgUGFnYWRvcl0sDQoNCiAgICBDQVNFDQogICAgICAgIFdIRU4gYy5pc1BlcnNvbiA9IDEgVEhFTiBMVFJJTShSVFJJTShDT05DQVRfV1MoJyAnLCBjLm5hbWUsIGMuc3VybmFtZTEsIGMuc3VybmFtZTIpKSkNCiAgICAgICAgRUxTRSBjLnN1cm5hbWUyDQogICAgRU5EIEFTIENsaWVudGUsDQoNCiAgICBDQVNFIFdIRU4gYy5pc1BlcnNvbiA9IDEgVEhFTiBJU05VTEwoYy5jbnAsICcwJykgRUxTRSAnMCcgRU5EIEFTIFtJREVOVElEQUQgUEVSU09OQUxdLA0KICAgIENBU0UgV0hFTiBjLmlzUGVyc29uID0gMCBUSEVOIElTTlVMTChjLm5pZiwgJzAnKSBFTFNFICcwJyBFTkQgQVMgUlVDLA0KICAgIENBU0UgV0hFTiBjLmlzUGVyc29uID0gMSBUSEVOICdOQVRVUkFMJyBFTFNFICdKVVJJRElDQScgRU5EIEFTIFtUSVBPIFBFUlNPTkFdLA0KICAgIC8qIE1TTi0wMDAyNTA6IEN1b3RhcyA9IMKrVG90YWwgQ3VvdGFzwrsgZGUgbGEgbMOtbmVhIFRvdGFsZXMgZGVsIHBsYW4gZGUgY3VvdGFzICovDQoJSVNOVUxMKHRxLkN1b3RhcywgMCkgQVMgQ3VvdGFzLA0KCUlTTlVMTChwbS5uYW1lLCAnJykgQVMgW0Zvcm1hIGNvYnJvXSwNCg0KICAgIENBU0UNCiAgICAgICAgV0hFTiBMT1dFUihJU05VTEwocC5wZXJpb2RpY2l0eSwnJykpID0gJ2EnIFRIRU4gJ0FudWFsJw0KICAgICAgICBXSEVOIExPV0VSKElTTlVMTChwLnBlcmlvZGljaXR5LCcnKSkgPSAneScgVEhFTiAnQW51YWwnDQogICAgICAgIFdIRU4gTE9XRVIoSVNOVUxMKHAucGVyaW9kaWNpdHksJycpKSA9ICdtJyBUSEVOICdNZW5zdWFsJw0KICAgICAgICBXSEVOIExPV0VSKElTTlVMTChwLnBlcmlvZGljaXR5LCcnKSkgPSAncScgVEhFTiAnVHJpbWVzdHJhbCcNCiAgICAgICAgV0hFTiBMT1dFUihJU05VTEwocC5wZXJpb2RpY2l0eSwnJykpID0gJ3MnIFRIRU4gJ1NlbWVzdHJhbCcNCiAgICAgICAgV0hFTiBMT1dFUihJU05VTEwocC5wZXJpb2RpY2l0eSwnJykpID0gJ2InIFRIRU4gJ0JpbWVuc3VhbCcNCiAgICAgICAgRUxTRSAnJw0KICAgIEVORCBBUyBmcmVjdWVuY2lhLA0KDQogICAgSVNOVUxMKG9hLk51bWVyb1ByZXN0YW1vLCcwJykgQVMgUHJlc3RhbW8sDQoJSVNOVUxMKG9hLk51bWVyb0ZpbmNhLCcwJykgQVMgRmluY2EsDQogICAgSVNOVUxMKG9hLlBsYWNhLCAnJykgQVMgUGxhY2EsDQogICAgLyogTVNOLTAwMDI1MDogdW5hIHNvbGEgbMOtbmVhIHBvciBww7NsaXphIGNvbiBsYSBsw61uZWEgVG90YWxlcyBkZWwgcGxhbiBkZSBjdW90YXMgZGUgbGEgdmlzdGEgSGlzdG9yaWNhbEJpbGxpbmcNCiAgICAgICAoRW1pdGlkbywgUGFnYWRvLCBDYW5jZWxhZG8sIFBlbmRpZW50ZSk6IGxhIGNhbmNlbGFjacOzbiBvIHJlZHVjY2nDs24gZGUgcHJpbWEgeWEgbm8gc2FsZSBlbiB1bmEgbMOtbmVhIGFwYXJ0ZS4gKi8NCiAgICBJU05VTEwodHEuRmFjdHVyYWRvLCAwKSBBUyBGYWN0dXJhZG8sDQogICAgSVNOVUxMKHRxLlBhZ2FkbywgMCkgQVMgUGFnYWRvLA0KICAgIElTTlVMTCh0cS5DYW5jZWxhZGEsIDApIEFTIENhbmNlbGFkYSwNCiAgICBJU05VTEwodHEuUGVuZGllbnRlLCAwKSBBUyBQZW5kaWVudGUsDQogICAgSVNOVUxMKHRxLkNvcnJpZW50ZSwgMCkgQVMgQ29ycmllbnRlLA0KICAgIElTTlVMTCh0cS5bMzAtNjBdLCAwKSBBUyBbMzAtNjBdLA0KICAgIElTTlVMTCh0cS5bNjAtOTBdLCAwKSBBUyBbNjAtOTBdLA0KICAgIElTTlVMTCh0cS5bOTAtMTIwXSwgMCkgQVMgWzkwLTEyMF0sDQogICAgSVNOVUxMKHRxLlsxMjBdLCAwKSBBUyBbMTIwXSwNCiAgICBJU05VTEwodHEuW1BvciB2ZW5jZXJdLCAwKSBBUyBbUG9yIHZlbmNlcl0sDQogICAgSVNOVUxMKHRxLltWZW5jaWRvXSwgMCkgQVMgW1ZlbmNpZG9dLA0KCUNPTlZFUlQoVkFSQ0hBUiwgdHEuRmVjaGFQYWdvLCAxMDMpIEFTIFtGZWNoYSDDmmx0aW1vIFBhZ29dLA0KCUlTTlVMTChEQVRFRElGRihEQVksIHRxLkZNYXhWZW5jZSwgQEZlY2hhKSwgMCkgQVMgW0RpYXMgVmVuY2lkb3NdLA0KICAgIHAubG9iIEFTIFtDb2RpZ28gUmFtb10sDQogICAgQ0FTRSBXSEVOIHAuYWN0aXZlID0gMSBUSEVOICdWJyBFTFNFICdJJyBFTkQgQVMgRXN0YXR1cywNCiAgICAwIEFTIFtUaXBvIE9wZXJhY2lvbl0sDQogICAgSVNOVUxMKA0KICAgICAgICBDQVNFDQogICAgICAgICAgICBXSEVOIGFjLmlzUGVyc29uID0gMSBUSEVOIENPTkNBVF9XUygnICcsIGFjLm5hbWUsIGFjLnN1cm5hbWUxLCBhYy5zdXJuYW1lMikNCiAgICAgICAgICAgIFdIRU4gYWMuaWQgSVMgTlVMTCBUSEVOICdObyBUaWVuZScNCiAgICAgICAgICAgIEVMU0UgYWMuc3VybmFtZTINCiAgICAgICAgRU5ELA0KICAgICdObyBUaWVuZScpIEFTIEFjcmVkb3IsDQoJSVNOVUxMKA0KICAgICAgICBDQVNFDQogICAgICAgICAgICBXSEVOIHNsLmlzUGVyc29uID0gMSBUSEVOIENPTkNBVF9XUygnICcsIHNsLm5hbWUsIHNsLnN1cm5hbWUxLCBzbC5zdXJuYW1lMikNCiAgICAgICAgICAgIFdIRU4gc2wuaWQgSVMgTlVMTCBUSEVOICdObyBUaWVuZScNCiAgICAgICAgICAgIEVMU0Ugc2wuc3VybmFtZTINCiAgICAgICAgRU5ELA0KICAgICdObyBUaWVuZScpIEFTIENvcnJlZG9yLA0KICAgIDAgQVMgRGVzY3VlbnRvLA0KICAgIElTTlVMTCgoU0VMRUNUIFRPUCAxIENPQUxFU0NFKE5VTExJRihMVFJJTShSVFJJTShDT05DQVRfV1MoJyAnLA0KICAgICAgICBOVUxMSUYoTFRSSU0oUlRSSU0ob3BjLm5hbWUpKSwgJycpLA0KICAgICAgICBOVUxMSUYoTFRSSU0oUlRSSU0ob3BjLm1pZGRsZU5hbWUpKSwgJycpLA0KICAgICAgICBOVUxMSUYoTFRSSU0oUlRSSU0ob3BjLnN1cm5hbWUxKSksICcnKSwNCiAgICAgICAgTlVMTElGKExUUklNKFJUUklNKG9wYy5zdXJuYW1lMikpLCAnJykpKSksICcnKSwgTlVMTElGKExUUklNKFJUUklNKG9waS5uYW1lKSksICcnKSkNCiAgICBGUk9NIEluc3VyZWQgb3BpDQogICAgSU5ORVIgSk9JTiBSZWxhdGlvbnNoaXBDYXRhbG9nIG9wcmMgT04gb3ByYy5pZCA9IG9waS5yZWxhdGlvbnNoaXAgQU5EIG9wcmMubmFtZSA9ICdPcGVyYWRvIFBvcicgQU5EIG9wcmMucHJpbmNpcGFsVHlwZSA9ICdNQUlOJw0KICAgIExFRlQgSk9JTiBDb250YWN0IG9wYyBPTiBvcGMuaWQgPSBvcGkuY29udGFjdElkDQogICAgV0hFUkUgb3BpLmxpZmVQb2xpY3lJZCA9IHAuaWQgQU5EIG9waS5yb2xlID0gMQ0KICAgIE9SREVSIEJZIG9waS5pZCksICcnKSBBUyBPcGVyYWRvUG9yDQoNCkZST00gTGlmZVBvbGljeSBwDQpMRUZUIEpPSU4gQW5uaXZlcnNhcnkgYW4gb24gYW4ubGlmZVBvbGljeUlkID0gcC5pZCBBTkQgYW4uY29udHJhY3RZZWFyID0gMQ0KT1VURVIgQVBQTFkgKFNFTEVDVCBDQVNFIFdIRU4gYW4uW3N0YXJ0XSBJUyBOT1QgTlVMTCBUSEVOIGFuLltzdGFydF0gRUxTRSBwLltzdGFydF0gRU5EIEFTIFtzdGFydF0NCgkJCQksIENBU0UgV0hFTiBhbi5hbm5pdmVyc2FyeSBJUyBOT1QgTlVMTCBUSEVOIGFuLmFubml2ZXJzYXJ5IEVMU0UgcC5bZW5kXSBFTkQgQVMgW2VuZF0pIGZlY2hhcw0KDQovKiBpbmZvcm1hY2nDs24gZGUgbGEgcMOzbGl6YSBzZWfDum4gc25hcHNob3QgICovDQpMRUZUIEpPSU4gW2Rib10uW0Zpc2NhbERvY0dlbmVyYXRlZF0gZnIgT04gZnIucG9saWN5SWQgPSBwLmlkIEFORCBmci5bYWN0aW9uXSA9ICdJc3N1ZVBvbGljeScNCklOTkVSIEpPSU4gUHJvZHVjdCBwciBPTiBwci5jb2RlID0gcC5wcm9kdWN0Q29kZQ0KSU5ORVIgSk9JTiBDb250YWN0IGMgIE9OIGMuaWQgPSBwLmhvbGRlcklkDQpMRUZUIEpPSU4gQ29udGFjdCBhYyBPTiBhYy5pZCA9IHAuY2Vzc2lvbkJlbmVmaWNpYXJ5DQpMRUZUIEpPSU4gQ29udGFjdCBzbCBPTiBzbC5pZCA9IHAuc2VsbGVySWQNCg0KT1VURVIgQVBQTFkgKFNFTEVDVCBUT1AgKDEpIDEgVGllbmUNCgkJCSBGUk9NIFBheVBsYW4gcGwNCgkJCSBXSEVSRSBwbC5saWZlUG9saWN5SWQgPSBwLmlkDQoJCQkgQU5EIHBsLmNhbmNlbGxhdGlvbkRhdGUgSVMgTlVMTA0KCQkJIEFORCBwbC5wYXllZCA9IDAgQU5EIHBsLm1pbmltdW0gJmd0OyAwKSB0cGwNCg0KTEVGVCBKT0lOIFBheW1lbnRNZXRob2RDYXRhbG9nIHBtIE9OIHBtLmNvZGUgPSBwLnBheW1lbnRNZXRob2QNCg0KLyogTVNOLTAwMDI1MDogbMOtbmVhIFRvdGFsZXMgZGVsIHBsYW4gZGUgY3VvdGFzIChwZXN0YcOxYSBDdW90YXMgZGUgSGlzdG9yaWNhbEJpbGxpbmcsIHZpc3RhIDQwLCBjb24gwqtNb3N0cmFyIGN1b3RhcyBjYW5jZWxhZGFzwrspOg0KICAgbGFzIGN1b3RhcyByZWd1bGFyZXMgYWdydXBhZGFzIGNvbW8gbGEgdmlzdGEgbcOhcyBsYSBsw61uZWEgwqtDYW5jZWxhY2nDs24gKG4pwrsuIFJlZW1wbGF6YSBsYSBsw61uZWEgZGUgbW9yb3NpZGFkIHkgbGEgZGVsIHNhbGRvIGENCiAgIGZhdm9yIGFwYXJ0ZSAoTVNOLTAwMDE2Ni8xNzUpLiBMYSBhbnRpZ8O8ZWRhZCByZXBhcnRlLCBjb24gbG9zIG1pc21vcyB0cmFtb3MgZGUgYW50ZXMsIGxvIHF1ZSBlbCBwbGFuIHRvZGF2w61hIGNvYnJhLiAqLw0KT1VURVIgQVBQTFkgKA0KICAgIFNFTEVDVA0KICAgICAgICBDT1VOVCgqKSBBUyBDdW90YXMsDQogICAgICAgIFNVTShpLmlzc3VlZCkgQVMgRmFjdHVyYWRvLA0KICAgICAgICBTVU0oaS5wYWlkKSBBUyBQYWdhZG8sDQogICAgICAgIFNVTShpLmNhbmNlbGxlZCkgQVMgQ2FuY2VsYWRhLA0KICAgICAgICBTVU0oaS5pc3N1ZWQgLSBpLnBhaWQgLSBpLmNhbmNlbGxlZCkgQVMgUGVuZGllbnRlLA0KICAgICAgICBTVU0oQ0FTRSBXSEVOIFlFQVIoaS5kdWUpID0gWUVBUihARmVjaGEpIEFORCBNT05USChpLmR1ZSkgPSBNT05USChARmVjaGEpIFRIRU4gaS5hZ2VkIEVMU0UgMCBFTkQpIEFTIENvcnJpZW50ZSwNCiAgICAgICAgU1VNKENBU0UgV0hFTiBpLmR1ZSAmbHQ7PSBARmVjaGEgQU5EIERBVEVESUZGKERBWSwgaS5kdWUsIEBGZWNoYSkgQkVUV0VFTiAzMSBBTkQgNjAgVEhFTiBpLmFnZWQgRUxTRSAwIEVORCkgQVMgWzMwLTYwXSwNCiAgICAgICAgU1VNKENBU0UgV0hFTiBpLmR1ZSAmbHQ7PSBARmVjaGEgQU5EIERBVEVESUZGKERBWSwgaS5kdWUsIEBGZWNoYSkgQkVUV0VFTiA2MSBBTkQgOTAgVEhFTiBpLmFnZWQgRUxTRSAwIEVORCkgQVMgWzYwLTkwXSwNCiAgICAgICAgU1VNKENBU0UgV0hFTiBpLmR1ZSAmbHQ7PSBARmVjaGEgQU5EIERBVEVESUZGKERBWSwgaS5kdWUsIEBGZWNoYSkgQkVUV0VFTiA5MSBBTkQgMTIwIFRIRU4gaS5hZ2VkIEVMU0UgMCBFTkQpIEFTIFs5MC0xMjBdLA0KICAgICAgICBTVU0oQ0FTRSBXSEVOIGkuZHVlICZsdDs9IEBGZWNoYSBBTkQgREFURURJRkYoREFZLCBpLmR1ZSwgQEZlY2hhKSAmZ3Q7IDEyMCBUSEVOIGkuYWdlZCBFTFNFIDAgRU5EKSBBUyBbMTIwXSwNCiAgICAgICAgU1VNKENBU0UgV0hFTiBpLmR1ZSAmZ3Q7IEBGZWNoYSBBTkQgTk9UIChZRUFSKGkuZHVlKSA9IFlFQVIoQEZlY2hhKSBBTkQgTU9OVEgoaS5kdWUpID0gTU9OVEgoQEZlY2hhKSkgVEhFTiBpLmFnZWQgRUxTRSAwIEVORCkgQVMgW1BvciB2ZW5jZXJdLA0KICAgICAgICBTVU0oQ0FTRSBXSEVOIGkuZHVlICZsdDs9IEBGZWNoYSBPUiAoWUVBUihpLmR1ZSkgPSBZRUFSKEBGZWNoYSkgQU5EIE1PTlRIKGkuZHVlKSA9IE1PTlRIKEBGZWNoYSkpIFRIRU4gaS5hZ2VkIEVMU0UgMCBFTkQpIEFTIFtWZW5jaWRvXSwNCiAgICAgICAgTUFYKENBU0UgV0hFTiBpLmR1ZSAmbHQ7PSBARmVjaGEgQU5EIGkuYWdlZCAmZ3Q7IDAgVEhFTiBpLmR1ZSBFTFNFIE5VTEwgRU5EKSBBUyBGTWF4VmVuY2UsDQogICAgICAgIE1BWChpLnBheWVkRGF0ZSkgQVMgRmVjaGFQYWdvDQogICAgRlJPTSAoDQogICAgICAgIC8qIGN1b3RhcyByZWd1bGFyZXMgYWdydXBhZGFzIGNvbW8gbGEgdmlzdGEgKHZlbmNpbWllbnRvLCBuw7ptZXJvLCBhw7FvIGNvbnRyYWN0dWFsIHkgY29uY2VwdG8pOiBDYW5jZWxhZG8gPSBsbyBubyBwYWdhZG8NCiAgICAgICAgICAgZGUgdW5hIGN1b3RhIGNhbmNlbGFkYTsgbGEgYW50aWfDvGVkYWQsIGNvbW8gYW50ZXMsIHN1bWEgY3VvdGEgcG9yIGN1b3RhIGxvIHBlbmRpZW50ZSBkZSBsYXMgY3VvdGFzIG5vIGNhbmNlbGFkYXMgKi8NCiAgICAgICAgU0VMRUNUDQogICAgICAgICAgICBnLmlzc3VlZCwNCiAgICAgICAgICAgIGcucGF5ZWQgQVMgcGFpZCwNCiAgICAgICAgICAgIENBU0UgV0hFTiBnLmNhbmNlbGxhdGlvbkRhdGUgSVMgTk9UIE5VTEwgQU5EIGcuaXNzdWVkIC0gZy5wYXllZCAmZ3Q7IDAgVEhFTiBnLmlzc3VlZCAtIGcucGF5ZWQgRUxTRSAwIEVORCBBUyBjYW5jZWxsZWQsDQogICAgICAgICAgICBnLmFnZWQsDQogICAgICAgICAgICBnLmR1ZURhdGUgQVMgZHVlLA0KICAgICAgICAgICAgZy5wYXllZERhdGUNCiAgICAgICAgRlJPTSAoDQogICAgICAgICAgICBTRUxFQ1QNCiAgICAgICAgICAgICAgICBNSU4ocnAuZHVlRGF0ZSkgQVMgZHVlRGF0ZSwNCiAgICAgICAgICAgICAgICBTVU0oSVNOVUxMKHJwLm1pbmltdW0sIHJwLmV4cGVjdGVkKSkgQVMgaXNzdWVkLA0KICAgICAgICAgICAgICAgIFNVTShJU05VTEwocnAucGF5ZWQsIDApKSBBUyBwYXllZCwNCiAgICAgICAgICAgICAgICBNQVgoQ0FTRSBXSEVOIElTTlVMTChycC5wYXllZCwgMCkgJmx0OyZndDsgMCBUSEVOIHJwLnBheWVkRGF0ZSBFTFNFIE5VTEwgRU5EKSBBUyBwYXllZERhdGUsDQogICAgICAgICAgICAgICAgTUFYKHJwLmNhbmNlbGxhdGlvbkRhdGUpIEFTIGNhbmNlbGxhdGlvbkRhdGUsDQogICAgICAgICAgICAgICAgU1VNKENBU0UgV0hFTiBycC5jYW5jZWxsYXRpb25EYXRlIElTIE5VTEwgQU5EIElTTlVMTChycC5taW5pbXVtLCBycC5leHBlY3RlZCkgLSBJU05VTEwocnAucGF5ZWQsIDApICZndDsgMA0KICAgICAgICAgICAgICAgICAgICAgICAgIFRIRU4gSVNOVUxMKHJwLm1pbmltdW0sIHJwLmV4cGVjdGVkKSAtIElTTlVMTChycC5wYXllZCwgMCkgRUxTRSAwIEVORCkgQVMgYWdlZA0KICAgICAgICAgICAgRlJPTSBQYXlQbGFuIHJwDQogICAgICAgICAgICBXSEVSRSBycC5saWZlUG9saWN5SWQgPSBwLmlkDQogICAgICAgICAgICAgIEFORCBVUFBFUihMVFJJTShSVFJJTShJU05VTEwocnAuY29uY2VwdCwgJycpKSkpIE5PVCBJTiAoJ0NBTkNFTExBVElPTicsICdDQU5DRUxBQ0lPTicpDQogICAgICAgICAgICBHUk9VUCBCWSBDQVNUKHJwLmR1ZURhdGUgQVMgREFURSksIHJwLm51bWJlckluWWVhciwgcnAuY29udHJhY3RZZWFyLCBycC5jb25jZXB0DQogICAgICAgICkgZw0KICAgICAgICBVTklPTiBBTEwNCiAgICAgICAgLyogbMOtbmVhIMKrQ2FuY2VsYWNpw7NuIChuKcK7OiBFbWl0aWRvIDA7IFBhZ2FkbyA9IGxvIHBhZ2FkbyBkZSBjdW90YXMgZGUgY2FuY2VsYWNpw7NuIHBvc2l0aXZhcyBtZW5vcyBsbyBkZXZ1ZWx0byAoY2FkZW5hDQogICAgICAgICAgIGNtZEhpc3RvcmljYWxCaWxsaW5nKTsgQ2FuY2VsYWRvID0gbGEgc3VtYSBmaXJtYWRhIGRlIGxhcyBjdW90YXMgZGUgY2FuY2VsYWNpw7NuIGNvbiBzaWdubyBpbnZlcnRpZG8uIFPDs2xvIHNpIGxhIMO6bHRpbWENCiAgICAgICAgICAgY3VvdGEgZGUgY2FuY2VsYWNpw7NuIGVzIG1vc3RyYWJsZSwgY29tbyBlbiBsYSB2aXN0YS4gTG8gcXVlIGxhIGNhbmNlbGFjacOzbiBhw7puIGNvYnJhIHZhIGEgbGEgYW50aWfDvGVkYWQuICovDQogICAgICAgIFNFTEVDVA0KICAgICAgICAgICAgMCwNCiAgICAgICAgICAgIGd4LnBhaWQsDQogICAgICAgICAgICBneC5jYW5jZWxsZWQsDQogICAgICAgICAgICBDQVNFIFdIRU4gLWd4LnBhaWQgLSBneC5jYW5jZWxsZWQgJmd0OyAwIFRIRU4gLWd4LnBhaWQgLSBneC5jYW5jZWxsZWQgRUxTRSAwIEVORCwNCiAgICAgICAgICAgIGNsLmR1ZURhdGUsDQogICAgICAgICAgICBOVUxMDQogICAgICAgIEZST00gKA0KICAgICAgICAgICAgU0VMRUNUIENPVU5UKCopIEFTIEN1b3RhcywNCiAgICAgICAgICAgICAgICAgICBTVU0oSVNOVUxMKGMubWluaW11bSwgMCkpIEFTIEZpcm1hZG8sDQogICAgICAgICAgICAgICAgICAgU1VNKENBU0UgV0hFTiBJU05VTEwoYy5taW5pbXVtLCBjLmV4cGVjdGVkKSAmZ3Q7IDAgVEhFTiBJU05VTEwoYy5wYXllZCwgMCkgRUxTRSAwIEVORCkgQVMgUGFnYWRvUG9zaXRpdm8NCiAgICAgICAgICAgIEZST00gUGF5UGxhbiBjDQogICAgICAgICAgICBXSEVSRSBjLmxpZmVQb2xpY3lJZCA9IHAuaWQNCiAgICAgICAgICAgICAgQU5EIFVQUEVSKExUUklNKFJUUklNKElTTlVMTChjLmNvbmNlcHQsICcnKSkpKSBJTiAoJ0NBTkNFTExBVElPTicsICdDQU5DRUxBQ0lPTicpDQogICAgICAgICkgY2cNCiAgICAgICAgQ1JPU1MgQVBQTFkgKA0KICAgICAgICAgICAgU0VMRUNUIFRPUCAoMSkgSVNOVUxMKGMubWluaW11bSwgMCkgQVMgYW1vdW50LCBJU05VTEwoYy5wYXllZCwgMCkgQVMgcGF5ZWQsIGMuZHVlRGF0ZQ0KICAgICAgICAgICAgRlJPTSBQYXlQbGFuIGMNCiAgICAgICAgICAgIFdIRVJFIGMubGlmZVBvbGljeUlkID0gcC5pZA0KICAgICAgICAgICAgICBBTkQgVVBQRVIoTFRSSU0oUlRSSU0oSVNOVUxMKGMuY29uY2VwdCwgJycpKSkpIElOICgnQ0FOQ0VMTEFUSU9OJywgJ0NBTkNFTEFDSU9OJykNCiAgICAgICAgICAgIE9SREVSIEJZIENPQUxFU0NFKGMuY2FuY2VsbGF0aW9uRGF0ZSwgYy5jcmVhdGVkLCBjLnBheWVkRGF0ZSwgYy5kdWVEYXRlKSBERVNDLCBjLmlkIERFU0MNCiAgICAgICAgKSBjbA0KICAgICAgICBPVVRFUiBBUFBMWSAoDQogICAgICAgICAgICBTRUxFQ1QgU1VNKHIuYW1vdW50KSBBUyBhbW91bnQNCiAgICAgICAgICAgIEZST00gKA0KICAgICAgICAgICAgICAgIFNFTEVDVCBBQlMoSVNOVUxMKHQuYW1vdW50LCAwKSkgQVMgYW1vdW50DQogICAgICAgICAgICAgICAgRlJPTSBUcmFuc2ZlciB0DQogICAgICAgICAgICAgICAgV0hFUkUgdC5saWZlUG9saWN5SWQgPSBwLmlkDQogICAgICAgICAgICAgICAgICBBTkQgdC50cmFuc2FjdGlvbkNvZGUgPSBOJ1JFRlVORCcNCiAgICAgICAgICAgICAgICAgIEFORCB0LnN0YXR1cyBJTiAoMSwgMikgQU5EIHQuZXhlY3V0ZWQgPSAxIEFORCB0LnJldmVyc2FsRGF0ZSBJUyBOVUxMDQogICAgICAgICAgICAgICAgVU5JT04gQUxMDQogICAgICAgICAgICAgICAgU0VMRUNUIEFCUyhJU05VTEwobS5hbW91bnQsIDApKSBBUyBhbW91bnQNCiAgICAgICAgICAgICAgICBGUk9NIEFjY291bnRNb3YgbQ0KICAgICAgICAgICAgICAgIElOTkVSIEpPSU4gQWNjb3VudCBhIE9OIGEuaWQgPSBtLmFjY291bnRJZA0KICAgICAgICAgICAgICAgIElOTkVSIEpPSU4gVHJhbnNmZXIgdHQgT04gdHQuaWQgPSBtLnRyYW5zZmVySWQNCiAgICAgICAgICAgICAgICBXSEVSRSBhLlt0eXBlXSA9IE4nVFJBTlNJVCcgQU5EIGEubGlmZVBvbGljeUlkID0gcC5pZA0KICAgICAgICAgICAgICAgICAgQU5EIG0uYW1vdW50ICZsdDsgMCBBTkQgSVNOVUxMKG0udHJhbnNhY3Rpb25Db2RlLCBOJycpID0gTidUUkFOU0lUJw0KICAgICAgICAgICAgICAgICAgQU5EIElTTlVMTCh0dC50cmFuc2FjdGlvbkNvZGUsIE4nJykgTk9UIElOIChOJ1JFRlVORCcsIE4nUFJFTUlVTVBBWScpDQogICAgICAgICAgICAgICAgICBBTkQgdHQuc3RhdHVzID0gMSBBTkQgdHQuZXhlY3V0ZWQgPSAxIEFORCB0dC5yZXZlcnNhbERhdGUgSVMgTlVMTA0KICAgICAgICAgICAgKSByDQogICAgICAgICkgcnQNCiAgICAgICAgT1VURVIgQVBQTFkgKA0KICAgICAgICAgICAgU0VMRUNUDQogICAgICAgICAgICAgICAgU1VNKENBU0UgV0hFTiByYy5hbGxvY2F0aW9uSWQgSVMgTlVMTCBBTkQgSVNOVUxMKHJjLnBheWVkLCAwKSAtIElTTlVMTChyYy5taW5pbXVtLCByYy5leHBlY3RlZCkgJmx0OyAwLjAwNQ0KICAgICAgICAgICAgICAgICAgICAgICAgIFRIRU4gQUJTKElTTlVMTChyYy5taW5pbXVtLCByYy5leHBlY3RlZCkpIEVMU0UgMCBFTkQpIEFTIGFtb3VudCwNCiAgICAgICAgICAgICAgICBTVU0oQ0FTRSBXSEVOIChyYy5hbGxvY2F0aW9uSWQgSVMgTk9UIE5VTEwgT1IgSVNOVUxMKHJjLnBheWVkLCAwKSAtIElTTlVMTChyYy5taW5pbXVtLCByYy5leHBlY3RlZCkgJmd0Oz0gMC4wMDUpDQogICAgICAgICAgICAgICAgICAgICAgICAgIEFORCByYy5jYW5jZWxsYXRpb25EYXRlIElTIE5VTEwgQU5EIElTTlVMTChyYy5wYXllZCwgMCkgJmx0OyAwDQogICAgICAgICAgICAgICAgICAgICAgICAgVEhFTiAtSVNOVUxMKHJjLnBheWVkLCAwKSBFTFNFIDAgRU5EKSBBUyBhcHBsaWVkQW1vdW50DQogICAgICAgICAgICBGUk9NIFBheVBsYW4gcmMNCiAgICAgICAgICAgIFdIRVJFIHJjLmxpZmVQb2xpY3lJZCA9IHAuaWQNCiAgICAgICAgICAgICAgQU5EIFVQUEVSKElTTlVMTChyYy5jb25jZXB0LCAnJykpID0gTidDQU5DRUxMQVRJT04nDQogICAgICAgICAgICAgIEFORCBJU05VTEwocmMubWluaW11bSwgcmMuZXhwZWN0ZWQpICZsdDsgMA0KICAgICAgICApIHJjeA0KICAgICAgICBDUk9TUyBBUFBMWSAoDQogICAgICAgICAgICBTRUxFQ1QgQ0FTRSBXSEVOIElTTlVMTChydC5hbW91bnQsIDApICZndDsgSVNOVUxMKHJjeC5hbW91bnQsIDApIFRIRU4gSVNOVUxMKHJjeC5hbW91bnQsIDApIEVMU0UgSVNOVUxMKHJ0LmFtb3VudCwgMCkgRU5EDQogICAgICAgICAgICAgICAgICAgKyBJU05VTEwocmN4LmFwcGxpZWRBbW91bnQsIDApIEFTIGFtb3VudA0KICAgICAgICApIHJhDQogICAgICAgIENST1NTIEFQUExZICgNCiAgICAgICAgICAgIFNFTEVDVCBDQVNFIFdIRU4gY2cuRmlybWFkbyAmbHQ7IDAgVEhFTiAtQUJTKGNnLlBhZ2Fkb1Bvc2l0aXZvIC0gcmEuYW1vdW50KSBFTFNFIGNnLlBhZ2Fkb1Bvc2l0aXZvIC0gcmEuYW1vdW50IEVORCBBUyBwYWlkLA0KICAgICAgICAgICAgICAgICAgIC1jZy5GaXJtYWRvIEFTIGNhbmNlbGxlZA0KICAgICAgICApIGd4DQogICAgICAgIFdIRVJFIGNnLkN1b3RhcyAmZ3Q7IDANCiAgICAgICAgICBBTkQgKGNsLmFtb3VudCAmZ3Q7IDAgT1IgKGNsLmFtb3VudCAmbHQ7IDAgQU5EIEFCUyhjbC5hbW91bnQpIC0gY2wucGF5ZWQgJmd0OyAwKSkNCiAgICAgICAgICBBTkQgKGNnLlBhZ2Fkb1Bvc2l0aXZvIC0gcmEuYW1vdW50ICZsdDsmZ3Q7IDAgT1IgY2cuRmlybWFkbyAmbHQ7Jmd0OyAwKQ0KICAgICkgaQ0KKSB0cQ0KDQovKi0tIE9iamV0byBBc2VndXJhZG8gKi8NCk9VVEVSIEFQUExZICgNCiAgICBTRUxFQ1QgVE9QICgxKQ0KICAgICAgICBNQVgoQ0FTRQ0KICAgICAgICAgICAgICAgIFdIRU4gSlNPTl9WQUxVRShjb21wb25lbnQudmFsdWUsICckLm5hbWUnKSA9ICd0YnBsYWNhJw0KICAgICAgICAgICAgICAgIFRIRU4gSlNPTl9WQUxVRShjb21wb25lbnQudmFsdWUsICckLnVzZXJEYXRhWzBdJykNCiAgICAgICAgICAgIEVORCkgQVMgUGxhY2EsDQoNCiAgICAgICAgTUFYKENBU0UgDQogICAgICAgICAgICAgICAgV0hFTiBKU09OX1ZBTFVFKGNvbXBvbmVudC52YWx1ZSwgJyQubmFtZScpID0gJ3R4dEZpbmNhJw0KICAgICAgICAgICAgICAgIFRIRU4gSlNPTl9WQUxVRShjb21wb25lbnQudmFsdWUsICckLnVzZXJEYXRhWzBdJykNCiAgICAgICAgICAgIEVORCkgQVMgTnVtZXJvRmluY2EsDQoNCiAgICAgICAgTUFYKENBU0UgDQogICAgICAgICAgICAgICAgV0hFTiBKU09OX1ZBTFVFKGNvbXBvbmVudC52YWx1ZSwgJyQubmFtZScpID0gJ3R4dE5vUHJlc3RhbW8nDQogICAgICAgICAgICAgICAgVEhFTiBKU09OX1ZBTFVFKGNvbXBvbmVudC52YWx1ZSwgJyQudXNlckRhdGFbMF0nKQ0KICAgICAgICAgICAgRU5EKSBBUyBOdW1lcm9QcmVzdGFtbw0KICAgIEZST00gaW5zdXJlZE9iamVjdCBpbw0KICAgIENST1NTIEFQUExZIE9QRU5KU09OKA0KICAgICAgICBDQVNFIA0KICAgICAgICAgICAgV0hFTiBJU0pTT04oaW8ualZhbHVlcykgPSAxIFRIRU4gaW8ualZhbHVlcw0KICAgICAgICAgICAgRUxTRSAnW10nDQogICAgICAgIEVORA0KICAgICkgY29tcG9uZW50DQogICAgV0hFUkUgaW8ubGlmZVBvbGljeUlkID0gcC5pZA0KICAgICAgQU5EIElTSlNPTihjb21wb25lbnQudmFsdWUpID0gMQ0KICAgICAgQU5EIEpTT05fVkFMVUUoY29tcG9uZW50LnZhbHVlLCAnJC5uYW1lJykgSU4gKCd0YnBsYWNhJywgJ3R4dEZpbmNhJywgJ3R4dE5vUHJlc3RhbW8nKQ0KKSBvYQ0KDQpXSEVSRQ0KICAgIChAcmFtbyBJUyBOVUxMIE9SIHAubG9iID0gQHJhbW8pDQogICAgQU5EIChAcG9saXphIElTIE5VTEwgT1IgcC5jb2RlID0gQHBvbGl6YSkNCiAgICBBTkQgKEBwcm9kdWN0byBJUyBOVUxMIE9SIHAucHJvZHVjdENvZGUgPSBAcHJvZHVjdG8pDQogICAgQU5EIChAaG9sZGVyIElTIE5VTEwgT1IgcC5ob2xkZXJJZCA9IEBob2xkZXIpDQoJQU5EIGFjdGl2ZURhdGUgSVMgTk9UIE5VTEwNCgkvKiBNU04tMDAwMjUwOiBsYSBww7NsaXphIHNhbGUgc2kgbGEgbMOtbmVhIFRvdGFsZXMgdGllbmUgUGVuZGllbnRlOiBwb3NpdGl2byAobW9yb3NpZGFkOyBww7NsaXphIHZpZ2VudGUgbyBjb24gY3VvdGEgcG9yIGNvYnJhciwNCgkgICBjb21vIGFudGVzKSBvIG5lZ2F0aXZvIChzYWxkbyBhIGRldm9sdmVyLCBxdWUgYW50ZXMgc2Fsw61hIGVuIGxhIGzDrW5lYSBhcGFydGUpICovDQoJQU5EIChST1VORChJU05VTEwodHEuUGVuZGllbnRlLCAwKSwgMikgJmx0OyAwDQoJICAgICBPUiAoUk9VTkQoSVNOVUxMKHRxLlBlbmRpZW50ZSwgMCksIDIpICZndDsgMCBBTkQgKENBU0UgV0hFTiBwLmFjdGl2ZSA9IDEgVEhFTiAxIEVMU0UgSVNOVUxMKHRwbC5UaWVuZSwgMCkgRU5EKSA9IDEpKQ0KDQpPUkRFUiBCWSBwLmNvZGUsIHAuaWQ7PC9TcWw+PC9RdWVyeT48UXVlcnkgVHlwZT0iU2VsZWN0UXVlcnkiIE5hbWU9IkZpbHRlckN0Z1JhbW8iPjxUYWJsZXM+PFRhYmxlIE5hbWU9IkxvYiIgLz48L1RhYmxlcz48Q29sdW1ucz48QWxsQ29sdW1ucyBUYWJsZT0iTG9iIiAvPjwvQ29sdW1ucz48L1F1ZXJ5PjxRdWVyeSBUeXBlPSJTZWxlY3RRdWVyeSIgTmFtZT0iRmlsdGVyQ3RnUHJvZCI+PFRhYmxlcz48VGFibGUgTmFtZT0iUHJvZHVjdCIgLz48L1RhYmxlcz48Q29sdW1ucz48Q29sdW1uIFRhYmxlPSJQcm9kdWN0IiBOYW1lPSJjb2RlIiAvPjxDb2x1bW4gVGFibGU9IlByb2R1Y3QiIE5hbWU9Im5hbWUiIC8+PC9Db2x1bW5zPjwvUXVlcnk+PFF1ZXJ5IFR5cGU9IkN1c3RvbVNxbFF1ZXJ5IiBOYW1lPSJGaWx0ZXJDdGdIb2xkZXIiPjxTcWw+U0VMRUNUIA0KICAgICJDb250YWN0Ii4iaWQiLA0KICAgIENBU0UgDQogICAgICAgIFdIRU4gIkNvbnRhY3QiLiJpc1BlcnNvbiIgPSAxIFRIRU4gQ09OQ0FUX1dTKCcgJywgIkNvbnRhY3QiLiJuYW1lIiwgIkNvbnRhY3QiLiJzdXJuYW1lMSIpDQogICAgICAgIEVMU0UgIkNvbnRhY3QiLiJzdXJuYW1lMiINCiAgICBFTkQgQVMgW05vbWJyZSBDb21wbGV0b10NCkZST00gImRibyIuIkNvbnRhY3QiICJDb250YWN0IjwvU3FsPjwvUXVlcnk+PFF1ZXJ5IFR5cGU9IkN1c3RvbVNxbFF1ZXJ5IiBOYW1lPSJDYWJlY2VyYSI+PFBhcmFtZXRlciBOYW1lPSJ1c2VyIiBUeXBlPSJEZXZFeHByZXNzLkRhdGFBY2Nlc3MuRXhwcmVzc2lvbiI+KFN5c3RlbS5TdHJpbmcpKD9fdXNlcik8L1BhcmFtZXRlcj48UGFyYW1ldGVyIE5hbWU9ImZlY2hhIiBUeXBlPSJEZXZFeHByZXNzLkRhdGFBY2Nlc3MuRXhwcmVzc2lvbiI+KFN5c3RlbS5EYXRlVGltZSkoP0ZlY2hhKTwvUGFyYW1ldGVyPjxTcWw+U0VMRUNUIFRPUCAoMSkgSlNPTl9WQUxVRShjcC5jb25maWdKc29uLCAnJC5NYWluLmNvbXBhbnknKSBBUyBjb21wYW5pYSwgKFNFTEVDVCBUT1AgKDEpIHUubm9tYnJlIEZST00gVXNyIHUgV0hFUkUgdS5lbWFpbCA9IEB1c2VyKSBBUyB1c3VhcmlvLCBJU05VTEwoRk9STUFUKFRSWV9DQVNUKEBmZWNoYSBBUyBkYXRldGltZTIpLCAnZGQvTU0veXl5eScsICdlcy1QQScpLCAnJykgQVMgZmVjaGFDb3J0ZSwgRk9STUFUKGcuYWhvcmEsICdkZC9NTS95eXl5IGg6bW06c3MnLCAnZXMtUEEnKSArIENBU0UgV0hFTiBEQVRFUEFSVChIT1VSLCBnLmFob3JhKSAmZ3Q7PSAxMiBUSEVOICcgcC5tLicgRUxTRSAnIGEubS4nIEVORCBBUyBnZW5lcmFkbyBGUk9NIENvbmZpZ1Byb2ZpbGUgY3AgQ1JPU1MgQVBQTFkgKFNFTEVDVCBTWVNVVENEQVRFVElNRSgpIEFUIFRJTUUgWk9ORSAnVVRDJyBBVCBUSU1FIFpPTkUgJ1NBIFBhY2lmaWMgU3RhbmRhcmQgVGltZScgQVMgYWhvcmEpIGcgT1JERVIgQlkgQ0FTRSBXSEVOIGNwLmNvZGUgPSAnREVGQVVMVCcgVEhFTiAwIEVMU0UgMSBFTkQ8L1NxbD48L1F1ZXJ5PjxSZXN1bHRTY2hlbWE+PERhdGFTZXQgTmFtZT0ic3FsRGF0YVNvdXJjZTEiPjxWaWV3IE5hbWU9IkN1c3RvbVNxbFF1ZXJ5Ij48RmllbGQgTmFtZT0iSWQiIFR5cGU9IkludDMyIiAvPjxGaWVsZCBOYW1lPSJSZWNpYm8iIFR5cGU9IlN0cmluZyIgLz48RmllbGQgTmFtZT0iUMOzbGl6YSIgVHlwZT0iU3RyaW5nIiAvPjxGaWVsZCBOYW1lPSJSZWZfQmFuY28iIFR5cGU9IkludDMyIiAvPjxGaWVsZCBOYW1lPSJSYW1vIiBUeXBlPSJTdHJpbmciIC8+PEZpZWxkIE5hbWU9IlBsYW4iIFR5cGU9IlN0cmluZyIgLz48RmllbGQgTmFtZT0iRi4gSW5ncmVzbyIgVHlwZT0iU3RyaW5nIiAvPjxGaWVsZCBOYW1lPSJEZXNkZSIgVHlwZT0iU3RyaW5nIiAvPjxGaWVsZCBOYW1lPSJIYXN0YSIgVHlwZT0iU3RyaW5nIiAvPjxGaWVsZCBOYW1lPSJDb2QuIFRlbmVkb3IiIFR5cGU9IkludDMyIiAvPjxGaWVsZCBOYW1lPSJJZCBDbGllbnRlIiBUeXBlPSJJbnQzMiIgLz48RmllbGQgTmFtZT0iQ29iaXMiIFR5cGU9IlN0cmluZyIgLz48RmllbGQgTmFtZT0iQ29ycmVvIGRlbCBQYWdhZG9yIiBUeXBlPSJTdHJpbmciIC8+PEZpZWxkIE5hbWU9IkNsaWVudGUiIFR5cGU9IlN0cmluZyIgLz48RmllbGQgTmFtZT0iSURFTlRJREFEIFBFUlNPTkFMIiBUeXBlPSJTdHJpbmciIC8+PEZpZWxkIE5hbWU9IlJVQyIgVHlwZT0iU3RyaW5nIiAvPjxGaWVsZCBOYW1lPSJUSVBPIFBFUlNPTkEiIFR5cGU9IlN0cmluZyIgLz48RmllbGQgTmFtZT0iQ3VvdGFzIiBUeXBlPSJJbnQzMiIgLz48RmllbGQgTmFtZT0iRm9ybWEgY29icm8iIFR5cGU9IlN0cmluZyIgLz48RmllbGQgTmFtZT0iZnJlY3VlbmNpYSIgVHlwZT0iU3RyaW5nIiAvPjxGaWVsZCBOYW1lPSJQcmVzdGFtbyIgVHlwZT0iU3RyaW5nIiAvPjxGaWVsZCBOYW1lPSJGaW5jYSIgVHlwZT0iU3RyaW5nIiAvPjxGaWVsZCBOYW1lPSJQbGFjYSIgVHlwZT0iU3RyaW5nIiAvPjxGaWVsZCBOYW1lPSJGYWN0dXJhZG8iIFR5cGU9IkRlY2ltYWwiIC8+PEZpZWxkIE5hbWU9IlBhZ2FkbyIgVHlwZT0iRGVjaW1hbCIgLz48RmllbGQgTmFtZT0iQ2FuY2VsYWRhIiBUeXBlPSJEZWNpbWFsIiAvPjxGaWVsZCBOYW1lPSJQZW5kaWVudGUiIFR5cGU9IkRlY2ltYWwiIC8+PEZpZWxkIE5hbWU9IkNvcnJpZW50ZSIgVHlwZT0iRGVjaW1hbCIgLz48RmllbGQgTmFtZT0iMzAtNjAiIFR5cGU9IkRlY2ltYWwiIC8+PEZpZWxkIE5hbWU9IjYwLTkwIiBUeXBlPSJEZWNpbWFsIiAvPjxGaWVsZCBOYW1lPSI5MC0xMjAiIFR5cGU9IkRlY2ltYWwiIC8+PEZpZWxkIE5hbWU9IjEyMCIgVHlwZT0iRGVjaW1hbCIgLz48RmllbGQgTmFtZT0iUG9yIHZlbmNlciIgVHlwZT0iRGVjaW1hbCIgLz48RmllbGQgTmFtZT0iVmVuY2lkbyIgVHlwZT0iRGVjaW1hbCIgLz48RmllbGQgTmFtZT0iRmVjaGEgw5psdGltbyBQYWdvIiBUeXBlPSJTdHJpbmciIC8+PEZpZWxkIE5hbWU9IkRpYXMgVmVuY2lkb3MiIFR5cGU9IkludDMyIiAvPjxGaWVsZCBOYW1lPSJDb2RpZ28gUmFtbyIgVHlwZT0iU3RyaW5nIiAvPjxGaWVsZCBOYW1lPSJFc3RhdHVzIiBUeXBlPSJTdHJpbmciIC8+PEZpZWxkIE5hbWU9IlRpcG8gT3BlcmFjaW9uIiBUeXBlPSJJbnQzMiIgLz48RmllbGQgTmFtZT0iQWNyZWRvciIgVHlwZT0iU3RyaW5nIiAvPjxGaWVsZCBOYW1lPSJDb3JyZWRvciIgVHlwZT0iU3RyaW5nIiAvPjxGaWVsZCBOYW1lPSJEZXNjdWVudG8iIFR5cGU9IkludDMyIiAvPjxGaWVsZCBOYW1lPSJPcGVyYWRvUG9yIiBUeXBlPSJTdHJpbmciIC8+PC9WaWV3PjxWaWV3IE5hbWU9IkZpbHRlckN0Z0hvbGRlciI+PEZpZWxkIE5hbWU9ImlkIiBUeXBlPSJJbnQzMiIgLz48RmllbGQgTmFtZT0iTm9tYnJlIENvbXBsZXRvIiBUeXBlPSJTdHJpbmciIC8+PC9WaWV3PjxWaWV3IE5hbWU9IkZpbHRlckN0Z1Byb2QiPjxGaWVsZCBOYW1lPSJjb2RlIiBUeXBlPSJTdHJpbmciIC8+PEZpZWxkIE5hbWU9Im5hbWUiIFR5cGU9IlN0cmluZyIgLz48L1ZpZXc+PFZpZXcgTmFtZT0iRmlsdGVyQ3RnUmFtbyI+PEZpZWxkIE5hbWU9ImNvZGUiIFR5cGU9IlN0cmluZyIgLz48RmllbGQgTmFtZT0ibmFtZSIgVHlwZT0iU3RyaW5nIiAvPjxGaWVsZCBOYW1lPSJncm91cCIgVHlwZT0iU3RyaW5nIiAvPjxGaWVsZCBOYW1lPSJpZnJzQ29kZSIgVHlwZT0iU3RyaW5nIiAvPjxGaWVsZCBOYW1lPSJsZWdhbENvZGUiIFR5cGU9IlN0cmluZyIgLz48RmllbGQgTmFtZT0icHJvZHVjdFR5cGUiIFR5cGU9IlN0cmluZyIgLz48L1ZpZXc+PFZpZXcgTmFtZT0iQ2FiZWNlcmEiPjxGaWVsZCBOYW1lPSJjb21wYW5pYSIgVHlwZT0iU3RyaW5nIiAvPjxGaWVsZCBOYW1lPSJ1c3VhcmlvIiBUeXBlPSJTdHJpbmciIC8+PEZpZWxkIE5hbWU9ImZlY2hhQ29ydGUiIFR5cGU9IlN0cmluZyIgLz48RmllbGQgTmFtZT0iZ2VuZXJhZG8iIFR5cGU9IlN0cmluZyIgLz48L1ZpZXc+PC9EYXRhU2V0PjwvUmVzdWx0U2NoZW1hPjxDb25uZWN0aW9uT3B0aW9ucyBDbG9zZUNvbm5lY3Rpb249InRydWUiIC8+PC9TcWxEYXRhU291cmNlPg==" />
+    <Item7 ObjectType="DevExpress.XtraReports.Serialization.ObjectStorageInfo, DevExpress.XtraReports.v22.1" Ref="229" Content="1" Type="System.String" />
   </ObjectStorage>
 </XtraReportsLayoutSerializer>

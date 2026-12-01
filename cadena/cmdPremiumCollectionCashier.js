@@ -13,6 +13,7 @@
  *   size?: number,
  *   holderId?: number,
  *   clientId?: number,
+ *   operatedById?: number,
  *   lob?: string|number,
  *   policyId?: number,
  *   policyCode?: string,
@@ -262,6 +263,25 @@ function buildPolicyFilter(source) {
 
   if (holderId > 0) {
     filters.push(`AND pol.[holderId] = ${holderId}`);
+  }
+
+  const operatedById = getOptionalPositiveInteger(input.operatedById);
+
+  if (input.operatedById !== undefined && input.operatedById !== null && String(input.operatedById).trim() !== '' && operatedById <= 0) {
+    throw new Error('El identificador del Operado Por debe ser un número válido.');
+  }
+
+  if (operatedById > 0) {
+    filters.push(`AND EXISTS (
+        SELECT 1
+        FROM [Insured] operatedByRow
+        INNER JOIN [RelationshipCatalog] operatedByRelationship ON operatedByRelationship.[id] = operatedByRow.[relationship]
+        WHERE operatedByRow.[lifePolicyId] = pol.[id]
+          AND operatedByRow.[role] = 1
+          AND operatedByRow.[contactId] = ${operatedById}
+          AND operatedByRelationship.[name] = N'Operado Por'
+          AND operatedByRelationship.[principalType] = 'MAIN'
+      )`);
   }
 
   const lob = getTrimmedString(input.lob);

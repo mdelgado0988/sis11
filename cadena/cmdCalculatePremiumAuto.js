@@ -19,12 +19,20 @@ let vwGetConfigTar = [];
 let tbModelos = [];
 let oaUserData;
 let resultCoverages = [];
+// MSN-000297: capa de renovación sobre la tarifa base. Las filas con cendoso 37 se aplican sólo al cotizar una
+// renovación, encima de lo que dio la base (cendoso 36); PRIMAANTERIOR es la prima de la cobertura en la vigencia anterior.
+const cendosoRenovacion = 37;
+let esRenovacion = false;
+let tarifasRenovacion = [];
+const primasAnteriores = {};
+let vigenciaAnteriorEmitida = null;
 const tarifaAuto = [
   { lob: 6, name: "tarificacionSIS9Auto"  }
 ]
 
 try {
   validateInput();
+  esRenovacion = esCotizacionDeRenovacion();
 
   // log("Calculando tarifas");
   tarifas = getTarifas();
@@ -93,6 +101,10 @@ try {
         // log(`Evaluando deducible}: ${tarifa.deducible}`);
         resultCoverage.dedutible = evalConfig(obj, tarifa.deducible);    
         resultCoverage.dedutible = n(resultCoverage.dedutible);   // a dos decimales
+        // MSN-000275: deducible mínimo de la fila (columna deducibleMinimo, fórmula como las demás columnas).
+        // Si el deducible calculado es menor que el mínimo, aplica el mínimo; 0 o vacío no cambia nada.
+        const deducibleMinimo = n(evalConfig(obj, tarifa.deducibleMinimo));
+        if (deducibleMinimo > 0 && resultCoverage.dedutible < deducibleMinimo) resultCoverage.dedutible = deducibleMinimo;
         oaUserData[`DEDU${cov.code}`] = resultCoverage.dedutible;
 
         // log(`Evaluando etiqueta}: ${tarifa.etiqueta}`);
@@ -113,6 +125,9 @@ try {
       }
       
     }
+
+    // MSN-000297: en una renovación, la fila cendoso 37 de la cobertura reemplaza las columnas que trae llenas.
+    if (esRenovacion) aplicarCapaRenovacion(cov, resultCoverage, obj);
 
     // Las coberturas sin una tarifa de entrada conservan la suma digitada en
     // el endoso. Su prima se prorratea posteriormente en la vista.
@@ -280,6 +295,9 @@ function getTarifas() {
 
   tarifas = mapearTablaConfig(GetFullTable.outData ?? []);
   tarifas = tarifas.filter(x => vEqual(x.cramo) == vEqual(poliza.lob) && vEqual(x.codigoplan) == vEqual(poliza.productCode));
+  // MSN-000297: las filas cendoso 37 son la capa de renovación; la base es todo lo demás (36), como hasta ahora.
+  tarifasRenovacion = tarifas.filter(x => Number(x.cendoso) === cendosoRenovacion);
+  tarifas = tarifas.filter(x => Number(x.cendoso) !== cendosoRenovacion);
 
   if (!Array.isArray(tarifas) || tarifas.length === 0) {
     throw new Error("No existen tarifas configuradas para la póliza.");
@@ -741,6 +759,73 @@ function validaAniosPolizas({
   }
 
   return anoT;
+}
+
+// MSN-000297: ¿es la cotización de una renovación? La acción de la renovación por lote (ANNIVERSARY o RENEWAL), o
+// «Cotizar» sobre la oferta de renovación todavía sin emitir (versión mayor que 0 con póliza anterior).
+function esCotizacionDeRenovacion() {
+  const accion = String(action || "").trim().toUpperCase();
+  const anteriorId = Number(poliza.originalPolicyId || 0);
+  if (!(anteriorId > 0) || !(Number(poliza.policyVersion || 0) > 0)) return false;
+  if (accion === "ANNIVERSARY" || accion === "RENEWAL") return true;
+  if (accion !== "" && accion !== "QUOTE" && accion !== "PREQUOTE") return false;
+  return poliza.active !== true && String(poliza.entityState || "").trim().toUpperCase() !== "ACTIVE";
+}
+
+// MSN-000297: prima de la cobertura en la vigencia anterior; null si la póliza anterior no se emitió o no tenía la cobertura.
+function getPrimaAnterior(coverageCode) {
+  const key = String(coverageCode);
+  if (Object.prototype.hasOwnProperty.call(primasAnteriores, key)) return primasAnteriores[key];
+  const anteriorId = Number(poliza.originalPolicyId || 0);
+  let prima = null;
+  if (anteriorId > 0 && isVigenciaAnteriorEmitida(anteriorId)) {
+    doCmd({ cmd: "LoadEntity", data: { entity: "LifeCoverage", fields: "basePremium", filter: `lifePolicyId = ${anteriorId} and code = '${key.replace(/'/g, "''")}'`, noTracking: true } });
+    const fila = LoadEntity && LoadEntity.ok ? LoadEntity.outData : null;
+    if (fila && fila.basePremium !== null && fila.basePremium !== undefined) prima = n(fila.basePremium);
+  }
+  primasAnteriores[key] = prima;
+  return prima;
+}
+
+function isVigenciaAnteriorEmitida(anteriorId) {
+  if (vigenciaAnteriorEmitida === null) {
+    doCmd({ cmd: "LoadEntity", data: { entity: "LifePolicy", fields: "activeDate", filter: `id = ${anteriorId}`, noTracking: true } });
+    vigenciaAnteriorEmitida = !!(LoadEntity && LoadEntity.ok && LoadEntity.outData && LoadEntity.outData.activeDate);
+  }
+  return vigenciaAnteriorEmitida;
+}
+
+// MSN-000297: capa de renovación. Primera fila cendoso 37 de la cobertura cuya condición se cumple; cada columna llena
+// reemplaza el valor de la base (prima, suma, deducible, deducible mínimo, etiqueta) y las vacías lo dejan igual.
+function aplicarCapaRenovacion(cov, resultCoverage, obj) {
+  const filas = tarifasRenovacion.filter(x => x.ccobertura == cov.code);
+  if (filas.length === 0) return;
+  const primaAnterior = getPrimaAnterior(cov.code);
+  obj.PRIMAANTERIOR = primaAnterior === null ? 0 : primaAnterior;
+  obj.TIENEPRIMAANTERIOR = primaAnterior !== null;
+  const lleno = v => v !== null && v !== undefined && String(v).trim() !== "";
+  for (let fila of filas) {
+    if (!evalConfig(obj, fila.condicion)) continue;
+    if (lleno(fila.sumaasegurada)) {
+      resultCoverage.limit = n(evalConfig(obj, fila.sumaasegurada));
+      oaUserData[`SUMA${cov.code}`] = resultCoverage.limit;
+    }
+    if (lleno(fila.prima)) {
+      resultCoverage.premium = n(evalConfig(obj, fila.prima));
+      oaUserData[`PRIMA${cov.code}`] = resultCoverage.premium;
+    }
+    if (lleno(fila.deducible)) resultCoverage.dedutible = n(evalConfig(obj, fila.deducible));
+    if (lleno(fila.deducibleMinimo)) {
+      const deducibleMinimo = n(evalConfig(obj, fila.deducibleMinimo));
+      if (deducibleMinimo > 0 && resultCoverage.dedutible < deducibleMinimo) resultCoverage.dedutible = deducibleMinimo;
+    }
+    if (lleno(fila.deducible) || lleno(fila.deducibleMinimo)) oaUserData[`DEDU${cov.code}`] = resultCoverage.dedutible;
+    if (lleno(fila.etiqueta)) {
+      resultCoverage.description = evalConfig(obj, fila.etiqueta);
+      oaUserData[`DES${cov.code}`] = resultCoverage.description;
+    }
+    break;
+  }
 }
 
 //////////////////////////////////////////////////////////////////////

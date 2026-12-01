@@ -1,0 +1,46 @@
+nonTechnicalPremium: 0
+Calculations:
+  - name: calc
+    formula: |
+      //block
+      //noreplace
+      //MSN-000217: porcentajes de esta generacion del contrato (cfgLimiteContratoReaseguro, por IdContrato)
+      const resultado = doCmd({ cmd: "ExeChain", data: { chain: "cmdConfiguracionContratoReaseguro", context: JSON.stringify({ IdContrato: context.contractId, CodigoContrato: "CPMQ", productCode: context.pol?.productCode }) } });
+      if (!resultado?.ok) throw new Error(resultado?.msg || "No fue posible leer cfgLimiteContratoReaseguro");
+      const cfg = resultado.outData || {};
+      // El limite de la tabla es la capacidad maxima del contrato. Si se
+      // supera, la parte excedente se envia a facultativo (FAC).
+      const n2 = value => Number(Number(value || 0).toFixed(2));
+      const suma = n2(context.cov?.limit);
+      const prima = n2(context.cov?.premium);
+      const capacidad = Number(cfg.limite || 0);
+      const aplicaLimite = Number.isFinite(capacidad) && capacidad > 0;
+      const sumaContrato = aplicaLimite ? Math.min(suma, capacidad) : suma;
+      const factor = suma > 0 ? sumaContrato / suma : 0;
+      const primaContrato = n2(prima * factor);
+      return {
+        pret: Number(cfg.pret || 0),
+        pcp: Number(cfg.pcp || 0),
+        pcomi: Number(cfg.pcomi || 0),
+        ptax: Number(cfg.ptax || 0),
+        sumaContrato: n2(sumaContrato),
+        primaContrato,
+        sumaFac: n2(suma - sumaContrato),
+        primaFac: n2(prima - primaContrato)
+      };
+Lines:
+  - ced: +(_calc.sumaContrato * _calc.pret).toFixed(2);
+    re: +(_calc.sumaContrato * _calc.pcp).toFixed(2);
+    cedantPremium: +(_calc.primaContrato * _calc.pret).toFixed(2);
+    reinsurerPremium: +(_calc.primaContrato * _calc.pcp).toFixed(2);
+    commission: +(_calc.primaContrato * _calc.pcp * _calc.pcomi).toFixed(2);
+    tax: +(_calc.primaContrato * _calc.pcp * _calc.ptax).toFixed(2);
+    id: Cuota Parte
+  - condition: _calc.sumaFac != 0
+    ced: 0;
+    re: +(_calc.sumaFac).toFixed(2);
+    cedantPremium: 0;
+    reinsurerPremium: +(_calc.primaFac).toFixed(2);
+    commission: 0;
+    tax: 0;
+    id: FAC

@@ -115,6 +115,9 @@
   const [clientOptions, setClientOptions] = React.useState([]);
   const [clientLoading, setClientLoading] = React.useState(false);
   const clientSearchTimer = React.useRef(null);
+  const [operatorOptions, setOperatorOptions] = React.useState([]);
+  const [operatorLoading, setOperatorLoading] = React.useState(false);
+  const operatorSearchTimer = React.useRef(null);
   const [lineOptions, setLineOptions] = React.useState([]);
   const [productOptions, setProductOptions] = React.useState([]);
   const [productCatalog, setProductCatalog] = React.useState([]);
@@ -875,21 +878,29 @@
   }
 
   function searchClients(value) {
+    searchContacts(value, clientSearchTimer, setClientOptions, setClientLoading);
+  }
+
+  function searchOperators(value) {
+    searchContacts(value, operatorSearchTimer, setOperatorOptions, setOperatorLoading);
+  }
+
+  function searchContacts(value, timerRef, setOptions, setBusy) {
     const query = text(value);
     const isNumericId = /^\d+$/.test(query);
 
-    if (clientSearchTimer.current) {
-      clearTimeout(clientSearchTimer.current);
-      clientSearchTimer.current = null;
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
     }
 
     if (query.length < 3 && !isNumericId) {
-      setClientOptions([]);
-      setClientLoading(false);
+      setOptions([]);
+      setBusy(false);
       return;
     }
 
-    clientSearchTimer.current = setTimeout(() => {
+    timerRef.current = setTimeout(() => {
       const escaped = escapeSql(query);
       const numericId = isNumericId ? Number(query) : 0;
       const idFilter = numericId > 0 ? ` OR [id] = ${numericId}` : '';
@@ -898,7 +909,7 @@
         ? `(inactive=0) AND [id] = ${numericId}`
         : `(inactive=0) AND (${contactNameFilter} OR ([cnp] LIKE N'%${escaped}%') OR ([nif] LIKE N'%${escaped}%')${idFilter})`;
 
-      setClientLoading(true);
+      setBusy(true);
       exe('GetContacts', { operation: 'GET', filter: filter, size: 15 })
         .then(response => {
           if (!response || response.ok === false) {
@@ -924,19 +935,20 @@
             };
           }).filter(item => item.value !== undefined && item.value !== null);
 
-          setClientOptions(options);
+          setOptions(options);
         })
         .catch(error => {
-          setClientOptions([]);
+          setOptions([]);
           message.error(error && error.message ? error.message : String(error));
         })
-        .finally(() => setClientLoading(false));
+        .finally(() => setBusy(false));
     }, 400);
   }
 
   function search(values, nextPagination) {
     const hasFilter = Boolean(
       Number(values && values.clientId) > 0 ||
+      Number(values && values.operatedById) > 0 ||
       text(values && values.policyCode) ||
       Number(values && values.policyId) > 0 ||
       text(values && values.line) ||
@@ -975,6 +987,7 @@
         page: currentPagination.current,
         size: currentPagination.pageSize,
         clientId: Number(values && values.clientId) || 0,
+        operatedById: Number(values && values.operatedById) || 0,
         policyCode: text(values && values.policyCode),
         policyId: Number(values && values.policyId) || 0,
         line: text(values && values.line),
@@ -1063,6 +1076,7 @@
   function clearFilters() {
     filterForm.resetFields();
     setClientOptions([]);
+    setOperatorOptions([]);
     setSelectedLine('');
     setProductOptions([]);
     setRows([]);
@@ -3045,6 +3059,13 @@
                     <Col span={24}>
                       <Form.Item label={t('Client')} name="clientId">
                         <Select showSearch allowClear filterOption={false} loading={clientLoading} onSearch={searchClients} options={clientOptions} placeholder={t('Search client')} />
+                      </Form.Item>
+                    </Col>
+                  </Row>
+                  <Row gutter={12}>
+                    <Col span={24}>
+                      <Form.Item label={t('Operado Por')} name="operatedById">
+                        <Select showSearch allowClear filterOption={false} loading={operatorLoading} onSearch={searchOperators} options={operatorOptions} placeholder={t('Search operator')} />
                       </Form.Item>
                     </Col>
                   </Row>

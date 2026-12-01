@@ -1,14 +1,16 @@
 /**
  * @author aiden_mission_configurator
  * @created 2026-09-22
- * @updated 2026-10-07
+ * @updated 2026-11-17
  * @name SearchCustomPolicy
  * @summary Busqueda de polizas personalizada. Funciona igual que la busqueda nativa de
  *          polizas (#/policies): mismos filtros (pestanas General, Fechas y Otros), misma
  *          consulta, mismas columnas y mismos comandos de la barra (Guardar seleccion,
  *          Acciones masivas, Filtro). Punto de partida para cambios posteriores.
+ *          Pestanas propias del cliente: Auto (objeto DTAUT) e Incendio (objetos de Incendio del ramo 1).
  * @issue   MSN-000019 / AXX-1480 (version inicial: solo emitidas)
  *          MSN-000083 / AXX-3384 (paridad con la nativa; se quita el filtro fijo de emitidas)
+ *          ExeControl #12711 / AXX-9987 (pestana Incendio: prestamo, finca, folio y documento)
  *
  * Comandos (todos nativos, los mismos que usa la pantalla nativa; sin cadenas ni triggers propios):
  *  - cmdCustomSearchPolicy {filter, size, page}  -> la busqueda liviana de la grilla
@@ -306,6 +308,27 @@
       "WHERE od.code='DTAUT' AND field.name='" + fieldName + "' AND field.fieldValue LIKE N'%" + esc(value) + "%')";
   };
 
+  // Pestana Incendio: datos del bien en InsuredObject.jValues de los objetos de Incendio (codigo con INCENDIO)
+  // de polizas del ramo 1. Todos los campos llenos se exigen sobre el MISMO objeto asegurado.
+  // No. Folio busca en el campo Rollo del objeto (no hay un campo Folio).
+  const INCENDIO_FIELDS = [
+    ['incPrestamo', 'txtNoPrestamo'],
+    ['incFinca', 'txtFinca'],
+    ['incFolio', 'txtRollo'],
+    ['incDocumento', 'txtDoc']
+  ];
+  const likeText = (value) => esc(String(value).trim()).replace(/\[/g, '[[]').replace(/%/g, '[%]').replace(/_/g, '[_]');
+  const incendioObjectFilter = (v) => {
+    const conds = INCENDIO_FIELDS.filter((p) => has(v[p[0]])).map((p) =>
+      "EXISTS (SELECT 1 FROM OPENJSON(CASE WHEN ISJSON(io.jValues)=1 THEN io.jValues ELSE N'[]' END) " +
+      "WITH (name nvarchar(100) '$.name', fieldValue nvarchar(max) '$.userData[0]') field " +
+      "WHERE field.name='" + p[1] + "' AND field.fieldValue LIKE N'%" + likeText(v[p[0]]) + "%')");
+    if (!conds.length) return undefined;
+    return "lob='1' AND id IN (SELECT io.lifePolicyId FROM InsuredObject io " +
+      "JOIN ObjectDefinition od ON od.id=io.objectDefinitionId " +
+      "WHERE od.code LIKE N'%INCENDIO%' AND " + conds.join(' AND ') + ')';
+  };
+
   // La MISMA consulta que arma la busqueda nativa, en el mismo orden.
   const buildFilter = (v, br) => {
     const q = [];
@@ -351,6 +374,8 @@
       const condition = autoObjectFilter(fieldName, v[key]);
       if (condition) q.push(condition);
     });
+    const incendio = incendioObjectFilter(v);
+    if (incendio) q.push(incendio);
     if (has(v.quickFilter) && quickSql(v.quickFilter)) q.push(quickSql(v.quickFilter));
     return q.join(' AND ');
   };
@@ -883,6 +908,16 @@
               {fila(
                 campo('Placa', textInput('placa', 'Número de placa')),
                 campo('Número de préstamo', textInput('numeroPrestamo', 'Número de préstamo'))
+              )}
+            </TabPane>
+            <TabPane tab="Incendio" key="incendio">
+              {fila(
+                campo('Número de préstamo', textInput('incPrestamo', 'Número de préstamo')),
+                campo('Número de Finca', textInput('incFinca', 'Número de finca'))
+              )}
+              {fila(
+                campo('No. Folio', textInput('incFolio', 'Folio (campo Rollo)')),
+                campo('No. Documento', textInput('incDocumento', 'Número de documento'))
               )}
             </TabPane>
           </Tabs>
