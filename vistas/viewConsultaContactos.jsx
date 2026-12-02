@@ -172,7 +172,19 @@ function Main() {
   const [data, setData] = useState([]);
   const [pagination, setPagination] = useState({ current: 1, pageSize: defaultPageSize, total: 0 });
 
-  const onPageChange = (page, pageSize) => fetchData({ page, size: pageSize });
+  const onPageChange = (page, pageSize) => fetchData({
+    page,
+    size: pageSize,
+    allowEmpty: !hasContactCriteria(form.getFieldsValue())
+  });
+
+  const hasContactCriteria = values => Object.keys(values || {}).some(key => {
+    const value = values[key];
+    if (value === undefined || value === null || value === '') return false;
+    if (Array.isArray(value)) return value.length > 0;
+    if (typeof value === 'object') return Object.keys(value).length > 0;
+    return String(value).trim() !== '';
+  });
 
   useEffect(() => {
     if (document.getElementById('customIcons')) return;
@@ -191,6 +203,12 @@ function Main() {
       const page = Number(request.page) || 1;
       const size = Number(request.size) || defaultPageSize;
       const values = form.getFieldsValue();
+      if (!hasContactCriteria(values) && request.allowEmpty !== true) {
+        notification.warning({ message: t('Seleccione al menos un filtro antes de buscar') });
+        setData([]);
+        setPagination({ current: 1, pageSize: defaultPageSize, total: 0, onChange: onPageChange });
+        return;
+      }
       const context = {
         ...values,
         birth: values.birth ? values.birth.format('YYYY-MM-DD') : null,
@@ -214,7 +232,7 @@ function Main() {
     }
   }
 
-  useEffect(() => { fetchData(); }, []);
+  const onShowLatest = () => fetchData({ page: 1, size: pagination.pageSize, allowEmpty: true });
 
   return (
     <DefaultPage
@@ -224,6 +242,9 @@ function Main() {
       extra={[
         <Button type='primary' onClick={() => setOpenFilter(true)}>
           <IconWithTitle iconName='search' title='Filter' />
+        </Button>,
+        <Button type='default' onClick={onShowLatest}>
+          {t('Mostrar últimos')}
         </Button>
       ]}
     >

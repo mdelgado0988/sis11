@@ -2,11 +2,11 @@ USE SIS11
 
 GO
 
-DECLARE  @fstart DATE = '20261001'
-        ,@fend DATE =  '20261020'
-		,@ramo varchar(50) = 20
+DECLARE  @fstart DATE = '20261101'
+        ,@fend DATE =  '20261130'
+		,@ramo varchar(50) = null--20
 		,@producto varchar(50) = null--'vid-desemp'
-		,@poliza VARCHAR(50) = 'FC-001197'
+		,@poliza VARCHAR(50) = null--'FC-001197'
 
 /* INFORMACIÓN DE PÓLIZAS (NUEVO) */
 SELECT 
@@ -22,12 +22,13 @@ SELECT
         NULLIF(LTRIM(RTRIM(c.surname2)), '')
     ) AS Cliente,
 	CASE WHEN ISNULL(an.contractYear,0) = 1 THEN ISNULL(fr.fiscalNumber,'0') ELSE ISNULL(an.fiscalNumber,ISNULL(lp.fiscalNumber,'0')) END AS Recibo,
+    ISNULL(c.email, '') AS CorreoElectronico,
 	FORMAT(CAST(lp.activeDate AS datetime2) AT TIME ZONE 'UTC' AT TIME ZONE 'SA Pacific Standard Time', 'dd/MM/yyyy HH:mm:ss') AS FechaIngreso,
     CONVERT(VARCHAR, CAST(lp.activeDate AS datetime2) AT TIME ZONE 'UTC' AT TIME ZONE 'SA Pacific Standard Time', 103) AS FechaEmision,	
     ISNULL(refe.ReferidoName, '') AS [Referido por],
     ISNULL(prcp.usuario, '') AS Usuario,
     CONVERT(VARCHAR, CAST(an.[start] AS datetime2) AT TIME ZONE 'UTC' AT TIME ZONE 'SA Pacific Standard Time', 103) AS Desde,
-    CONVERT(VARCHAR, TRY_CONVERT(date, snap.policyEnd), 103) AS Hasta,
+    CONVERT(VARCHAR, CAST(snap.policyEnd AS datetime2) AT TIME ZONE 'UTC' AT TIME ZONE 'SA Pacific Standard Time', 103) AS Hasta,
     CASE WHEN ISNULL(lp.policyVersion,0) = 0 THEN 'Nueva' ELSE 'Renovación' END AS Tipo,
 
     ISNULL(pym.name, '') AS recursopago,
@@ -96,7 +97,28 @@ SELECT
     CASE WHEN lp.coinsurance > 0 THEN 'Si' ELSE 'No' END AS [Es lider],
     ISNULL(cc.name, '') AS Canal,
     ISNULL(provPol.provincia, '') AS [Provincia Poliza],
-    ISNULL(provAseg.provincia, '') AS [Provincia Poliza 1]
+    ISNULL(provAseg.provincia, '') AS [Provincia Poliza 1],
+    ISNULL(creador.usuario, '') AS CreadorOF,
+    ISNULL(veh.placa, '') AS VehPlaca,
+    ISNULL(COALESCE(cMarca.nombre, veh.marca), '') AS VehMarca,
+    ISNULL(COALESCE(cModelo.nombre, veh.modelo), '') AS VehModelo,
+    ISNULL(veh.color, '') AS VehColor,
+    TRY_CONVERT(decimal(18, 2), veh.valor) AS VehValor,
+    ISNULL(veh.chasis, '') AS VehChasis,
+    ISNULL(veh.motor, '') AS VehMotor,
+    ISNULL(veh.anio, '') AS VehAnio,
+    ISNULL(COALESCE(cUso.nombre, veh.uso), '') AS VehUso,
+    ISNULL(COALESCE(cTipo.nombre, veh.tipo), '') AS VehTipo,
+    ISNULL((SELECT TOP 1 COALESCE(NULLIF(LTRIM(RTRIM(CONCAT_WS(' ',
+        NULLIF(LTRIM(RTRIM(opc.name)), ''),
+        NULLIF(LTRIM(RTRIM(opc.middleName)), ''),
+        NULLIF(LTRIM(RTRIM(opc.surname1)), ''),
+        NULLIF(LTRIM(RTRIM(opc.surname2)), '')))), ''), NULLIF(LTRIM(RTRIM(opi.name)), ''))
+    FROM Insured opi
+    INNER JOIN RelationshipCatalog oprc ON oprc.id = opi.relationship AND oprc.name = 'Operado Por' AND oprc.principalType = 'MAIN'
+    LEFT JOIN Contact opc ON opc.id = opi.contactId
+    WHERE opi.lifePolicyId = lp.id AND opi.role = 1
+    ORDER BY opi.id), '') AS OperadoPor
 
 FROM lifePolicy lp
 LEFT JOIN Anniversary an ON an.lifePolicyId = lp.id AND an.contractYear = 1
@@ -417,6 +439,48 @@ OUTER APPLY (SELECT TOP 1 COALESCE(sc.name, a.state) AS provincia FROM (
    SELECT 2, 0, c.country, LTRIM(RTRIM(c.state)) WHERE NULLIF(LTRIM(RTRIM(c.state)), '') IS NOT NULL
  ) a LEFT JOIN StateCatalog sc ON sc.code = a.state AND sc.countryCode = a.country
  ORDER BY a.src, a.k) provAseg
+
+/* MSN-000116: CreadorOF = usuario del evento de creación de la póliza */
+OUTER APPLY (SELECT TOP 1 pe.[user] AS usuario FROM PolicyEvent pe WHERE pe.lifePolicyId = lp.id
+   ORDER BY CASE WHEN pe.name IN ('Creation', 'Creación') THEN 0 ELSE 1 END, pe.id) creador
+
+/* MSN-000116: vehículo = objeto asegurado con los campos del formulario automovil (definición DTAUT), sólo ramo 6 */
+OUTER APPLY (SELECT TOP 1 x.vals FROM (
+   SELECT 1 AS src, io.id AS k, io.jValues AS vals FROM InsuredObject io WHERE lp.lob = '6' AND io.lifePolicyId = lp.id
+ ) x WHERE x.vals LIKE '%"tbplaca"%' ORDER BY x.src, x.k) vObj
+OUTER APPLY (SELECT
+    MAX(CASE WHEN f.name = 'tbplaca' THEN NULLIF(LTRIM(RTRIM(f.ud)), '') END) AS placa,
+    MAX(CASE WHEN f.name = 'cmbMarca' THEN NULLIF(LTRIM(RTRIM(f.ud)), '') END) AS marca,
+    MAX(CASE WHEN f.name = 'cmbModelo' THEN NULLIF(LTRIM(RTRIM(f.ud)), '') END) AS modelo,
+    MAX(CASE WHEN f.name = 'txtColorAuto' THEN NULLIF(LTRIM(RTRIM(f.ud)), '') END) AS color,
+    MAX(CASE WHEN f.name = 'txtSA' THEN NULLIF(LTRIM(RTRIM(f.ud)), '') END) AS valor,
+    MAX(CASE WHEN f.name = 'tbseriechasis' THEN NULLIF(LTRIM(RTRIM(f.ud)), '') END) AS chasis,
+    MAX(CASE WHEN f.name = 'tbseriemotor' THEN NULLIF(LTRIM(RTRIM(f.ud)), '') END) AS motor,
+    MAX(CASE WHEN f.name = 'txtAnioAuto' THEN NULLIF(LTRIM(RTRIM(f.ud)), '') END) AS anio,
+    MAX(CASE WHEN f.name = 'cmbUsoAuto' THEN NULLIF(LTRIM(RTRIM(f.ud)), '') END) AS uso,
+    MAX(CASE WHEN f.name = 'cmbtipo' THEN NULLIF(LTRIM(RTRIM(f.ud)), '') END) AS tipo,
+    MAX(CASE WHEN f.name = 'cmbCombustibleAuto' THEN NULLIF(LTRIM(RTRIM(f.ud)), '') END) AS combustible,
+    MAX(CASE WHEN f.name = 'cmbCombustibleAuto' THEN f.opts END) AS combustibleOpts
+  FROM OPENJSON(CASE WHEN ISJSON(vObj.vals) = 1 THEN vObj.vals END)
+  WITH (name nvarchar(100) '$.name', ud nvarchar(max) '$.userData[0]', opts nvarchar(max) '$.values' AS JSON) f) veh
+OUTER APPLY (SELECT MAX(JSON_VALUE(r.value, '$[2]')) AS nombre
+   FROM [Table] t CROSS APPLY OPENJSON(CASE WHEN veh.marca IS NOT NULL AND ISJSON(t.data) = 1 THEN t.data END) r
+   WHERE t.name = 'tbMarcas' AND r.[key] > 0 AND JSON_VALUE(r.value, '$[1]') = veh.marca) cMarca
+OUTER APPLY (SELECT MAX(JSON_VALUE(r.value, '$[3]')) AS nombre
+   FROM [Table] t CROSS APPLY OPENJSON(CASE WHEN veh.modelo IS NOT NULL AND ISJSON(t.data) = 1 THEN t.data END) r
+   WHERE t.name = 'tbModelos' AND r.[key] > 0 AND JSON_VALUE(r.value, '$[0]') = lp.lob
+     AND JSON_VALUE(r.value, '$[1]') = veh.marca AND JSON_VALUE(r.value, '$[2]') = veh.modelo) cModelo
+OUTER APPLY (SELECT MAX(JSON_VALUE(r.value, '$[2]')) AS nombre
+   FROM [Table] t CROSS APPLY OPENJSON(CASE WHEN veh.tipo IS NOT NULL AND ISJSON(t.data) = 1 THEN t.data END) r
+   WHERE t.name = 'tblTipoPorRamo' AND r.[key] > 0 AND JSON_VALUE(r.value, '$[0]') = lp.lob
+     AND JSON_VALUE(r.value, '$[1]') = veh.tipo) cTipo
+OUTER APPLY (SELECT MAX(JSON_VALUE(r.value, '$[2]')) AS nombre
+   FROM [Table] t CROSS APPLY OPENJSON(CASE WHEN veh.uso IS NOT NULL AND ISJSON(t.data) = 1 THEN t.data END) r
+   WHERE t.name = 'tblUsoPorRamo' AND r.[key] > 0 AND JSON_VALUE(r.value, '$[0]') = lp.lob
+     AND JSON_VALUE(r.value, '$[1]') = veh.uso) cUso
+OUTER APPLY (SELECT TOP 1 JSON_VALUE(op.value, '$.label') AS nombre
+   FROM OPENJSON(CASE WHEN veh.combustible IS NOT NULL AND ISJSON(veh.combustibleOpts) = 1 THEN veh.combustibleOpts END) op
+   WHERE JSON_VALUE(op.value, '$.value') = veh.combustible) vComb
 WHERE CAST(lp.activeDate AT TIME ZONE 'UTC' AT TIME ZONE 'SA Pacific Standard Time' AS date) BETWEEN CAST(@fstart AS DATE) AND CAST(@fend AS DATE)
 AND (@ramo IS NULL OR lp.lob = @ramo)
 AND (@producto IS NULL OR lp.productCode = @producto)
@@ -439,6 +503,7 @@ SELECT
         NULLIF(LTRIM(RTRIM(c.surname2)), '')
     ) AS Cliente,
     ISNULL(bed.fiscalNumber, '0') AS Recibo,
+    ISNULL(c.email, '') AS CorreoElectronico,
 	FORMAT(CAST(ed.executionDate AS datetime2) AT TIME ZONE 'UTC' AT TIME ZONE 'SA Pacific Standard Time', 'dd/MM/yyyy HH:mm:ss') AS FechaIngreso,
     CONVERT(VARCHAR, CAST(ed.executionDate AS datetime2) AT TIME ZONE 'UTC' AT TIME ZONE 'SA Pacific Standard Time', 103) AS FechaEmision,
     ISNULL(refe.ReferidoName, '') AS [Referido por],
@@ -568,7 +633,28 @@ SELECT
     ,CASE WHEN lp.coinsurance > 0 THEN 'Si' ELSE 'No' END AS [Es lider]
     ,ISNULL(cc.name, '') AS Canal
     ,ISNULL(provPol.provincia, '') AS [Provincia Poliza]
-    ,ISNULL(provAseg.provincia, '') AS [Provincia Poliza 1]
+    ,ISNULL(provAseg.provincia, '') AS [Provincia Poliza 1],
+    ISNULL(creador.usuario, '') AS CreadorOF,
+    ISNULL(veh.placa, '') AS VehPlaca,
+    ISNULL(COALESCE(cMarca.nombre, veh.marca), '') AS VehMarca,
+    ISNULL(COALESCE(cModelo.nombre, veh.modelo), '') AS VehModelo,
+    ISNULL(veh.color, '') AS VehColor,
+    TRY_CONVERT(decimal(18, 2), veh.valor) AS VehValor,
+    ISNULL(veh.chasis, '') AS VehChasis,
+    ISNULL(veh.motor, '') AS VehMotor,
+    ISNULL(veh.anio, '') AS VehAnio,
+    ISNULL(COALESCE(cUso.nombre, veh.uso), '') AS VehUso,
+    ISNULL(COALESCE(cTipo.nombre, veh.tipo), '') AS VehTipo,
+    ISNULL((SELECT TOP 1 COALESCE(NULLIF(LTRIM(RTRIM(CONCAT_WS(' ',
+        NULLIF(LTRIM(RTRIM(opc.name)), ''),
+        NULLIF(LTRIM(RTRIM(opc.middleName)), ''),
+        NULLIF(LTRIM(RTRIM(opc.surname1)), ''),
+        NULLIF(LTRIM(RTRIM(opc.surname2)), '')))), ''), NULLIF(LTRIM(RTRIM(opi.name)), ''))
+    FROM Insured opi
+    INNER JOIN RelationshipCatalog oprc ON oprc.id = opi.relationship AND oprc.name = 'Operado Por' AND oprc.principalType = 'MAIN'
+    LEFT JOIN Contact opc ON opc.id = opi.contactId
+    WHERE opi.lifePolicyId = lp.id AND opi.role = 1
+    ORDER BY opi.id), '') AS OperadoPor
 
 FROM lifePolicy lp
 INNER JOIN [Change] ed ON ed.lifePolicyId = lp.id AND ed.status = '1'
@@ -884,6 +970,53 @@ OUTER APPLY (SELECT TOP 1 COALESCE(sc.name, a.state) AS provincia FROM (
    SELECT 2, 0, c.country, LTRIM(RTRIM(c.state)) WHERE NULLIF(LTRIM(RTRIM(c.state)), '') IS NOT NULL
  ) a LEFT JOIN StateCatalog sc ON sc.code = a.state AND sc.countryCode = a.country
  ORDER BY a.src, a.k) provAseg
+
+/* MSN-000116: CreadorOF = usuario del evento de creación de la póliza */
+OUTER APPLY (SELECT TOP 1 pe.[user] AS usuario FROM PolicyEvent pe WHERE pe.lifePolicyId = lp.id
+   ORDER BY CASE WHEN pe.name IN ('Creation', 'Creación') THEN 0 ELSE 1 END, pe.id) creador
+
+/* MSN-000116: vehículo = objeto asegurado con los campos del formulario automovil (definición DTAUT), sólo ramo 6 */
+OUTER APPLY (SELECT TOP 1 x.vals FROM (
+   SELECT 0 AS src, TRY_CONVERT(int, obj.[key]) AS k, COALESCE(v.jValuesJson, CASE WHEN ISJSON(v.jValues) = 1 THEN v.jValues END) AS vals
+     FROM OPENJSON(CASE WHEN lp.lob = '6' AND ISJSON(ed.jNewInsuredObjects) = 1 THEN ed.jNewInsuredObjects END) obj
+     CROSS APPLY OPENJSON(CASE WHEN ISJSON(obj.value) = 1 THEN obj.value END)
+     WITH (jValues nvarchar(max) '$.jValues', jValuesJson nvarchar(max) '$.jValues' AS JSON) v
+   UNION ALL
+   SELECT 1 AS src, io.id AS k, io.jValues AS vals FROM InsuredObject io WHERE lp.lob = '6' AND io.lifePolicyId = lp.id
+ ) x WHERE x.vals LIKE '%"tbplaca"%' ORDER BY x.src, x.k) vObj
+OUTER APPLY (SELECT
+    MAX(CASE WHEN f.name = 'tbplaca' THEN NULLIF(LTRIM(RTRIM(f.ud)), '') END) AS placa,
+    MAX(CASE WHEN f.name = 'cmbMarca' THEN NULLIF(LTRIM(RTRIM(f.ud)), '') END) AS marca,
+    MAX(CASE WHEN f.name = 'cmbModelo' THEN NULLIF(LTRIM(RTRIM(f.ud)), '') END) AS modelo,
+    MAX(CASE WHEN f.name = 'txtColorAuto' THEN NULLIF(LTRIM(RTRIM(f.ud)), '') END) AS color,
+    MAX(CASE WHEN f.name = 'txtSA' THEN NULLIF(LTRIM(RTRIM(f.ud)), '') END) AS valor,
+    MAX(CASE WHEN f.name = 'tbseriechasis' THEN NULLIF(LTRIM(RTRIM(f.ud)), '') END) AS chasis,
+    MAX(CASE WHEN f.name = 'tbseriemotor' THEN NULLIF(LTRIM(RTRIM(f.ud)), '') END) AS motor,
+    MAX(CASE WHEN f.name = 'txtAnioAuto' THEN NULLIF(LTRIM(RTRIM(f.ud)), '') END) AS anio,
+    MAX(CASE WHEN f.name = 'cmbUsoAuto' THEN NULLIF(LTRIM(RTRIM(f.ud)), '') END) AS uso,
+    MAX(CASE WHEN f.name = 'cmbtipo' THEN NULLIF(LTRIM(RTRIM(f.ud)), '') END) AS tipo,
+    MAX(CASE WHEN f.name = 'cmbCombustibleAuto' THEN NULLIF(LTRIM(RTRIM(f.ud)), '') END) AS combustible,
+    MAX(CASE WHEN f.name = 'cmbCombustibleAuto' THEN f.opts END) AS combustibleOpts
+  FROM OPENJSON(CASE WHEN ISJSON(vObj.vals) = 1 THEN vObj.vals END)
+  WITH (name nvarchar(100) '$.name', ud nvarchar(max) '$.userData[0]', opts nvarchar(max) '$.values' AS JSON) f) veh
+OUTER APPLY (SELECT MAX(JSON_VALUE(r.value, '$[2]')) AS nombre
+   FROM [Table] t CROSS APPLY OPENJSON(CASE WHEN veh.marca IS NOT NULL AND ISJSON(t.data) = 1 THEN t.data END) r
+   WHERE t.name = 'tbMarcas' AND r.[key] > 0 AND JSON_VALUE(r.value, '$[1]') = veh.marca) cMarca
+OUTER APPLY (SELECT MAX(JSON_VALUE(r.value, '$[3]')) AS nombre
+   FROM [Table] t CROSS APPLY OPENJSON(CASE WHEN veh.modelo IS NOT NULL AND ISJSON(t.data) = 1 THEN t.data END) r
+   WHERE t.name = 'tbModelos' AND r.[key] > 0 AND JSON_VALUE(r.value, '$[0]') = lp.lob
+     AND JSON_VALUE(r.value, '$[1]') = veh.marca AND JSON_VALUE(r.value, '$[2]') = veh.modelo) cModelo
+OUTER APPLY (SELECT MAX(JSON_VALUE(r.value, '$[2]')) AS nombre
+   FROM [Table] t CROSS APPLY OPENJSON(CASE WHEN veh.tipo IS NOT NULL AND ISJSON(t.data) = 1 THEN t.data END) r
+   WHERE t.name = 'tblTipoPorRamo' AND r.[key] > 0 AND JSON_VALUE(r.value, '$[0]') = lp.lob
+     AND JSON_VALUE(r.value, '$[1]') = veh.tipo) cTipo
+OUTER APPLY (SELECT MAX(JSON_VALUE(r.value, '$[2]')) AS nombre
+   FROM [Table] t CROSS APPLY OPENJSON(CASE WHEN veh.uso IS NOT NULL AND ISJSON(t.data) = 1 THEN t.data END) r
+   WHERE t.name = 'tblUsoPorRamo' AND r.[key] > 0 AND JSON_VALUE(r.value, '$[0]') = lp.lob
+     AND JSON_VALUE(r.value, '$[1]') = veh.uso) cUso
+OUTER APPLY (SELECT TOP 1 JSON_VALUE(op.value, '$.label') AS nombre
+   FROM OPENJSON(CASE WHEN veh.combustible IS NOT NULL AND ISJSON(veh.combustibleOpts) = 1 THEN veh.combustibleOpts END) op
+   WHERE JSON_VALUE(op.value, '$.value') = veh.combustible) vComb
 WHERE CAST(ed.executionDate AT TIME ZONE 'UTC' AT TIME ZONE 'SA Pacific Standard Time' AS date) BETWEEN CAST(@fstart AS DATE) AND CAST(@fend AS DATE)
 AND (@ramo IS NULL OR lp.lob = @ramo)
 AND (@producto IS NULL OR lp.productCode = @producto)

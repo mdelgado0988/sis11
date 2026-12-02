@@ -447,8 +447,6 @@
     if (p.active !== undefined) init.active = p.active;
     if (mainCfg().filterLobBySection && p.section) init.lobType = String(p.section).toUpperCase();
     setF(init);
-    submit(init, pagination, branchRelative);
-    setReady(true);
   }, []);
 
   useEffect(() => {
@@ -504,19 +502,45 @@
   };
 
   // ------------------------------------------------------------------ acciones
+  const hasSearchCriteria = (values) => Object.keys(values || {}).some((key) => {
+    const value = values[key];
+    if (value === undefined || value === null || value === '') return false;
+    if (value instanceof Array) return value.length > 0;
+    if (typeof value === 'object') {
+      if (value.value !== undefined) return value.value !== undefined && value.value !== null && value.value !== '';
+      return Object.keys(value).length > 0;
+    }
+    return String(value).trim() !== '';
+  });
   const onSearch = () => {
+    if (!hasSearchCriteria(f) && matches === null) {
+      message.warning('Seleccione al menos un filtro antes de buscar.');
+      return;
+    }
     const pag = Object.assign({}, pagination);
     submit(f, pag, branchRelative);
   };
-  const onReset = () => setF({});
+  const onReset = () => {
+    setF({});
+    setData([]);
+    setMatches(null);
+    setPagination((prev) => Object.assign({}, prev, { current: 1, total: 0 }));
+  };
   const onTableChange = (pag) => {
+    if (!hasSearchCriteria(f) && matches === null) return;
     const next = Object.assign({}, pagination, { current: pag.current, pageSize: pag.pageSize });
     setPagination(next);
     submit(f, next, branchRelative);
   };
   const onBranchRelative = (checked) => {
     setBranchRelative(checked);
-    submit(f, pagination, checked);
+    if (hasSearchCriteria(f) || matches !== null) submit(f, pagination, checked);
+  };
+  const onShowLatest = () => {
+    const next = Object.assign({}, pagination, { current: 1 });
+    setF({});
+    setPagination(next);
+    submit({}, next, branchRelative);
   };
 
   const deleteSelection = () => {
@@ -786,7 +810,10 @@
             <Button type="primary" icon={<IcoFilter />} onClick={() => setFilterVisible(true)}>
               Filtrar
             </Button>
-            <Button loading={loading} disabled={loading} onClick={() => submit(f, pagination, branchRelative)}>
+            <Button type="default" onClick={onShowLatest}>
+              Mostrar últimos
+            </Button>
+            <Button loading={loading} disabled={loading} onClick={onSearch}>
               Refrescar
             </Button>
           </Space>
