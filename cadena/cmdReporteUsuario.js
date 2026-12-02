@@ -19,10 +19,14 @@
  *   del archivo se guarda con UploadBytes y «archivo» la anota; la última deja el registro LISTO con segundos y registros.
  *   «descargar» solo lee lo guardado. Un registro sin avance por 10 minutos pasa a INTERRUMPIDA.
  * Parámetros: se declaran con su tipo (DECLARE @x tipo = literal validado); nunca se concatena texto del usuario sin escapar.
+ * Columnas: las visibles de la configuración, en su orden. Si la tabla cfgReportesUsuarioPresentaciones (codigo, parametro,
+ *   valores separados por coma, nombre, columnas [{campo, titulo}]) tiene una fila del reporte cuyo parámetro trae uno de esos
+ *   valores, se muestran esas columnas en ese orden, en pantalla y en el Excel (MSN-000301: FACTURACIONHISTORICA por ramo).
  * Permisos: ninguno propio (pedido de la misión); el lote y el archivo solo los puede enviar quien inició la exportación.
  * SQL justification: DoQuery ejecuta las consultas de solo lectura de la tabla de configuración (validadas: un único SELECT
- *   sin escritura) y lee esa tabla, el perfil (compañía, desfase horario) y los registros de exportación por campos de su JSON;
- *   ningún comando nativo ejecuta una consulta configurada por páginas ni filtra ConfigStore por su JSON.
+ *   sin escritura) y lee esa tabla, la de presentaciones de columnas, el perfil (compañía, desfase horario) y los registros de
+ *   exportación por campos de su JSON; ningún comando nativo ejecuta una consulta configurada por páginas ni filtra ConfigStore
+ *   por su JSON.
  */
 
 /**********************
@@ -323,6 +327,7 @@ function tipoColumna(tipoSql) {
 ** Constantes comunes
 **********************/
 var TABLA = 'cfgReportesUsuarioConfig';
+var TABLA_PRESENTACIONES = 'cfgReportesUsuarioPresentaciones';
 var CAT = 'ReporteUsuarioExportacion';
 var COLUMNAS_TABLA = ['codigo', 'area', 'nombre', 'descripcion', 'reporteOrigen', 'consulta', 'ordenarPor', 'desempate', 'parametros', 'columnas', 'tamanoLote', 'lotePorFechas', 'materializar', 'activo', 'posicion'];
 var COLUMNAS_JSON = { parametros: true, columnas: true };
@@ -563,13 +568,45 @@ function parametroPublico(p) {
         conLista: !!((p.lista && !vacio(p.lista.sql)) || (p.opciones && p.opciones.length)), dependeDe: p.lista && p.lista.dependeDe ? p.lista.dependeDe : '' };
 }
 
-function columnasPublicas(cfg) {
-    var out = [];
-    for (var i = 0; i < cfg.columnas.length; i++) {
-        var c = cfg.columnas[i];
-        if (c.visible === false) continue;
-        out.push({ campo: c.campo, titulo: c.titulo || c.campo, tipo: c.tipo || 'texto', formato: c.formato || '', total: !!c.total });
+/** La fila de cfgReportesUsuarioPresentaciones del reporte cuyo parámetro trae uno de sus valores, o null. */
+function presentacion(cfg, valores) {
+    if (!valores) return null;
+    var r = sql('SELECT TOP 1 data FROM [Table] WHERE name = @n ORDER BY id', { n: TABLA_PRESENTACIONES });
+    if (!r.length) return null;
+    var datos = leerJson(r[0].data, []), cab = datos.length ? datos[0] : [], pos = {}, k;
+    for (k = 0; k < cab.length; k++) pos[texto(cab[k]).replace(/^\s+|\s+$/g, '')] = k;
+    if (pos.codigo === undefined || pos.parametro === undefined || pos.valores === undefined || pos.columnas === undefined) return null;
+    var codigo = texto(cfg.codigo).toUpperCase();
+    for (var i = 1; i < datos.length; i++) {
+        var d = datos[i];
+        if (!d || texto(d[pos.codigo]).replace(/^\s+|\s+$/g, '').toUpperCase() !== codigo) continue;
+        var v = texto(valores[texto(d[pos.parametro]).replace(/^\s+|\s+$/g, '')]).replace(/^\s+|\s+$/g, '');
+        if (vacio(v)) continue;
+        var lista = texto(d[pos.valores]).split(',');
+        for (k = 0; k < lista.length; k++) {
+            if (lista[k].replace(/^\s+|\s+$/g, '') === v) return { nombre: pos.nombre === undefined ? '' : texto(d[pos.nombre]), columnas: leerJson(d[pos.columnas], []) };
+        }
     }
+    return null;
+}
+
+function columnaPublica(c, titulo) {
+    return { campo: c.campo, titulo: titulo || c.titulo || c.campo, tipo: c.tipo || 'texto', formato: c.formato || '', total: !!c.total };
+}
+
+/** Columnas a mostrar: las de la presentación que aplica a los valores (solo campos configurados) o las visibles. */
+function columnasPublicas(cfg, valores) {
+    var out = [], i, p = presentacion(cfg, valores);
+    if (p && p.columnas && p.columnas.length) {
+        var def = {};
+        for (i = 0; i < cfg.columnas.length; i++) def[texto(cfg.columnas[i].campo).toLowerCase()] = cfg.columnas[i];
+        for (i = 0; i < p.columnas.length; i++) {
+            var x = p.columnas[i] || {}, c = def[texto(x.campo).toLowerCase()];
+            if (c) out.push(columnaPublica(c, texto(x.titulo)));
+        }
+        if (out.length) return out;
+    }
+    for (i = 0; i < cfg.columnas.length; i++) if (cfg.columnas[i].visible !== false) out.push(columnaPublica(cfg.columnas[i], ''));
     return out;
 }
 
@@ -676,12 +713,13 @@ function camposDe(columnas) {
 **********************/
 function consultar(t, c) {
     var cfg = buscarReporte(t, c.codigo, true);
-    var decl = declaraciones(cfg.parametros, valoresDeclarados(cfg, c.valores), ambiente().tz);
+    var valores = valoresDeclarados(cfg, c.valores);
+    var decl = declaraciones(cfg.parametros, valores, ambiente().tz);
     var tam = entero(c.tamano, 10, 200, 50), pag = entero(c.pagina, 0, 100000000, 0);
     var t0 = Date.now(), total;
     if (pag > 0 && !vacio(c.total) && Number(c.total) >= 0) total = Number(c.total);
     else total = Number(sql(sqlConteo(cfg, decl), null, plazoSql())[0].total);
-    var cols = columnasPublicas(cfg);
+    var cols = columnasPublicas(cfg, valores);
     var filas = total > pag * tam ? sql(sqlLote(cfg, decl, pag * tam, tam), null, plazoSql()) : [];
     return { total: total, pagina: pag, tamano: tam, columnas: cols, filas: copiarFilas(camposDe(cols), filas), ms: Date.now() - t0 };
 }
@@ -703,7 +741,7 @@ function iniciar(t, c, u) {
     var tam = entero(cfg.tamanoLote, 100, 20000, 5000);
     var ventanas = ventanasDeFechas(cfg, valores, total, tam, amb.tz);
     var hora = horaLocal();
-    var cols = columnasPublicas(cfg);
+    var cols = columnasPublicas(cfg, valores);
     var campos = camposDe(cols);
     var numeradas = ventanas ? aliasNumerados(cfg.consulta) : [], renumerar = -1;
     for (var i = 0; i < campos.length; i++) for (var j = 0; j < numeradas.length; j++) if (renumerar < 0 && campos[i].toLowerCase() === numeradas[j].toLowerCase()) renumerar = i;
@@ -745,7 +783,7 @@ function lote(t, c, u) {
     var t0 = Date.now();
     var filas = sql(sqlLote(cfg, decl, d, tam), null, plazoSql());
     var ms = Date.now() - t0;
-    var datos = copiarFilas(e.campos || camposDe(columnasPublicas(cfg)), filas);
+    var datos = copiarFilas(e.campos || camposDe(columnasPublicas(cfg, e.valores || {})), filas);
     var base = Number(e.base) || 0, k = Number(e.renumerar);
     if (rangos && base > 0 && k >= 0) for (var i = 0; i < datos.length; i++) if (datos[i][k] !== null && isFinite(Number(datos[i][k]))) datos[i][k] = Number(datos[i][k]) + base;
     e.lote = (Number(e.lote) || 0) + 1;

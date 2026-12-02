@@ -10,6 +10,8 @@
   *@Input: {policyId}
   *@Output: [{ resultado }]
   *@Changes: MSN-000151 - ramo 96: dirección completa del tomador, teléfono del asegurado, número de oferta, cuotas de la oferta, coberturas numeradas con límite propio y columna de deducible. Los demás ramos que usan esta cadena no cambian.
+  *@Changes: MSN-000292 - CAR: límites, primas y deducibles de la cotización en curso (context.coverages, o la tarifa si la base aún tiene 0), deducible de las coberturas sin opción propia según el grupo (G1-G4) de la opción principal, y EndososOferta: los mismos endosos EDS que se emiten, con sus parámetros.
+  *@Changes: MSN-000290 - los endosos de la oferta también toman las entradas ISSUE_PACKAGE: los documentos de emisión de CAR ahora los genera, en orden, el paquete documental de emisión (cmdPaqueteDocumentalEmision).
 */
 
 const policyId = context.policyId;
@@ -18,6 +20,8 @@ const paramAnualPremium = context.premium;
 const paramTax = context.tax;
 const paramAnualTotal = context.anualTotal;
 const paramPayPlan = context.payPlan;
+const paramCoverages = Array.isArray(context.coverages) ? context.coverages : null;
+const paramInsuredSum = context.insuredSum;
 let policy;
 let holder;
 let seller;
@@ -27,6 +31,8 @@ let resultado = {};
 let oaUserData;
 let limites;
 let cotizacionRamoTecnico = [];
+let configProductoCache;
+let tablaDeduciblesCache;
 const objectDefinitionCode = 'DT_RAMO_TECNICO';
 const hoy = new Date();
 const hoyPanama = toPanamaDate(hoy);
@@ -65,6 +71,8 @@ setCurrency(policy.currency);
 // MSN-000151: las correcciones de origen de datos aplican sólo a Ramos Técnicos (ramo 96).
 const esRamoTecnico = String(policy.lob ?? '').trim() == '96';
 if (esRamoTecnico) cotizacionRamoTecnico = calcularTarifasRamoTecnico();
+// MSN-000292: la oferta de CAR se genera antes de grabar la cotización; usa los valores cotizados y lista los endosos que se emitirán.
+const esOfertaCompleta = esRamoTecnico && vEqual(policy.productCode) == 'CAR';
 
 const dateIni = toPanamaDate(policy.start);
 const diaIni = dateIni.getUTCDate();
@@ -145,8 +153,10 @@ resultado.Certificado = 0;
 resultado.Oferta = esRamoTecnico ? getCodigoOferta() : policyId;
 resultado.Moneda = policy.currency;
 resultado.symbol = currency.symbol;
-resultado.Suma = n(policy.insuredSum);
-resultado.SumaLetras = numeroALetras(policy.insuredSum ?? 0);
+// MSN-000292: en CAR, la suma asegurada de la cotización en curso (la base todavía no la tiene en la primera cotización).
+const sumaDocumento = esOfertaCompleta && Number(paramInsuredSum ?? 0) > 0 ? paramInsuredSum : policy.insuredSum;
+resultado.Suma = n(sumaDocumento);
+resultado.SumaLetras = numeroALetras(sumaDocumento ?? 0);
 resultado.Desde = toFecha(policy.start);
 resultado.Hasta = toFecha(policy.end);
 resultado.Hora = getHora(policy.end);
@@ -166,7 +176,8 @@ if (esRamoTecnico && !resultado.Cuotas) resultado.Cuotas = getCuotasEsperadas();
 const tarifaEntrada = JSON.parse(oaUserData.hiddenCobtar)
 doCmd({"cmd":"GetFullTable","data":{"table":"cfgCobtarRamoTecnico"}});
 const configCobtar = mapearTablaConfig(GetFullTable.outData ?? []);
-resultado.Coberturas = policy.Coverages
+const coberturasDocumento = esOfertaCompleta ? coberturasCotizadas() : policy.Coverages;
+resultado.Coberturas = coberturasDocumento
   .filter(cov => !esCoberturaClausula(cov))
   .sort((a, b) => String(a.name ?? "").localeCompare(String(b.name ?? ""), "es", { sensitivity: "base" }))
   .map(({ code, name, limit, premium, deductible }) => {
@@ -196,12 +207,13 @@ resultado.Coberturas = policy.Coverages
     }
     // Ramo 96: «Deducible» muestra la opción de deducible elegida o, si no hay, el monto de deducible de la cobertura.
     if (esRamoTecnico && !cov.Deducible)
-      cov.Deducible = textoDeducible(cov.DeducibleText) || (Number(deductible ?? 0) > 0 ? n(deductible) : "");
+      cov.Deducible = textoDeducible(cov.DeducibleText) || (esOfertaCompleta ? deducibleDeGrupo(code, findCoverage) : "")
+        || (Number(deductible ?? 0) > 0 ? n(deductible) : "") || (esOfertaCompleta ? "No aplica" : "");
     return cov;
   });
 //Coberturas por suma asegurada, de mayor a menor; a igual suma, el orden de Coberturas (MSN-000147)
 resultado.CoberturasPorSuma = resultado.Coberturas
-  .map((cov, i) => ({ cov, i, suma: Number(policy.Coverages.find(x => x.code == cov.Codigo)?.limit ?? 0) }))
+  .map((cov, i) => ({ cov, i, suma: Number(coberturasDocumento.find(x => x.code == cov.Codigo)?.limit ?? 0) }))
   .sort((a, b) => (b.suma - a.suma) || (a.i - b.i))
   .map(x => x.cov);
 
@@ -224,6 +236,10 @@ const lineasDescripcion = String(resultado.Comentarios).replace(/\r\n?/g, "\n").
 resultado.ComentariosLineas = lineasDescripcion.map((texto, i) => ({ Linea: texto, Salto: i < lineasDescripcion.length - 1 }));
 resultado.userData = oaUserData;
 agregarAdendosAlResultado();
+if (esOfertaCompleta) {
+  resultado.EndososOferta = endososQueSeEmiten();
+  resultado.SinEndososOferta = resultado.EndososOferta.length ? [] : [{ Texto: "Sin endosos" }];
+}
 
 //Fecha actual
 resultado.DiaFecha = dia;
@@ -247,17 +263,8 @@ return resultado;
 
 function agregarAdendosAlResultado() {
   resultado.observacionesEndoso = "";
-  const raw = oaUserData?.hiddenAdendos;
-  if (!raw) return;
-
-  let adendos;
-  try {
-    adendos = typeof raw === "string" ? JSON.parse(raw) : raw;
-  } catch (error) {
-    return;
-  }
-
-  if (!Array.isArray(adendos)) return;
+  const adendos = leerAdendos();
+  if (!adendos.length) return;
 
   resultado.observacionesEndoso = adendos
     .map(adendo => String(adendo?.description ?? "").trim())
@@ -278,6 +285,147 @@ function agregarAdendosAlResultado() {
         resultado[nombreAtributo] = formatearParametroAdendo(adendo[key]);
       });
   });
+}
+
+function leerAdendos() {
+  const raw = oaUserData?.hiddenAdendos;
+  if (!raw) return [];
+  try {
+    const adendos = typeof raw === "string" ? JSON.parse(raw) : raw;
+    return Array.isArray(adendos) ? adendos : [];
+  } catch (error) {
+    return [];
+  }
+}
+
+function coberturasCotizadas() {
+  // Con context.coverages (la póliza en memoria de la cotización) se imprime lo cotizado; donde vale 0, lo grabado,
+  // y si la base también tiene 0, la tarifa (cmdCalculatePremiumTecnicos).
+  const guardadas = policy.Coverages ?? [];
+  const fuente = paramCoverages ?? guardadas;
+  const positivo = (...valores) => valores.find(v => Number(v ?? 0) > 0) ?? valores[0] ?? 0;
+  return fuente.map(c => {
+    const guardada = guardadas.find(x => vEqual(x.code) == vEqual(c.code)) ?? {};
+    const tarifa = cotizacionRamoTecnico.find(x => vEqual(x.code) == vEqual(c.code)) ?? {};
+    return {
+      code: c.code,
+      name: c.name ?? guardada.name,
+      limit: positivo(c.limit, guardada.limit, tarifa.limit),
+      premium: positivo(c.premium, guardada.premium, tarifa.premium),
+      deductible: positivo(c.deductible, guardada.deductible, tarifa.dedutible)
+    };
+  });
+}
+
+function deducibleDeGrupo(codigo, filaCobtar) {
+  // Coberturas sin opción de deducible propia: la regla de cfgRamoTecnicoDeducible del grupo (G1-G4) de la opción elegida
+  // en la cobertura principal. Sin descripción, el monto de la regla.
+  const grupo = grupoDeducible();
+  if (!grupo) return "";
+  const variables = { DEDUCIBLE: grupo, SUMA: Number(filaCobtar?.Suma ?? 0) };
+  for (const regla of tablaDeducibles().filter(x => vEqual(x.Cobertura) == vEqual(codigo))) {
+    if (!evaluarFormula(regla.Condicion, variables)) continue;
+    const texto = String(evaluarFormula(regla.Descripcion, variables) ?? "").trim();
+    if (texto) return texto;
+    const monto = Number(evaluarFormula(regla.Monto, variables) ?? 0);
+    return monto > 0 ? n(monto) : "";
+  }
+  return "";
+}
+
+function grupoDeducible() {
+  const opcionesConGrupo = configCobtar.filter(x => x.name == "Deducible" && x.catalog
+    && vEqual(x.productCode) == vEqual(policy.productCode));
+  for (const config of opcionesConGrupo) {
+    const fila = tarifaEntrada.find(x => x.coverageCode == config.coverageCode);
+    if (!fila?.Deducible) continue;
+    let opciones;
+    try {
+      opciones = JSON.parse(config.catalog.replace(/([{,]\s*)([A-Za-z0-9_]+)\s*:/g, '$1"$2":'));
+    } catch (error) {
+      continue;
+    }
+    const grupo = /^\s*(G\d+)\s*\|/i.exec(String(opciones.find(x => x.code == fila.Deducible)?.name ?? ""));
+    if (grupo) return grupo[1].toUpperCase();
+  }
+  return "";
+}
+
+function tablaDeducibles() {
+  if (!tablaDeduciblesCache) {
+    doCmd({"cmd":"GetFullTable","data":{"table":"cfgRamoTecnicoDeducible"}});
+    tablaDeduciblesCache = mapearTablaConfig(GetFullTable.outData ?? []);
+  }
+  return tablaDeduciblesCache;
+}
+
+function evaluarFormula(formula, variables) {
+  try {
+    return new Function(...Object.keys(variables), `return ${formula}`)(...Object.values(variables));
+  } catch (error) {
+    return null;
+  }
+}
+
+function endososQueSeEmiten() {
+  // Los mismos endosos que la emisión: las entradas ISSUE o ISSUE_PACKAGE (las genera en orden el paquete documental de emisión) del producto con plantilla EDS cuya condición se cumple
+  // con las coberturas de la póliza; los parámetros, de los Adendos de la pestaña Riesgo con las etiquetas de cfgAnexoAdendoCobertura.
+  const documentos = (configProducto()?.Documents ?? [])
+    .filter(d => ["ISSUE", "ISSUE_PACKAGE"].includes(vEqual(d.action)) && /^EDS/i.test(String(d.template ?? "").trim()));
+  if (!documentos.length) return [];
+  const adendos = leerAdendos();
+  doCmd({"cmd":"GetFullTable","data":{"table":"cfgAnexoAdendoCobertura"}});
+  const definiciones = mapearTablaConfig(GetFullTable.outData ?? []);
+  const endosos = [];
+  documentos.forEach(documento => {
+    if (!cumpleCondicionDocumento(documento.condition, coberturasDocumento)) return;
+    const cobertura = coberturasDocumento.find(c => cumpleCondicionDocumento(documento.condition, [c]));
+    const adendo = adendos.find(a => vEqual(a?.coverageCode ?? a?.codigoCobertura) == vEqual(cobertura?.code));
+    const etiquetas = definiciones.filter(x => vEqual(x.cramo) == vEqual(policy.lob)
+      && vEqual(x.cplan) == vEqual(policy.productCode) && vEqual(x.ccober) == vEqual(cobertura?.code));
+    const parametros = Object.keys(adendo ?? {})
+      .filter(key => /^Parametro\d+$/i.test(key))
+      .sort((a, b) => Number(a.replace(/\D/g, "")) - Number(b.replace(/\D/g, "")))
+      .map(key => {
+        const numero = Number(key.replace(/\D/g, ""));
+        return { Etiqueta: String(etiquetas[numero - 1]?.Parametro ?? `Parámetro ${numero}`).trim(), Valor: formatearParametroAdendo(adendo[key]) };
+      })
+      .filter(p => String(p.Valor ?? "").trim() !== "");
+    endosos.push({
+      Codigo: String(documento.template).trim().replace(/\.docx$/i, ""),
+      Endoso: String(cobertura?.name ?? adendo?.description ?? documento.name ?? "").trim(),
+      Orden: Number(cobertura?.code ?? 0),
+      Parametros: parametros.map((p, i) => ({ Etiqueta: p.Etiqueta, Valor: p.Valor, Salto: i < parametros.length - 1 }))
+    });
+  });
+  endosos.sort((a, b) => (a.Orden - b.Orden) || a.Codigo.localeCompare(b.Codigo));
+  endosos.forEach(e => delete e.Orden);
+  return endosos;
+}
+
+function cumpleCondicionDocumento(condicion, coberturas) {
+  const texto = String(condicion ?? "").trim();
+  if (!texto) return true;
+  try {
+    const cuerpo = texto.startsWith("/*block*/") ? texto : `return (${texto});`;
+    return !!(new Function("_pol", cuerpo))(Object.assign({}, policy, { Coverages: coberturas }));
+  } catch (error) {
+    return false;
+  }
+}
+
+function configProducto() {
+  if (configProductoCache === undefined) {
+    configProductoCache = null;
+    try {
+      doCmd({cmd: "RepoProduct", data: { operation: "GET", filter: `code = '${policy.productCode}'` }});
+      const config = RepoProduct.outData?.[0]?.configJson;
+      configProductoCache = typeof config === "string" ? JSON.parse(config) : (config ?? null);
+    } catch (error) {
+      configProductoCache = null;
+    }
+  }
+  return configProductoCache;
 }
 
 function setPolicy() {
@@ -681,14 +829,7 @@ function getCodigoOferta() {
   // En la emisión la póliza todavía tiene en base el código de oferta (con el prefijo); emitida, se le antepone el prefijo del producto.
   const codigo = String(policy.code ?? "").trim();
   if (!codigo) return policyId;
-  let prefijo = "";
-  try {
-    doCmd({cmd: "RepoProduct", data: { operation: "GET", filter: `code = '${policy.productCode}'` }});
-    const config = RepoProduct.outData?.[0]?.configJson;
-    prefijo = String((typeof config === "string" ? JSON.parse(config) : config)?.Main?.proposalPrefix ?? "").trim();
-  } catch (error) {
-    prefijo = "";
-  }
+  const prefijo = String(configProducto()?.Main?.proposalPrefix ?? "").trim();
   return !prefijo || codigo.startsWith(prefijo) ? codigo : prefijo + codigo;
 }
 

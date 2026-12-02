@@ -15,8 +15,9 @@ from tarifas t WITH (NOLOCK)
 inner join tarifasfor tf WITH (NOLOCK) on tf.ctarifa = t.ctarifa
 INNER JOIN macoberturas mc on mc.cramo = t.cramo and mc.ccobertura = t.ccober
 INNER JOIN maplancob pl ON pl.cramo = t.cramo and pl.cplan = t.cplan and pl.ccobertura = t.ccober
-where t.cramo = 6
---and t.cplan = 'OB-EFEC' 
+where t.cramo = 96
+and t.cplan = 'CAR' 
+AND t.ccober = '24'
 and t.cendoso = 36
 ORDER BY 1,2,3,4,5
 GO
@@ -61,7 +62,7 @@ order by cpregunta
 --select cramo, cplan, cpregunta, xpregunta, ctipo, rtrim(xsinonimo) xsinonimo from ccerti_preguntas where cramo = 6 order by cpregunta
 
 --SELECT ccodigo, xdescripcion_l FROM macodigos where xsinonimo = 'PORCENTAJE_PAGO'
---select * from tarifasvar where variable = 'DEDUCIBLEMONTO'
+--select * from tarifasvar where variable = 'pprima'
 
 return;
 
@@ -161,16 +162,17 @@ select r.cramo lob, CASE WHEN r.cramo = 81 THEN CONCAT(r.cramo, r.cplan) ELSE r.
 	(rtrim(r.xdescripcion)) xdescripcion, r.xformula1 CoverageCode, r.xdpto, r.iestado, mc.xdescripcion_l cob
 from marepteccia r
 LEFT JOIN macoberturas mc on mc.cramo = r.cramo and mc.ccobertura = r.xformula1
-where r.cramo in (84)
+where r.cramo in (96)
 --and (r.xnombrep not like '%endoso%')
 --AND xdpto <> 'SINIESTROS'
 --AND r.xdpto = 'EMISION'
-AND r.xnombrep NOT IN ('oferta_automovil','recibo','REPORTE_AUTOMOVIL_MARCA_MODELO')
+--AND r.xnombrep NOT IN ('oferta_automovil','recibo','REPORTE_AUTOMOVIL_MARCA_MODELO')
+--AND r.xnombrep like '%listado%'
 order by 1,2
 
 select distinct rtrim(xnombrep) xnombrep, cramo, cplan, xdpto
 from marepteccia
-where cramo in (52)
+where cramo in (96)
 --and (xnombrep NOT like '%endoso%')
 --AND xdpto <> 'SINIESTROS'
 --AND xdpto = 'ENDOSO'

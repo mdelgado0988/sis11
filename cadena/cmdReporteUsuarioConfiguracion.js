@@ -4,8 +4,8 @@
  * Name: cmdReporteUsuarioConfiguracion
  * Purpose: Mantenimiento de los reportes de usuario (vista ReportesUsuarioConfiguracion): lista los reportes por área, valida y
  *   guarda en la tabla cfgReportesUsuarioConfig la consulta, el orden, los parámetros (tipo, lista, valor por defecto) y las
- *   columnas (detectadas sin ejecutar la consulta), calcula el desempate que hace estables los lotes y prueba una consulta o una
- *   lista sin guardar.
+ *   columnas (detectadas sin ejecutar la consulta), calcula el desempate que hace estables los lotes, mantiene las
+ *   presentaciones por valor de un filtro (cfgReportesUsuarioPresentaciones) y prueba una consulta o una lista sin guardar.
  * Author: AIDEN (MSN-000288, AXX-12841), 2026-12-01
  */
 /*
@@ -16,6 +16,10 @@
  * Reglas: la consulta es un único SELECT de solo lectura sin ORDER BY final (si lo trae, pasa a «Ordenar por»); columnas con
  *   nombre único; parámetros con nombre de variable válido y tipo SQL admitido. «marca» (huella de la fila) evita pisar el
  *   cambio de otra persona. El desempate agrega posiciones de columna que compilan tras «Ordenar por» (solo describe, no ejecuta).
+ * Presentaciones (MSN-000301): «listar» devuelve en cada fila sus presentaciones { parametro, valores, nombre, columnas
+ *   [{ campo, titulo }] } y su marca; «guardar» con fila.presentaciones las valida contra los parámetros y las columnas
+ *   detectadas y reemplaza las del reporte en cfgReportesUsuarioPresentaciones (sin el campo, las conserva; si cambia el
+ *   código, las traslada); «eliminar» también las borra. cmdReporteUsuario las aplica al consultar y exportar.
  * Permisos: ninguno propio (pedido de la misión).
  * SQL justification: DoQuery describe la consulta (sys.dm_exec_describe_first_result_set), calcula el desempate, prueba la
  *   consulta o la lista (solo lectura validada), lee la tabla de configuración y cuenta las exportaciones por reporte desde el
@@ -323,6 +327,8 @@ var TABLA = 'cfgReportesUsuarioConfig';
 var CAT = 'ReporteUsuarioExportacion';
 var COLUMNAS_TABLA = ['codigo', 'area', 'nombre', 'descripcion', 'reporteOrigen', 'consulta', 'ordenarPor', 'desempate', 'parametros', 'columnas', 'tamanoLote', 'lotePorFechas', 'materializar', 'activo', 'posicion'];
 var COLUMNAS_JSON = { parametros: true, columnas: true };
+var TABLA_PRESENTACIONES = 'cfgReportesUsuarioPresentaciones';
+var COLUMNAS_PRESENTACION = ['codigo', 'parametro', 'valores', 'nombre', 'columnas'];
 var TIPOS_PARAMETRO = { fecha: 'Fecha', texto: 'Texto', entero: 'Número entero', decimal: 'Número con decimales', lista: 'Lista', cliente: 'Cliente (autocompletar)', polizaId: 'Póliza (autocompletar, envía el ID)', caja: 'Caja (autocompletar)' };
 var TIPOS_COLUMNA = { texto: 1, entero: 1, decimal: 1, fecha: 1, fechaHora: 1, logico: 1 };
 var MAX_FILAS = 1000000;
@@ -474,6 +480,134 @@ function buscarReporte(t, codigo, soloActivo) {
         }
     }
     throw new Error('@No existe el reporte ' + c + ' en la configuración.');
+}
+
+/**********************
+** Presentaciones: columnas según el valor de un parámetro (tabla cfgReportesUsuarioPresentaciones, la lee cmdReporteUsuario)
+**********************/
+/** La tabla con su encabezado; cada fila conserva su arreglo original para reescribir intactas las de otros reportes. */
+function leerPresentaciones() {
+    var r = sql('SELECT TOP 1 id, data FROM [Table] WHERE name = @n ORDER BY id', { n: TABLA_PRESENTACIONES });
+    var out = { id: r.length ? Number(r[0].id) : 0, cab: COLUMNAS_PRESENTACION.slice(0), filas: [] };
+    if (!r.length) return out;
+    var datos = leerJson(r[0].data, []), pos = {}, k;
+    if (datos.length && datos[0] && datos[0].length) out.cab = datos[0];
+    for (k = 0; k < out.cab.length; k++) pos[texto(out.cab[k]).replace(/^\s+|\s+$/g, '')] = k;
+    for (k = 0; k < COLUMNAS_PRESENTACION.length; k++) {
+        if (pos[COLUMNAS_PRESENTACION[k]] === undefined) throw new Error('@La tabla ' + TABLA_PRESENTACIONES + ' no tiene la columna ' + COLUMNAS_PRESENTACION[k] + '.');
+    }
+    out.pos = pos;
+    for (var i = 1; i < datos.length; i++) {
+        var d = datos[i];
+        if (!d || !d.length) continue;
+        out.filas.push({ codigo: texto(d[pos.codigo]).replace(/^\s+|\s+$/g, '').toUpperCase(), parametro: texto(d[pos.parametro]), valores: texto(d[pos.valores]),
+            nombre: texto(d[pos.nombre]), columnas: leerJson(d[pos.columnas], []), d: d });
+    }
+    return out;
+}
+
+function presentacionesDe(tp, codigo) {
+    var c = texto(codigo).toUpperCase(), out = [];
+    for (var i = 0; i < tp.filas.length; i++) if (tp.filas[i].codigo === c) out.push(tp.filas[i]);
+    return out;
+}
+
+function presentacionPublica(p) {
+    return { parametro: p.parametro, valores: p.valores, nombre: p.nombre, columnas: p.columnas };
+}
+
+function marcaPresentaciones(lista) {
+    var a = [];
+    for (var i = 0; i < lista.length; i++) a.push(lista[i].d);
+    return huella(JSON.stringify(a));
+}
+
+/** Presentaciones del reporte en la fila (para la vista): la lista pública y su marca de concurrencia. */
+function conPresentaciones(f, tp) {
+    var ps = presentacionesDe(tp, f.codigo), out = [];
+    for (var i = 0; i < ps.length; i++) out.push(presentacionPublica(ps[i]));
+    f.presentaciones = out;
+    f.marcaPresentaciones = marcaPresentaciones(ps);
+    return f;
+}
+
+/**
+ * Valida las presentaciones contra la fila ya normalizada (parámetros y columnas detectadas): nombre, un parámetro del
+ * reporte, valores sin repetir entre presentaciones del mismo parámetro y columnas existentes, sin repetir.
+ */
+function normalizarPresentaciones(lista, fila) {
+    if (!lista || typeof lista.length !== 'number') throw new Error('@Las presentaciones deben ser una lista.');
+    if (lista.length > 50) throw new Error('@Un reporte admite hasta 50 presentaciones.');
+    var params = {}, cols = {}, usados = {}, out = [], i, k;
+    for (i = 0; i < fila.parametros.length; i++) params[texto(fila.parametros[i].nombre).toLowerCase()] = fila.parametros[i];
+    for (i = 0; i < fila.columnas.length; i++) cols[texto(fila.columnas[i].campo).toLowerCase()] = fila.columnas[i];
+    for (i = 0; i < lista.length; i++) {
+        var p = lista[i] || {};
+        var nombre = recortar(p.nombre, 100, 'el nombre de la presentación ' + (i + 1), true);
+        var par = params[texto(p.parametro).replace(/^\s+|\s+$/g, '').toLowerCase()];
+        if (!par) throw new Error('@La presentación «' + nombre + '» debe usar uno de los parámetros del reporte.');
+        var crudos = typeof p.valores === 'string' ? p.valores.split(',') : (p.valores && typeof p.valores.length === 'number' ? p.valores : []);
+        var valores = [], vistos = {};
+        for (k = 0; k < crudos.length; k++) {
+            var v = texto(crudos[k]).replace(/^\s+|\s+$/g, '');
+            if (!v || vistos[v]) continue;
+            if (v.length > 100 || v.indexOf(',') >= 0) throw new Error('@Valor inválido en la presentación «' + nombre + '»: ' + v.substring(0, 100));
+            var clave = par.nombre.toLowerCase() + '\u0001' + v;
+            if (usados[clave]) throw new Error('@El valor ' + v + ' de ' + (par.etiqueta || par.nombre) + ' está en dos presentaciones: «' + usados[clave] + '» y «' + nombre + '».');
+            usados[clave] = nombre;
+            vistos[v] = true;
+            valores.push(v);
+        }
+        if (!valores.length) throw new Error('@La presentación «' + nombre + '» necesita al menos un valor de ' + (par.etiqueta || par.nombre) + '.');
+        var columnas = [], tomadas = {}, lc = p.columnas && typeof p.columnas.length === 'number' ? p.columnas : [];
+        if (lc.length > 300) throw new Error('@La presentación «' + nombre + '» admite hasta 300 columnas.');
+        for (k = 0; k < lc.length; k++) {
+            var x = lc[k] || {}, c = cols[texto(x.campo).toLowerCase()];
+            if (!c) throw new Error('@La presentación «' + nombre + '» usa la columna ' + texto(x.campo) + ', que la consulta no devuelve. Quítela o vuelva a detectar las columnas.');
+            if (tomadas[c.campo.toLowerCase()]) throw new Error('@La presentación «' + nombre + '» repite la columna ' + c.campo + '.');
+            tomadas[c.campo.toLowerCase()] = true;
+            columnas.push({ campo: c.campo, titulo: recortar(x.titulo, 120, 'el título de ' + c.campo + ' en «' + nombre + '»', false) });
+        }
+        if (!columnas.length) throw new Error('@La presentación «' + nombre + '» necesita al menos una columna.');
+        out.push({ parametro: par.nombre, valores: valores.join(','), nombre: nombre, columnas: columnas });
+    }
+    return out;
+}
+
+/**
+ * Reemplaza las presentaciones de un reporte (código anterior y nuevo) en su lugar; las de otros reportes quedan intactas.
+ * No escribe si la tabla no cambia (guardar un reporte sin tocar sus presentaciones no reescribe la tabla).
+ */
+function escribirPresentaciones(tp, codigoAnterior, codigoNuevo, nuevas) {
+    var a = texto(codigoAnterior).toUpperCase(), n = texto(codigoNuevo).toUpperCase();
+    var pos = tp.pos || { codigo: 0, parametro: 1, valores: 2, nombre: 3, columnas: 4 };
+    var datos = [tp.cab.slice(0)], antes = [tp.cab.slice(0)], puestas = false, i;
+    var armar = function () {
+        for (var k = 0; k < nuevas.length; k++) {
+            var d = [];
+            for (var j = 0; j < tp.cab.length; j++) d.push('');
+            d[pos.codigo] = n;
+            d[pos.parametro] = nuevas[k].parametro;
+            d[pos.valores] = nuevas[k].valores;
+            d[pos.nombre] = nuevas[k].nombre;
+            d[pos.columnas] = JSON.stringify(nuevas[k].columnas);
+            datos.push(d);
+        }
+        puestas = true;
+    };
+    for (i = 0; i < tp.filas.length; i++) {
+        antes.push(tp.filas[i].d);
+        var c = tp.filas[i].codigo;
+        if (c === a || c === n) { if (!puestas) armar(); continue; }
+        datos.push(tp.filas[i].d);
+    }
+    if (!puestas) armar();
+    var json = JSON.stringify(datos);
+    if (tp.id ? json === JSON.stringify(antes) : datos.length === 1) return;
+    var data = { name: TABLA_PRESENTACIONES, data: json };
+    if (tp.id) data.id = tp.id;
+    doCmd({ cmd: 'AddOrUpdateTable', data: data });
+    if (!AddOrUpdateTable.ok) throw new Error('@No se pudo guardar la tabla ' + TABLA_PRESENTACIONES + ': ' + limpiar(AddOrUpdateTable.msg));
 }
 
 /**********************
@@ -739,6 +873,7 @@ function listar(t) {
     var stats = {};
     var r = sql("SELECT JSON_VALUE(configJson, '$.codigo') AS codigo, COUNT(*) AS n, MAX(id) AS ultima FROM ConfigStore WHERE category = @c GROUP BY JSON_VALUE(configJson, '$.codigo')", { c: CAT });
     for (var i = 0; i < r.length; i++) stats[texto(r[i].codigo)] = { exportaciones: Number(r[i].n), ultima: Number(r[i].ultima) };
+    var tp = leerPresentaciones();
     var areas = {}, lista = [];
     for (i = 0; i < t.filas.length; i++) {
         var f = t.filas[i];
@@ -746,12 +881,12 @@ function listar(t) {
         var s = stats[f.codigo] || { exportaciones: 0, ultima: null };
         f.exportaciones = s.exportaciones;
         f.ultimaExportacion = s.ultima;
-        lista.push(f);
+        lista.push(conPresentaciones(f, tp));
     }
     var nombres = [];
     for (var a in areas) if (areas.hasOwnProperty(a)) nombres.push(a);
     nombres.sort();
-    return { tabla: TABLA, tablaId: t.id, filas: lista, areas: nombres, tiposParametro: TIPOS_PARAMETRO, tiposSql: TIPOS_SQL, filasPorArchivo: FILAS_POR_ARCHIVO, maxFilas: MAX_FILAS };
+    return { tabla: TABLA, tablaId: t.id, tablaPresentaciones: TABLA_PRESENTACIONES, tablaPresentacionesId: tp.id, filas: lista, areas: nombres, tiposParametro: TIPOS_PARAMETRO, tiposSql: TIPOS_SQL, filasPorArchivo: FILAS_POR_ARCHIVO, maxFilas: MAX_FILAS };
 }
 
 function columnas(c) {
@@ -760,7 +895,8 @@ function columnas(c) {
 }
 
 function guardar(t, c) {
-    var f = normalizarFila(c.fila || {});
+    var entrada = c.fila || {};
+    var f = normalizarFila(entrada);
     var detectadas = describir(f.consulta, f.parametros);
     f.columnas = mezclarColumnas(detectadas, f.columnas);
     var original = texto(c.codigoOriginal).toUpperCase(), i, pos = -1;
@@ -771,14 +907,26 @@ function guardar(t, c) {
     }
     if (original && pos < 0) throw new Error('@El reporte ' + original + ' ya no existe: otra persona lo eliminó. Recargue la lista.');
     if (pos >= 0 && texto(c.marca) !== t.filas[pos].marca) throw new Error('@Otra persona modificó el reporte ' + original + ' mientras lo editaba. Recargue y vuelva a aplicar sus cambios.');
+    var tp = leerPresentaciones();
+    var anteriores = presentacionesDe(tp, original || f.codigo), nuevas = null;
+    if (entrada.presentaciones !== undefined && entrada.presentaciones !== null) {
+        if (pos >= 0 && texto(entrada.marcaPresentaciones) !== marcaPresentaciones(anteriores)) {
+            throw new Error('@Otra persona modificó las presentaciones del reporte ' + original + ' mientras lo editaba. Recargue y vuelva a aplicar sus cambios.');
+        }
+        nuevas = normalizarPresentaciones(entrada.presentaciones, f);
+    } else if (original && original !== f.codigo && anteriores.length) {
+        nuevas = [];
+        for (i = 0; i < anteriores.length; i++) nuevas.push(presentacionPublica(anteriores[i]));
+    }
     var t0 = Date.now();
     f.desempate = planDesempate(f, detectadas.length);
     var msPlan = Date.now() - t0;
     if (pos >= 0) t.filas[pos] = f;
     else t.filas.push(f);
     escribirTabla(t);
+    if (nuevas) escribirPresentaciones(tp, original || f.codigo, f.codigo, nuevas);
     var nueva = leerTabla();
-    var guardada = buscarReporte(nueva, f.codigo, false);
+    var guardada = conPresentaciones(buscarReporte(nueva, f.codigo, false), leerPresentaciones());
     return { fila: guardada, msPlan: msPlan };
 }
 
@@ -789,6 +937,8 @@ function eliminar(t, c) {
     if (texto(c.marca) !== t.filas[pos].marca) throw new Error('@Otra persona modificó el reporte ' + codigo + '. Recargue antes de eliminarlo.');
     t.filas.splice(pos, 1);
     escribirTabla(t);
+    var tp = leerPresentaciones();
+    if (presentacionesDe(tp, codigo).length) escribirPresentaciones(tp, codigo, codigo, []);
     return { eliminado: codigo };
 }
 

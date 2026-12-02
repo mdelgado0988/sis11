@@ -1,15 +1,17 @@
 /**
  * @author aiden_mission_configurator (AIDEN Missions)
  * @name ReportesUsuarioConfiguracion
- * @version 1.0.0
+ * @version 1.1.0
  * @created 2026-12-01
- * @mission MSN-000288 (globaluat) / AXX-12841
+ * @mission MSN-000288 (globaluat) / AXX-12841; 1.1.0: MSN-000301 (globaluat) / AXX-13173, presentaciones por valor de filtro
  * @purpose Administración de los reportes de usuario: navega los reportes por área (como el Visualizador) y mantiene,
  *          en un formulario, la consulta, el orden de los lotes, los parámetros (tipo, lista, autocompletar de cliente,
  *          póliza o caja, valor por defecto), las columnas (título, formato, total, visible), el tamaño de lote y el
  *          estado activo. Prueba la consulta y las listas sin guardar y muestra las exportaciones de cada reporte.
  *          Guarda en la tabla cfgReportesUsuarioConfig con la cadena cmdReporteUsuarioConfiguracion, que valida la
  *          consulta (un SELECT de solo lectura), detecta las columnas sin ejecutarla y recalcula el desempate.
+ *          Pestaña Presentaciones: otras columnas (orden y títulos) cuando un filtro trae ciertos valores, p. ej. Ramo = 6;
+ *          se guardan con el reporte en la tabla cfgReportesUsuarioPresentaciones, que aplica cmdReporteUsuario.
  */
 (() => {
   const CHAIN = 'cmdReporteUsuarioConfiguracion';
@@ -75,7 +77,7 @@
     });
   }
   function nuevaFila(area, posicion) {
-    return { codigo: '', area: area || '', nombre: '', descripcion: '', reporteOrigen: '', consulta: '', ordenarPor: '', desempate: '', parametros: [], columnas: [], tamanoLote: '5000', lotePorFechas: '', materializar: 'N', activo: 'S', posicion: String(posicion || 1) };
+    return { codigo: '', area: area || '', nombre: '', descripcion: '', reporteOrigen: '', consulta: '', ordenarPor: '', desempate: '', parametros: [], columnas: [], presentaciones: [], tamanoLote: '5000', lotePorFechas: '', materializar: 'N', activo: 'S', posicion: String(posicion || 1) };
   }
   function paresDeFechas(parametros) {
     const fechas = (parametros || []).filter(p => p.tipo === 'fecha' && p.nombre);
@@ -129,6 +131,7 @@
     const [prueba, setPrueba] = useState({ valores: {}, cargando: false, resultado: null, error: '' });
     const [pruebaLista, setPruebaLista] = useState({ indice: -1, cargando: false, resultado: null, error: '' });
     const [exportaciones, setExportaciones] = useState({ filas: [], cargando: false });
+    const [opcionesPres, setOpcionesPres] = useState({});
     const workspaceRef = React.useRef(null);
     const tableViewportRef = React.useRef(null);
     const [workspaceHeight, setWorkspaceHeight] = useState(480);
@@ -239,6 +242,66 @@
         })
         .catch(e => A.message.error(e.message))
         .then(() => setDetectando(false));
+    }
+    /* ---------- presentaciones: columnas según el valor de un filtro ---------- */
+    function cambiarPresentaciones(fn) {
+      setEdicion(e => Object.assign({}, e, { cambios: true, fila: Object.assign({}, e.fila, { presentaciones: fn((e.fila.presentaciones || []).slice()) }) }));
+    }
+    function agregarPresentacion() {
+      const f = edicion.fila;
+      const par = f.parametros.find(p => p.tipo === 'lista' && p.nombre) || f.parametros.find(p => p.nombre);
+      const columnas = f.columnas.filter(c => c.visible !== false).map(c => ({ campo: c.campo, titulo: c.titulo }));
+      cambiarPresentaciones(ps => ps.concat([{ parametro: par ? par.nombre : '', valores: '', nombre: 'Presentación ' + (ps.length + 1), columnas: columnas }]));
+      if (par) cargarOpciones(par);
+    }
+    function cambiarPresentacion(i, cambios) {
+      cambiarPresentaciones(ps => { ps[i] = Object.assign({}, ps[i], cambios); return ps; });
+    }
+    function quitarPresentacion(i) {
+      cambiarPresentaciones(ps => ps.filter((p, k) => k !== i));
+    }
+    function cambiarColumnasPres(i, fn) {
+      cambiarPresentaciones(ps => { ps[i] = Object.assign({}, ps[i], { columnas: fn((ps[i].columnas || []).slice()) }); return ps; });
+    }
+    function moverColumnaPres(i, k, d) {
+      cambiarColumnasPres(i, cs => {
+        const j = k + d;
+        if (j < 0 || j >= cs.length) return cs;
+        const x = cs[k]; cs[k] = cs[j]; cs[j] = x;
+        return cs;
+      });
+    }
+    function agregarColumnasPres(i, campos) {
+      const porCampo = {};
+      edicion.fila.columnas.forEach(c => { porCampo[c.campo] = c; });
+      cambiarColumnasPres(i, cs => {
+        const usadas = {};
+        cs.forEach(c => { usadas[String(c.campo).toLowerCase()] = true; });
+        return cs.concat(campos.filter(campo => porCampo[campo] && !usadas[campo.toLowerCase()]).map(campo => ({ campo: campo, titulo: porCampo[campo].titulo })));
+      });
+    }
+    // Valores sugeridos del filtro: los fijos del parámetro o los de su consulta (como en la vista de usuario); sin ellos, se escriben.
+    function cargarOpciones(par) {
+      if (!par || par.tipo !== 'lista' || par.opciones || !par.lista || vacio(par.lista.sql)) return;
+      const clave = par.lista.sql;
+      if (opcionesPres[clave]) return;
+      setOpcionesPres(o => Object.assign({}, o, { [clave]: { cargando: true, lista: [] } }));
+      llamar({ accion: 'probarLista', sql: par.lista.sql })
+        .then(r => {
+          const cv = r.columnas.indexOf(par.lista.valor) >= 0 ? par.lista.valor : r.columnas[0];
+          const ce = r.columnas.indexOf(par.lista.etiqueta) >= 0 ? par.lista.etiqueta : cv;
+          const lista = r.filas.filter(x => !vacio(x[cv])).map(x => ({ value: String(x[cv]).trim(), label: String(x[ce] == null ? x[cv] : x[ce]) }));
+          setOpcionesPres(o => Object.assign({}, o, { [clave]: { cargando: false, lista: lista } }));
+        })
+        .catch(() => setOpcionesPres(o => Object.assign({}, o, { [clave]: { cargando: false, lista: [] } })));
+    }
+    function opcionesDe(par) {
+      if (!par) return { cargando: false, lista: [] };
+      if (par.opciones) return { cargando: false, lista: par.opciones.filter(o => !vacio(o.valor)).map(o => ({ value: String(o.valor).trim(), label: o.etiqueta || o.valor })) };
+      return (par.lista && opcionesPres[par.lista.sql]) || { cargando: false, lista: [] };
+    }
+    function cargarOpcionesPresentaciones(f) {
+      (f.presentaciones || []).forEach(p => cargarOpciones(f.parametros.find(x => x.nombre === p.parametro)));
     }
     function guardar() {
       setGuardando(true);
@@ -549,6 +612,77 @@
         </div>
       );
     }
+    function tarjetaPresentacion(f, p, i) {
+      const par = f.parametros.find(x => x.nombre === p.parametro);
+      const op = opcionesDe(par);
+      const valores = String(p.valores || '').split(',').map(v => v.trim()).filter(v => v);
+      const porCampo = {};
+      f.columnas.forEach(c => { porCampo[String(c.campo).toLowerCase()] = c; });
+      const cols = (p.columnas || []).map((c, k) => Object.assign({ __k: k, __def: porCampo[String(c.campo).toLowerCase()] }, c));
+      const usadas = {};
+      cols.forEach(c => { usadas[String(c.campo).toLowerCase()] = true; });
+      const libres = f.columnas.filter(c => !usadas[String(c.campo).toLowerCase()]);
+      const visiblesLibres = libres.filter(c => c.visible !== false).map(c => c.campo);
+      return (
+        <A.Card key={i} size="small" style={{ marginBottom: 12 }}
+          title={<span>{p.nombre || 'Presentación ' + (i + 1)} <A.Typography.Text type="secondary">· {(par ? par.etiqueta || par.nombre : 'sin filtro')} = {valores.join(', ') || '?'} · {cols.length} columnas</A.Typography.Text></span>}
+          extra={<A.Popconfirm title="¿Quitar esta presentación?" onConfirm={() => quitarPresentacion(i)}><A.Button size="small" danger icon={<Ic name="delete" />}>Quitar</A.Button></A.Popconfirm>}>
+          <A.Row gutter={12} style={{ marginBottom: 8 }}>
+            <A.Col span={7}>
+              <div className="ruc-label"><span style={{ color: '#ff4d4f' }}>* </span>Nombre</div>
+              <A.Input value={p.nombre} maxLength={100} onChange={e => cambiarPresentacion(i, { nombre: e.target.value })} />
+            </A.Col>
+            <A.Col span={6}>
+              <div className="ruc-label"><span style={{ color: '#ff4d4f' }}>* </span>Filtro</div>
+              <A.Select style={{ width: '100%' }} value={p.parametro || undefined} placeholder="Parámetro del reporte"
+                onChange={v => { cambiarPresentacion(i, { parametro: v, valores: '' }); cargarOpciones(f.parametros.find(x => x.nombre === v)); }}>
+                {f.parametros.filter(x => x.nombre).map(x => <A.Select.Option key={x.nombre} value={x.nombre}>{(x.etiqueta || x.nombre) + ' (@' + x.nombre + ')'}</A.Select.Option>)}
+              </A.Select>
+            </A.Col>
+            <A.Col span={11}>
+              <div className="ruc-label"><span style={{ color: '#ff4d4f' }}>* </span>Valores del filtro que usan esta presentación</div>
+              <A.Select mode="tags" style={{ width: '100%' }} tokenSeparators={[',']} value={valores} options={op.lista} optionFilterProp="label" loading={op.cargando}
+                placeholder={op.lista.length ? 'Elija uno o más valores' : 'Escriba los valores (Enter o coma)'}
+                onFocus={() => cargarOpciones(par)}
+                onChange={v => cambiarPresentacion(i, { valores: v.map(x => String(x).trim()).filter(x => x && x.indexOf(',') < 0).join(',') })} />
+            </A.Col>
+          </A.Row>
+          <A.Table size="small" bordered rowKey="__k" dataSource={cols} pagination={false} scroll={{ y: 300 }} locale={{ emptyText: 'Agregue al menos una columna' }}>
+            <A.Table.Column title="#" width={48} align="right" render={(v, c, k) => k + 1} />
+            <A.Table.Column title="Campo" dataIndex="campo" width={220} render={(v, c) => c.__def
+              ? <span><A.Typography.Text code>{v}</A.Typography.Text>{c.__def.visible === false ? <A.Tag style={{ marginLeft: 4 }}>oculta</A.Tag> : null}</span>
+              : <span><A.Typography.Text code>{v}</A.Typography.Text><A.Tag color="red" style={{ marginLeft: 4 }}>la consulta no la devuelve</A.Tag></span>} />
+            <A.Table.Column title="Título" render={(v, c) => <A.Input size="small" value={c.titulo} maxLength={120} placeholder={c.__def ? c.__def.titulo : ''} onChange={e => { const t = e.target.value; cambiarColumnasPres(i, cs => { cs[c.__k] = Object.assign({}, cs[c.__k], { titulo: t }); return cs; }); }} />} />
+            <A.Table.Column title="Tipo" width={110} render={(v, c) => c.__def ? TIPOS_COLUMNA[c.__def.tipo] || c.__def.tipo : '-'} />
+            <A.Table.Column title="" width={110} align="center" render={(v, c) => (
+              <span style={{ whiteSpace: 'nowrap' }}>
+                <A.Button type="link" size="small" icon={<ActionIcon name="up" />} disabled={c.__k === 0} onClick={() => moverColumnaPres(i, c.__k, -1)} />
+                <A.Button type="link" size="small" icon={<ActionIcon name="down" />} disabled={c.__k === cols.length - 1} onClick={() => moverColumnaPres(i, c.__k, 1)} />
+                <A.Button type="link" size="small" danger icon={<Ic name="delete" />} title="Quitar de la presentación" onClick={() => cambiarColumnasPres(i, cs => cs.filter((x, k) => k !== c.__k))} />
+              </span>
+            )} />
+          </A.Table>
+          <div style={{ display: 'flex', gap: 8, marginTop: 8, alignItems: 'center' }}>
+            <A.Select showSearch style={{ width: 380 }} value={undefined} placeholder={'Agregar columna (' + libres.length + ' disponibles)'} disabled={!libres.length} optionFilterProp="label"
+              options={libres.map(c => ({ value: c.campo, label: (c.titulo || c.campo) + ' (' + c.campo + ')' + (c.visible === false ? ' · oculta' : '') }))}
+              onChange={campo => agregarColumnasPres(i, [campo])} />
+            <A.Button icon={<Ic name="plus" />} disabled={!visiblesLibres.length} onClick={() => agregarColumnasPres(i, visiblesLibres)}>Agregar las visibles que faltan ({visiblesLibres.length})</A.Button>
+          </div>
+        </A.Card>
+      );
+    }
+    function pestanaPresentaciones(f) {
+      const ps = f.presentaciones || [];
+      return (
+        <div>
+          <div style={{ display: 'flex', gap: 8, marginBottom: 12, alignItems: 'center' }}>
+            <A.Button icon={<Ic name="plus" />} disabled={!f.parametros.some(p => p.nombre) || !f.columnas.length} onClick={agregarPresentacion}>Nueva presentación</A.Button>
+            <A.Typography.Text type="secondary">Cuando un filtro trae uno de los valores indicados (p. ej. Ramo = 6), la grilla y el Excel muestran las columnas de esa presentación, en su orden y con sus títulos (un título vacío usa el de la pestaña Columnas). Con otros valores se muestran las columnas visibles. Se guarda con el botón Guardar.</A.Typography.Text>
+          </div>
+          {ps.length ? ps.map((p, i) => tarjetaPresentacion(f, p, i)) : <A.Empty description="Sin presentaciones: el reporte siempre muestra las columnas visibles de la pestaña Columnas." />}
+        </div>
+      );
+    }
     function controlPrueba(p) {
       const v = prueba.valores[p.nombre];
       const poner = x => setPrueba(s => Object.assign({}, s, { valores: Object.assign({}, s.valores, { [p.nombre]: x }) }));
@@ -767,11 +901,12 @@
               <A.Button key="save" type="primary" icon={<Ic name="save" />} loading={guardando} onClick={guardar}>Guardar</A.Button>
             ]}>
             {edicion && (
-              <A.Tabs activeKey={pestana} onChange={k => { setPestana(k); if (k === 'exportaciones') cargarExportaciones(); }}>
+              <A.Tabs activeKey={pestana} onChange={k => { setPestana(k); if (k === 'exportaciones') cargarExportaciones(); if (k === 'presentaciones') cargarOpcionesPresentaciones(edicion.fila); }}>
                 <A.Tabs.TabPane tab="General" key="general">{pestanaGeneral(edicion.fila)}</A.Tabs.TabPane>
                 <A.Tabs.TabPane tab="Consulta" key="consulta">{pestanaConsulta(edicion.fila)}</A.Tabs.TabPane>
                 <A.Tabs.TabPane tab={'Parámetros (' + edicion.fila.parametros.length + ')'} key="parametros">{pestanaParametros(edicion.fila)}</A.Tabs.TabPane>
                 <A.Tabs.TabPane tab={'Columnas (' + edicion.fila.columnas.length + ')'} key="columnas">{pestanaColumnas(edicion.fila)}</A.Tabs.TabPane>
+                <A.Tabs.TabPane tab={'Presentaciones (' + (edicion.fila.presentaciones || []).length + ')'} key="presentaciones">{pestanaPresentaciones(edicion.fila)}</A.Tabs.TabPane>
                 <A.Tabs.TabPane tab="Probar" key="probar">{pestanaProbar(edicion.fila)}</A.Tabs.TabPane>
                 <A.Tabs.TabPane tab="Exportaciones" key="exportaciones">{pestanaExportaciones()}</A.Tabs.TabPane>
               </A.Tabs>

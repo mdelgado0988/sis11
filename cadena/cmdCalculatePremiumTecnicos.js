@@ -9,6 +9,9 @@
   *@Created: 07/05/2026
   *@Input: {poliza:_pol,action:_action,extra:_pol.jChangeDto}
   *@Output: [{ code, limit, premium, dedutible, description }]
+  *@Changes: MSN-000300 (AXX-13174) - CAR (ramo 96): los meses de la tarifa (XMONTH) salen de la vigencia de la pestaña Riesgo
+  *          (menor fecha inicial y mayor fecha final de las coberturas, como la deja el disparador 74 al terminar la cotización),
+  *          no de la cabecera, que en la primera cotización todavía tiene la vigencia por defecto. Sin fechas en Riesgo, la cabecera.
 */
 
 const { poliza, action, extra } = context;
@@ -18,6 +21,7 @@ let oaUserData;
 let resultCoverages = [];
 let deduciblesConfig = []
 let tasasXMesConfig = []
+let mesesVigencia = null;
 const tablaTarifa = [{ lob: 96, name: "tarificacionSIS9RamoTecnico"  },
                     { lob: 71, name: "tarificacionSIS9VidaIndividual" },
                     { lob: 52, name: "tarificacionSIS9RiesgosVarios" }]
@@ -98,6 +102,11 @@ try {
           resultCoverage.dedutible = evalConfig(obj, tarifa.deducible);    
           resultCoverage.dedutible = n(resultCoverage.dedutible);   // a dos decimales
         }
+
+        // MSN-000275: deducible mínimo de la fila (columna deducibleMinimo, fórmula como las demás columnas).
+        // Si el deducible calculado (de la fila o de la configuración de deducibles) es menor que el mínimo, aplica el mínimo; 0 o vacío no cambia nada.
+        const deducibleMinimo = n(evalConfig(obj, tarifa.deducibleMinimo));
+        if (deducibleMinimo > 0 && n(resultCoverage.dedutible) < deducibleMinimo) resultCoverage.dedutible = deducibleMinimo;
         
         oaUserData[`DEDU${cov.code}`] = resultCoverage.dedutible;
 
@@ -192,7 +201,7 @@ function getQuotationObject(coverageCode) {
   obj.msumaaseg = n(obj.txtSA);
   obj.SUMA_CAR = n(obj.txtSA);
   obj.txtSA = n(obj.txtSA);
-  obj.XMONTH = getMonthsBetween(poliza.start, poliza.end);
+  obj.XMONTH = getMesesVigencia();
   obj.DEDUCIBLE = obj.DEDUCIBLE ?? "0";
 
   const configTasa =  tasasXMesConfig.find(x => obj.XMONTH >= n(x.Desde) && obj.XMONTH <= n(x.Hasta) && x.Uso == obj.cmbActividadEconomica);  
@@ -425,6 +434,42 @@ function evalConfig(obj, formula) {
 
 function vEqual(value) {
   return String(value || '').trim().toUpperCase()
+}
+
+// MSN-000300: meses de vigencia para la tarifa. En CAR, la vigencia de la pestaña Riesgo (getVigenciaRiesgo); si no
+// tiene fechas, o en otros productos, la de la cabecera. Se calcula una vez por cotización.
+function getMesesVigencia() {
+  if (mesesVigencia !== null) return mesesVigencia;
+  mesesVigencia = getMonthsBetween(poliza.start, poliza.end);
+  if (vEqual(poliza.lob) == "96" && vEqual(poliza.productCode) == "CAR") {
+    const vigenciaRiesgo = getVigenciaRiesgo();
+    if (vigenciaRiesgo) {
+      mesesVigencia = getMonthsBetween(vigenciaRiesgo.start, vigenciaRiesgo.end);
+      log(`Vigencia de la pestaña Riesgo: ${vigenciaRiesgo.start.toISOString()} - ${vigenciaRiesgo.end.toISOString()} = ${mesesVigencia} meses`);
+    }
+  }
+  return mesesVigencia;
+}
+
+// Menor fecha inicial y mayor fecha final de las coberturas de la póliza según la pestaña Riesgo (cada cobertura con su
+// fila o, si no la tiene, la de la cobertura 20: getCoverageValidity). Las mismas fechas con las que el disparador 74
+// actualiza la cabecera después de cotizar. null si ninguna cobertura tiene las dos fechas.
+function getVigenciaRiesgo() {
+  const fechas = (poliza.Coverages || [])
+    .map(cov => getCoverageValidity(cov.code))
+    .map(v => ({ start: fechaRiesgo(v && v.FINICIAL), end: fechaRiesgo(v && v.FFINAL) }))
+    .filter(x => x.start && x.end);
+  if (!fechas.length) return null;
+  const start = new Date(Math.min(...fechas.map(x => x.start.getTime())));
+  const end = new Date(Math.max(...fechas.map(x => x.end.getTime())));
+  return end.getTime() >= start.getTime() ? { start, end } : null;
+}
+
+function fechaRiesgo(value) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value || "").trim());
+  if (!m) return null;
+  const d = parseFechaUTCMedioDia(`${m[1]}-${m[2]}-${m[3]}`);
+  return isNaN(d.getTime()) ? null : d;
 }
 
 function getMonthsBetween(startDate, endDate) {

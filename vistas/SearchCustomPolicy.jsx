@@ -208,7 +208,7 @@
   const [products, setProducts] = useState([]);
   const [currencies, setCurrencies] = useState([]);
   const [selections, setSelections] = useState([]);
-  const [opts, setOpts] = useState({ group: [], holder: [], seller: [], holding: [] });
+  const [opts, setOpts] = useState({ group: [], holder: [], operator: [], seller: [], holding: [] });
   const [contactSearchBy, setContactSearchBy] = useState('name');
 
   const [restrVisible, setRestrVisible] = useState(false);
@@ -345,6 +345,7 @@
     if (has(v.policyType)) q.push("policyType='" + esc(v.policyType) + "'");
     if (v.groupPolicyId) q.push('groupPolicyId=' + parseInt(val(v.groupPolicyId), 10));
     if (v.holderId && parseInt(val(v.holderId), 10)) q.push('holderId=' + parseInt(val(v.holderId), 10));
+    if (v.operatedById && parseInt(val(v.operatedById), 10)) q.push("id IN (SELECT ins.lifePolicyId FROM Insured ins INNER JOIN RelationshipCatalog rel ON rel.id=ins.relationship WHERE ins.lifePolicyId IS NOT NULL AND ins.role=1 AND ins.contactId=" + parseInt(val(v.operatedById), 10) + " AND rel.name=N'Operado Por' AND rel.principalType=N'MAIN')");
     if (v.sellerId && parseInt(val(v.sellerId), 10)) q.push('sellerId=' + parseInt(val(v.sellerId), 10));
     if (v.holdingId) q.push('holderId in (select id from Contact where holdingId=' + parseInt(val(v.holdingId), 10) + ')');
     if (v.categories && v.categories.length > 0) v.categories.forEach((c) => q.push("id in (select LifePolicyId from PolicyTag where tag='" + esc(c) + "')"));
@@ -492,6 +493,21 @@
     const q = isNaN(text) ? nameExpr() + " like N'%" + esc(text) + "%'" : "cnp LIKE N'%" + esc(text) + "%'";
     exe('GetContacts', { filter: '(' + q + ')', size: 10 }).then((r) => {
       setOpt('seller', ((r && r.outData) || []).map((c) => ({ value: c.id, label: c.FullName })));
+    });
+  };
+  const searchOperator = (text) => {
+    const value = String(text || '').trim();
+    const numericId = /^\d+$/.test(value) ? Number(value) : 0;
+    if (value.length < 3 && !numericId) return;
+    const escaped = esc(value);
+    const idFilter = numericId > 0 ? ' OR [id]=' + numericId : '';
+    const nameFilter = "(([isPerson]=1 AND CONCAT_WS(' ', [name], [surname1]) LIKE N'" + escaped + "%') OR ([isPerson]=0 AND [surname2] LIKE N'" + escaped + "%'))";
+    const q = "(inactive=0) AND (" + nameFilter + " OR [cnp] LIKE N'%" + escaped + "%' OR [nif] LIKE N'%" + escaped + "%'" + idFilter + ")";
+    exe('GetContacts', { operation: 'GET', filter: q, size: 15 }).then((r) => {
+      setOpt('operator', ((r && r.outData) || []).map((c) => ({
+        value: c.id,
+        label: c.FullName || [c.name, c.surname1, c.surname2].filter(Boolean).join(' ') || ('#' + c.id)
+      })));
     });
   };
   const searchHolding = (text) => {
@@ -736,6 +752,11 @@
     '.msn19 .msn19-btn-sec{border-color:#8f9aa7 !important;}' +
     '.msn19 .ant-btn[disabled],.msn19-drawer .ant-btn[disabled]{border-color:#6f7b88 !important;opacity:1 !important;}' +
     '.msn19-drawer .ant-drawer-body{font-size:13px;}' +
+    '.msn19-drawer .ant-input,.msn19-drawer .ant-input-affix-wrapper,.msn19-drawer .ant-input-number,.msn19-drawer .ant-picker,.msn19-drawer .ant-select:not(.ant-select-customize-input) .ant-select-selector{border-color:#b8c4d1 !important;}' +
+    '.msn19-drawer .ant-input:hover,.msn19-drawer .ant-input-affix-wrapper:hover,.msn19-drawer .ant-input-number:hover,.msn19-drawer .ant-picker:hover,.msn19-drawer .ant-select:not(.ant-select-disabled):hover .ant-select-selector{border-color:#8da9c2 !important;}' +
+    '.msn19-drawer .ant-input:focus,.msn19-drawer .ant-input-affix-wrapper-focused,.msn19-drawer .ant-input-number-focused,.msn19-drawer .ant-input-number:focus-within,.msn19-drawer .ant-picker-focused,.msn19-drawer .ant-select-focused:not(.ant-select-customize-input) .ant-select-selector{border-color:#1677ff !important;box-shadow:0 0 0 2px rgba(22,119,255,.2) !important;}' +
+    '.msn19-drawer .ant-input:disabled,.msn19-drawer .ant-input-affix-wrapper-disabled,.msn19-drawer .ant-input-number-disabled,.msn19-drawer .ant-picker-disabled,.msn19-drawer .ant-select-disabled:not(.ant-select-customize-input) .ant-select-selector{border-color:#d9d9d9 !important;}' +
+    '.msn19-drawer .ant-input-affix-wrapper .ant-input,.msn19-drawer .ant-input-number-input{border:0 !important;box-shadow:none !important;}' +
     '.msn19-drawer .msn19-btn-sec{border-color:#8f9aa7 !important;}' +
     '.msn19-drawer .msn19-campo{margin-bottom:12px;width:100%;}' +
     '.msn19-drawer .msn19-rotulo{margin-bottom:4px;}' +
@@ -902,6 +923,7 @@
                   <Radio value="passport">{t('Passport')}</Radio>
                   <Radio value="nif">{t('NIF')}</Radio>
                 </Radio.Group>))}
+              {campo(t('Operado Por'), remote('operatedById', 'operator', searchOperator, t('Search operator...')))}
               {campo(t('Seller'), remote('sellerId', 'seller', searchSeller, t('Type to search contact...')))}
             </TabPane>
             <TabPane tab={t('Dates')} key="dates">
