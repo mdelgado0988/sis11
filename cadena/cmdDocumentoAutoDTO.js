@@ -15,6 +15,7 @@
   *          MSN-000231 - Recuadro «Asegurado» de la oferta y la póliza: Direccion, Telefono, Celular, Fax, Correo, Email, Pais, Provincia y Ciudad salen del asegurado principal (antes, del tomador), con la dirección completa (Barriada/Ubicación + Corregimiento, AXX-2418). Tenedor e Identificacion (firma) siguen siendo del tomador.
   *          MSN-000276 - Cuadro de coberturas de la oferta y la póliza: Incendio y/o Rayo y Robo o Hurto Total van inmediatamente después de Colisión. Un límite de texto que ya trae separador de miles (10,000.00) se imprime igual (antes salía 10.00,0.00).
   *          MSN-000293 - OperadoPor y OperadoPorIdentificacion: nombre y Céd/R.U.C del asegurado agregado con la relación «Operado Por» (vacíos si la póliza no lo tiene), para la línea bajo el Asegurado de la oferta y la póliza.
+  *          MSN-000313 - Corredor: la oferta y la póliza imprimen junto al nombre la licencia del corredor («Nº Lic. …», campo «Licencia de corredor» de su contacto). Sin corredor sigue «No Tiene», sin licencia.
 */
 
 const policyId = toValidNumber(context?.policyId);
@@ -133,8 +134,12 @@ resultado.insuredCiudad = getCatalogValue("RepoCityCatalog", `stateCode = '${esc
 resultado.insuredName = insured.FullName;
 
 //Datos del corredor
+//MSN-000313: «<nombre>  Nº Lic. <licencia>» cuando el contacto del corredor tiene cargada la licencia; sin corredor, «No Tiene» y nada de licencia.
 resultado.Corredor = getNombreCompleto(seller);
-resultado.Corredor = resultado.Corredor == "" ? "No Tiene" : resultado.Corredor;
+const licenciaCorredor = resultado.Corredor == "" ? "" : getLicenciaCorredor(seller);
+resultado.Corredor = resultado.Corredor == ""
+  ? "No Tiene"
+  : (licenciaCorredor ? `${resultado.Corredor}  Nº Lic. ${licenciaCorredor}` : resultado.Corredor);
 
 //Datos del cesionario
 resultado.Acreedor = getNombreCompleto(acreedor);
@@ -274,6 +279,21 @@ function getSeller() {
   }
   const data = Array.isArray(GetContacts.outData) ? GetContacts.outData[0] : null;
   return data || {};
+}
+
+//MSN-000313: campo «Licencia de corredor» (licenciaCorredor) de los formularios del contacto, sin el «Lic.»/«N°» que traiga adelante (el documento ya lo imprime).
+function getLicenciaCorredor(contact) {
+  const formularios = normalizeObject(contact?.jCustomForms) || {};
+  for (const nombre of Object.keys(formularios)) {
+    const campo = parseJsonArray(formularios[nombre]).find(x => x?.name === "licenciaCorredor");
+    if (!campo) continue;
+    const valor = Array.isArray(campo.userData) ? campo.userData.join(" ") : campo.userData;
+    return getTrimmedString(valor)
+      .replace(/^lic(?:encia)?\.?\s*/i, "")
+      .replace(/^(?:n\s*[°º]|nro\.?|no\.|n\.)\s*/i, "")
+      .trim();
+  }
+  return "";
 }
 
 function getAcreedor() {

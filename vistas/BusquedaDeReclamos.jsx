@@ -3,8 +3,12 @@
  * @author: Cesar Aguilar
  * @description Vista para consultar, filtrar, ordenar y exportar reclamos.
  * @purpose Facilitar la búsqueda de reclamos y el acceso a su resumen y entidades relacionadas.
- * @version 1.0.1
+ * @version 1.1.0
  * @created 2026-09-28
+ * @changes 1.1.0 (2026-12-03, MSN-000312, a pedido de Michael Delgado): columna «Saldo Reserva» con su composición
+ *   (cadena cmdClaimReserveBalance, mismo cálculo que «Datos de Valoración» de la vista 48), filtro «Reclamo Abierto»,
+ *   botón «Finalizar Reclamos» (import «Finalización Masiva de Reclamos», cadena cmdImportClaimMassiveFinalization) e
+ *   historial de finalizaciones con el detalle de cada reclamo.
  */
 () => {
   const Form = A.Form;
@@ -21,6 +25,10 @@
   const Alert = A.Alert;
   const Tooltip = A.Tooltip;
   const message = A.message;
+  const Modal = A.Modal;
+  const Popover = A.Popover;
+  const Descriptions = A.Descriptions;
+  const Tag = A.Tag;
   const RangePicker = DatePicker.RangePicker;
 
   const SearchOutlinedIcon = () => (
@@ -43,6 +51,16 @@
   const EXPORT_PAGE_SIZE = 50;
   const EMPTY_VALUE = '';
   const MAX_FILTER_LENGTH = 200;
+  const BALANCE_CHAIN = 'cmdClaimReserveBalance';
+  const BALANCE_CHUNK = 500;
+  const FINALIZE_CHAIN = 'cmdImportClaimMassiveFinalization';
+  const FINALIZE_IMPORT_NAME = 'Finalización Masiva de Reclamos';
+  const FINALIZE_IMPORT_CATEGORY = 'FinalizacionReclamos';
+  const FINAL_STAGE_CODES = ['7', 'F'];
+  const FINALIZE_MAX_CLAIMS = 500;
+  const FINALIZE_POLL_MS = 3000;
+  const FINALIZE_POLL_LIMIT = 100;
+  const HISTORY_PAGE_SIZE = 10;
   const [form] = Form.useForm();
   const [rows, setRows] = React.useState([]);
   const [loading, setLoading] = React.useState(false);
@@ -66,6 +84,17 @@
   const [lobOptions, setLobOptions] = React.useState([]);
   const [productCatalog, setProductCatalog] = React.useState([]);
   const [stageOptions, setStageOptions] = React.useState([]);
+  const [balances, setBalances] = React.useState({});
+  const [balancesLoading, setBalancesLoading] = React.useState(false);
+  const [balancesError, setBalancesError] = React.useState('');
+  const [selectedClaims, setSelectedClaims] = React.useState({});
+  const [finalizeAccess, setFinalizeAccess] = React.useState({ loaded: false, allowed: false, msg: '' });
+  const [finalizing, setFinalizing] = React.useState(false);
+  const [finalizeProgress, setFinalizeProgress] = React.useState(null);
+  const [historyOpen, setHistoryOpen] = React.useState(false);
+  const [history, setHistory] = React.useState({ rows: [], total: 0, current: 1, pageSize: HISTORY_PAGE_SIZE, loading: false, error: '' });
+  const [detail, setDetail] = React.useState({ open: false, loading: false, error: '', batch: null, rows: [], fresh: false });
+  const [detailFilter, setDetailFilter] = React.useState('ALL');
 
   const listRequestRef = React.useRef(0);
   const mountedRef = React.useRef(true);
@@ -76,6 +105,13 @@
   const productRequestRef = React.useRef(0);
   const searchTimersRef = React.useRef({ claimant: null, insured: null, policy: null });
   const xlsxLibraryPromiseRef = React.useRef(null);
+  const balanceRequestRef = React.useRef(0);
+  const finalizeBusyRef = React.useRef(false);
+  const historyRequestRef = React.useRef(0);
+  const detailRequestRef = React.useRef(0);
+  const pollTimerRef = React.useRef(null);
+  const listStateRef = React.useRef({ current: 1, pageSize: PAGE_SIZE, filters: {} });
+  const historyStateRef = React.useRef({ open: false, current: 1, pageSize: HISTORY_PAGE_SIZE });
 
   const firstValue = (value) => Array.isArray(value) ? value[0] : value;
 
@@ -180,6 +216,10 @@
     if (id !== null) conditions.push('id = ' + id);
     addText('code', values.code);
     addText('stageCode', values.stageCode);
+    /* Reclamo Abierto: Sí = etapa distinta de Finalizado (7 FINALIZADO y F Finalizado) o sin etapa; No = sólo Finalizado. */
+    const openClaim = cleanString(values.openClaim);
+    if (openClaim === 'S') conditions.push("(stageCode is null or stageCode not in ('7', 'F'))");
+    else if (openClaim === 'N') conditions.push("stageCode in ('7', 'F')");
     if (created) {
       conditions.push("created >= '" + created.from + "'");
       conditions.push("created <= '" + created.to + "'");
@@ -577,6 +617,136 @@
     );
   };
 
+  /* MSN-000312: saldo de reserva por reclamo (cadena cmdClaimReserveBalance, cálculo de «Datos de Valoración» de la vista 48). */
+  const claimIdOf = (record) => validRelatedId(getValue(record, ['id', 'Id']));
+
+  const stageCodeOf = (record) => cleanString(getValue(record, ['stageCode', 'Stage.code'])).toUpperCase();
+
+  const isFinalStage = (code) => FINAL_STAGE_CODES.indexOf(String(code || '').trim().toUpperCase()) >= 0;
+
+  const chainOutput = (result, fallback) => {
+    const output = result && result.ok !== false ? result.outData : null;
+    if (!output || output.ok !== true) {
+      throw new Error((output && output.msg) || (result && result.msg) || fallback);
+    }
+    return output;
+  };
+
+  const balanceRequest = (ids) => {
+    const chunks = [];
+    for (let index = 0; index < ids.length; index += BALANCE_CHUNK) chunks.push(ids.slice(index, index + BALANCE_CHUNK));
+    return Promise.all(chunks.map((chunk) => exe('ExeChain', {
+      chain: BALANCE_CHAIN,
+      context: JSON.stringify({ claimIds: chunk })
+    }).then((result) => {
+      const output = chainOutput(result, 'No se pudo calcular el saldo de reserva.');
+      if (!Array.isArray(output.data)) throw new Error('La respuesta del saldo de reserva no es válida.');
+      return output.data;
+    }))).then((parts) => {
+      const map = {};
+      parts.forEach((data) => data.forEach((row) => {
+        const id = row ? validRelatedId(row.claimId) : null;
+        if (id !== null) map[id] = row;
+      }));
+      return map;
+    });
+  };
+
+  const loadBalances = (records) => {
+    const requestId = balanceRequestRef.current + 1;
+    balanceRequestRef.current = requestId;
+    const ids = (records || []).map(claimIdOf).filter((id) => id !== null);
+    setBalancesError('');
+    if (!ids.length) {
+      setBalances({});
+      setBalancesLoading(false);
+      return Promise.resolve();
+    }
+    setBalancesLoading(true);
+    return balanceRequest(ids).then((map) => {
+      if (mountedRef.current && requestId === balanceRequestRef.current) setBalances(map);
+    }).catch((balanceError) => {
+      if (!mountedRef.current || requestId !== balanceRequestRef.current) return;
+      setBalances({});
+      setBalancesError(balanceError && balanceError.message ? balanceError.message : 'No se pudo calcular el saldo de reserva.');
+    }).then(() => {
+      if (mountedRef.current && requestId === balanceRequestRef.current) setBalancesLoading(false);
+    });
+  };
+
+  const formatCurrencyAmount = (value, currency) => {
+    const amount = Number(value);
+    if (value === null || value === undefined || value === '' || !isFinite(amount)) return EMPTY_VALUE;
+    const code = /^[A-Z]{3}$/.test(String(currency || '')) ? String(currency) : 'USD';
+    const rounded = Math.abs(amount) < 0.005 ? 0 : amount;
+    try {
+      return rounded.toLocaleString('en-US', { style: 'currency', currency: code, minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    } catch (formatError) {
+      return code + ' ' + rounded.toFixed(2);
+    }
+  };
+
+  const renderBalance = (record) => {
+    const id = claimIdOf(record);
+    const balance = id === null ? null : balances[id];
+    if (!balance) {
+      return (
+        <Tooltip title={balancesError || ''}>
+          <span className="busqueda-reclamos-cell busqueda-reclamos-balance-empty">
+            {balancesLoading ? '...' : (balancesError ? 'No disponible' : EMPTY_VALUE)}
+          </span>
+        </Tooltip>
+      );
+    }
+    const money = (value) => formatCurrencyAmount(value, balance.moneda);
+    const amount = Number(balance.saldo);
+    const tone = !isFinite(amount) || Math.abs(amount) < 0.005 ? 'zero' : (amount > 0 ? 'positive' : 'negative');
+    const deductible = Number(balance.deducible) || 0;
+    const content = (
+      <div className="busqueda-reclamos-balance-detail">
+        <div className="busqueda-reclamos-balance-section">Reservas</div>
+        <Descriptions bordered size="small" column={1}>
+          <Descriptions.Item label="Reserva para pagos (IN)">{money(balance.reservaPagos)}</Descriptions.Item>
+          <Descriptions.Item label="Reserva para gastos (EX)">{money(balance.reservaGastos)}</Descriptions.Item>
+          <Descriptions.Item label="Total reservado"><strong>{money(balance.reservaTotal)}</strong></Descriptions.Item>
+        </Descriptions>
+        <div className="busqueda-reclamos-balance-section">Pagos y gastos</div>
+        <Descriptions bordered size="small" column={1}>
+          <Descriptions.Item label="Pagado + deducible">{money(balance.pagoBruto)}</Descriptions.Item>
+          <Descriptions.Item label="Menos deducible">{money(deductible ? -deductible : 0)}</Descriptions.Item>
+          <Descriptions.Item label="Pagos (pago real)"><strong>{money(balance.pagos)}</strong></Descriptions.Item>
+          <Descriptions.Item label="Gastos"><strong>{money(balance.gastos)}</strong></Descriptions.Item>
+          <Descriptions.Item label="Recuperaciones">{money(balance.recuperaciones)}</Descriptions.Item>
+        </Descriptions>
+        <div className="busqueda-reclamos-balance-section">Saldo</div>
+        <Descriptions bordered size="small" column={1}>
+          <Descriptions.Item label="Saldo de pagos (IN)">{money(balance.saldoPagos)}</Descriptions.Item>
+          <Descriptions.Item label="Saldo de gastos (EX)">{money(balance.saldoGastos)}</Descriptions.Item>
+          <Descriptions.Item label="Saldo de reserva"><strong>{money(balance.saldo)}</strong></Descriptions.Item>
+        </Descriptions>
+        <div className="busqueda-reclamos-balance-note">
+          Saldo = Total reservado - Pagos - Gastos. Las recuperaciones se muestran y no se restan, como en el resumen del reclamo.
+        </div>
+      </div>
+    );
+    return (
+      <Popover
+        title={'Composición del saldo ' + displayValue(balance.code || getValue(record, ['code', 'Code']) || id)}
+        trigger="click"
+        placement="left"
+        content={content}
+      >
+        <button
+          type="button"
+          className={'busqueda-reclamos-balance-link busqueda-reclamos-amount-' + tone}
+          title="Ver la composición del saldo"
+        >
+          {money(balance.saldo)}
+        </button>
+      </Popover>
+    );
+  };
+
   const serverSortProps = (orderBy) => ({
     sorter: true,
     serverOrderBy: orderBy,
@@ -608,7 +778,12 @@
     } },
     { title: t('Line of business'), width: 16, value: (record) => lineOfBusinessName(getValue(record, claimPaths.branch)) },
     { title: t('Product'), width: 20, value: (record) => getValue(record, claimPaths.product) },
-    { title: t('Stage'), width: 20, value: (record) => getValue(record, claimPaths.stage) }
+    { title: t('Stage'), width: 20, value: (record) => getValue(record, claimPaths.stage) },
+    { title: 'Saldo Reserva', width: 18, value: (record, balanceMap) => {
+      const id = claimIdOf(record);
+      const balance = id !== null && balanceMap ? balanceMap[id] : null;
+      return balance && isFinite(Number(balance.saldo)) ? Number(balance.saldo) : null;
+    } }
   ];
 
   const isUsableXlsxExportLibrary = (xlsxLibrary) => Boolean(xlsxLibrary
@@ -710,17 +885,21 @@
             allRows.push.apply(allRows, normalizeClaimResponse(result).data);
           });
           assertCompleteExportRows(allRows, firstPage.total);
-          return ensureXlsxLibrary().then((xlsxLibrary) => ({ rows: allRows, xlsxLibrary: xlsxLibrary }));
+          const exportIds = allRows.map(claimIdOf).filter((id) => id !== null);
+          return Promise.all([ensureXlsxLibrary(), balanceRequest(exportIds)])
+            .then((loaded) => ({ rows: allRows, xlsxLibrary: loaded[0], balances: loaded[1] }));
         });
       })
       .then((exportData) => {
         if (!exportData) return;
         const headers = exportColumns.map((column) => column.title);
-        const exportRows = exportData.rows.map((record) => exportColumns.map((column) => exportCell(column.value(record))));
+        const exportRows = exportData.rows.map((record) => exportColumns.map((column) => exportCell(column.value(record, exportData.balances))));
         const worksheet = exportData.xlsxLibrary.utils.aoa_to_sheet([headers].concat(exportRows));
         exportRows.forEach((row, index) => {
           const amountCell = worksheet['I' + (index + 2)];
           if (amountCell && typeof row[8] === 'number') amountCell.z = '#,##0.00';
+          const balanceCell = worksheet['M' + (index + 2)];
+          if (balanceCell && typeof row[12] === 'number') balanceCell.z = '#,##0.00';
         });
         worksheet['!cols'] = exportColumns.map((column) => ({ wch: column.width }));
         worksheet['!autofilter'] = { ref: worksheet['!ref'] || 'A1:M1' };
@@ -847,6 +1026,13 @@
       render: (_, record) => renderStatus(getValue(record, claimPaths.stage))
     },
     {
+      title: 'Saldo Reserva',
+      key: 'reserveBalance',
+      width: '8%',
+      align: 'right',
+      render: (_, record) => renderBalance(record)
+    },
+    {
       title: t('Summary'),
       key: 'summary',
       width: '6%',
@@ -899,12 +1085,30 @@
           pageSize: Number(pageSize || PAGE_SIZE),
           total: normalized.total
         });
+        listStateRef.current = { current: Number(current || 1), pageSize: Number(pageSize || PAGE_SIZE), filters: activeFilters || {} };
+        setSelectedClaims((previous) => {
+          const keys = Object.keys(previous);
+          if (!keys.length) return previous;
+          const next = {};
+          keys.forEach((key) => { next[key] = previous[key]; });
+          normalized.data.forEach((record) => {
+            const id = claimIdOf(record);
+            if (id !== null && next[String(id)]) {
+              next[String(id)] = Object.assign({}, next[String(id)], { stageCode: stageCodeOf(record) });
+            }
+          });
+          return next;
+        });
+        loadBalances(normalized.data);
       })
       .catch((requestError) => {
         if (!mountedRef.current || requestId !== listRequestRef.current) return;
         const requestMessage = requestError && requestError.message
           ? requestError.message : t('Claims could not be queried.');
         setRows([]);
+        balanceRequestRef.current += 1;
+        setBalances({});
+        setBalancesLoading(false);
         setPagination({ current: Number(current || 1), pageSize: Number(pageSize || PAGE_SIZE), total: 0 });
         setError(requestMessage);
         message.error(requestMessage);
@@ -927,6 +1131,7 @@
       return;
     }
     setFilters(values);
+    setSelectedClaims({});
     setFilterDrawerOpen(false);
     loadClaims(1, pagination.pageSize || PAGE_SIZE, values);
   };
@@ -935,6 +1140,7 @@
     if (exporting) return;
     form.resetFields();
     setFilters({});
+    setSelectedClaims({});
     setError('');
     loadClaims(1, PAGE_SIZE, {});
   };
@@ -965,6 +1171,408 @@
     }
     loadClaims(nextPagination.current || 1, nextPagination.pageSize || PAGE_SIZE, filters);
   };
+
+  /* MSN-000312: finalización masiva por importación (import «Finalización Masiva de Reclamos», cadena cmdImportClaimMassiveFinalization). */
+  const loadFinalizeAccess = () => exe('ExeChain', {
+    chain: FINALIZE_CHAIN,
+    context: JSON.stringify({ accion: 'autorizacion' })
+  }).then((result) => {
+    const output = chainOutput(result, 'No se pudo verificar la autorización para finalizar reclamos.');
+    if (!mountedRef.current) return;
+    const groups = Array.isArray(output.gruposHabilitados) ? output.gruposHabilitados : [];
+    setFinalizeAccess({
+      loaded: true,
+      allowed: output.autorizado === true,
+      msg: output.autorizado === true ? '' : 'Su usuario no está autorizado para finalizar reclamos'
+        + (groups.length ? ' (grupos habilitados: ' + groups.join(', ') + ').' : '.')
+    });
+  }).catch((accessError) => {
+    if (!mountedRef.current) return;
+    setFinalizeAccess({
+      loaded: true,
+      allowed: false,
+      msg: accessError && accessError.message ? accessError.message : 'No se pudo verificar la autorización para finalizar reclamos.'
+    });
+  });
+
+  const finalizeImportConfigId = () => exe('RepoImportConfig', {
+    operation: 'GET',
+    filter: "category = '" + FINALIZE_IMPORT_CATEGORY + "'"
+  }).then((result) => {
+    if (!result || result.ok === false) {
+      throw new Error(result && result.msg ? result.msg : 'No se pudo leer el import de finalización de reclamos.');
+    }
+    const config = responseRows(result).find((row) => row && cleanString(row.name) === FINALIZE_IMPORT_NAME);
+    const id = config ? validRelatedId(config.id) : null;
+    if (id === null) throw new Error('No existe el import «' + FINALIZE_IMPORT_NAME + '».');
+    return id;
+  });
+
+  const batchStatusLabel = (batch) => {
+    const status = cleanString(batch && batch.status).toUpperCase();
+    if (status === 'FINISHED') return 'Terminado';
+    if (status === 'ERROR' || status === 'FAILED') return 'Con error';
+    if (!batch || !batch.launched) return 'Sin lanzar';
+    return 'En proceso';
+  };
+
+  const readBatch = (batchId, configId) => exe('RepoBatch', {
+    operation: 'GET',
+    filter: 'id = ' + batchId + ' and importConfigId = ' + configId,
+    page: 0,
+    size: 1
+  }).then((result) => {
+    const found = responseRows(result);
+    if (!result || result.ok === false || found.length !== 1 || Number(found[0].id) !== batchId) {
+      throw new Error(result && result.msg && result.ok === false ? result.msg : 'No se encontró el proceso ' + batchId + '.');
+    }
+    return found[0];
+  });
+
+  const readBatchDetail = (batch) => exe('LoadEntity', {
+    entity: 'Batch',
+    fields: 'jData',
+    filter: 'id = ' + Number(batch.id) + ' and importConfigId = ' + Number(batch.importConfigId),
+    noTracking: true
+  }).then((result) => {
+    if (!result || result.ok === false || !result.outData) {
+      throw new Error(result && result.msg ? result.msg : 'No se pudo leer el detalle del proceso.');
+    }
+    const entity = Array.isArray(result.outData) ? result.outData[0] : result.outData;
+    let data = null;
+    try {
+      data = entity && typeof entity.jData === 'string' ? JSON.parse(entity.jData) : (entity ? entity.jData : null);
+    } catch (parseError) {
+      data = null;
+    }
+    if (!Array.isArray(data)) throw new Error('El detalle del proceso no tiene el formato esperado.');
+    return data.map((row, index) => {
+      const cells = Array.isArray(row) ? row : [];
+      const processed = cells.length >= 4 && typeof cells[2] === 'boolean';
+      const ok = processed && cells[2] === true;
+      const text = processed ? cleanString(cells[3] === null || cells[3] === undefined ? '' : String(cells[3])) : '';
+      return {
+        key: String(index),
+        line: index + 1,
+        claimId: validRelatedId(cells[0]),
+        code: cleanString(cells[1]) || cleanString(cells[0]),
+        status: processed ? (ok ? 'FINALIZADO' : 'NO_FINALIZADO') : 'PENDIENTE',
+        message: processed
+          ? (ok ? 'Reclamo finalizado correctamente.' : (text.replace(/^Reclamo [^:]*:\s*/, '') || 'No se pudo finalizar el reclamo.'))
+          : 'Pendiente de procesar.'
+      };
+    });
+  });
+
+  const stopFinalizePolling = () => {
+    if (pollTimerRef.current) {
+      window.clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+  };
+
+  const waitForBatch = (batchId, configId) => new Promise((resolve, reject) => {
+    let attempts = 0;
+    const tick = () => {
+      pollTimerRef.current = null;
+      if (!mountedRef.current) {
+        reject(new Error('La vista se cerró antes de terminar el proceso ' + batchId + '.'));
+        return;
+      }
+      attempts += 1;
+      exe('SetBatchResults', { batchId: batchId })
+        .then(() => readBatch(batchId, configId))
+        .then((batch) => {
+          if (!mountedRef.current) {
+            reject(new Error('La vista se cerró antes de terminar el proceso ' + batchId + '.'));
+            return;
+          }
+          const records = Number(batch.records) || 0;
+          const success = Number(batch.success) || 0;
+          const failed = Number(batch.error) || 0;
+          setFinalizeProgress({ batchId: batchId, records: records, success: success, error: failed });
+          if (cleanString(batch.status).toUpperCase() === 'FINISHED' && success + failed >= records) {
+            resolve(batch);
+            return;
+          }
+          if (attempts >= FINALIZE_POLL_LIMIT) {
+            reject(new Error('El proceso ' + batchId + ' sigue en ejecución.'));
+            return;
+          }
+          pollTimerRef.current = window.setTimeout(tick, FINALIZE_POLL_MS);
+        })
+        .catch(reject);
+    };
+    pollTimerRef.current = window.setTimeout(tick, 1500);
+  });
+
+  const batchName = (count) => {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+      timeZone: 'America/Managua'
+    }).format(new Date());
+    return 'Finalización de ' + count + ' reclamo(s) ' + parts.replace(',', '');
+  };
+
+  const loadHistory = (current, requestedPageSize) => {
+    const requestId = historyRequestRef.current + 1;
+    historyRequestRef.current = requestId;
+    const page = Math.max(1, Number(current || 1));
+    const pageSize = Math.max(1, Number(requestedPageSize || historyStateRef.current.pageSize || HISTORY_PAGE_SIZE));
+    historyStateRef.current = { open: true, current: page, pageSize: pageSize };
+    setHistory((previous) => Object.assign({}, previous, { loading: true, error: '', current: page, pageSize: pageSize }));
+    return finalizeImportConfigId().then((configId) => exe('RepoBatch', {
+      operation: 'GET',
+      filter: 'importConfigId = ' + configId,
+      page: page - 1,
+      size: pageSize
+    }).then((result) => {
+      if (!result || result.ok === false) {
+        throw new Error(result && result.msg ? result.msg : 'No se pudo consultar el historial de finalizaciones.');
+      }
+      const found = responseRows(result).filter((row) => row && Number(row.importConfigId) === configId);
+      const totalCandidates = [result.total, result.totalCount, result.count, result.recordsTotal, result.outDataCount];
+      const totalValue = totalCandidates.find((value) => value !== null && value !== undefined
+        && value !== '' && isFinite(Number(value)));
+      const total = Number(totalValue);
+      if (!mountedRef.current || requestId !== historyRequestRef.current) return;
+      setHistory({ rows: found, total: isFinite(total) ? total : found.length, current: page, pageSize: pageSize, loading: false, error: '' });
+    })).catch((historyError) => {
+      if (!mountedRef.current || requestId !== historyRequestRef.current) return;
+      setHistory((previous) => Object.assign({}, previous, {
+        rows: [],
+        loading: false,
+        error: historyError && historyError.message ? historyError.message : 'No se pudo consultar el historial de finalizaciones.'
+      }));
+    });
+  };
+
+  const openHistory = () => {
+    setHistoryOpen(true);
+    loadHistory(1);
+  };
+
+  const closeHistory = () => {
+    historyRequestRef.current += 1;
+    historyStateRef.current = { open: false, current: 1, pageSize: HISTORY_PAGE_SIZE };
+    setHistoryOpen(false);
+  };
+
+  const openBatchDetail = (batch) => {
+    const requestId = detailRequestRef.current + 1;
+    detailRequestRef.current = requestId;
+    setDetailFilter('ALL');
+    setDetail({ open: true, loading: true, error: '', batch: batch, rows: [], fresh: false });
+    const batchId = Number(batch.id);
+    const configId = Number(batch.importConfigId);
+    exe('SetBatchResults', { batchId: batchId })
+      .then(() => readBatch(batchId, configId))
+      .then((current) => readBatchDetail(current).then((detailRows) => ({ batch: current, rows: detailRows })))
+      .then((loaded) => {
+        if (!mountedRef.current || requestId !== detailRequestRef.current) return;
+        setDetail({ open: true, loading: false, error: '', batch: loaded.batch, rows: loaded.rows, fresh: false });
+      })
+      .catch((detailError) => {
+        if (!mountedRef.current || requestId !== detailRequestRef.current) return;
+        setDetail({
+          open: true,
+          loading: false,
+          error: detailError && detailError.message ? detailError.message : 'No se pudo leer el detalle del proceso.',
+          batch: batch,
+          rows: [],
+          fresh: false
+        });
+      });
+  };
+
+  const closeBatchDetail = () => {
+    detailRequestRef.current += 1;
+    setDetail({ open: false, loading: false, error: '', batch: null, rows: [], fresh: false });
+  };
+
+  const runFinalization = (claims) => {
+    if (finalizeBusyRef.current) return Promise.resolve();
+    finalizeBusyRef.current = true;
+    setFinalizing(true);
+    setFinalizeProgress({ batchId: null, records: claims.length, success: 0, error: 0 });
+    const batchRows = claims.map((claim) => [String(claim.id), claim.code || String(claim.id)]);
+    let configId = null;
+    let batchId = null;
+    return finalizeImportConfigId().then((id) => {
+      configId = id;
+      return exe('RepoBatch', {
+        operation: 'ADD',
+        entity: {
+          importConfigId: configId,
+          name: batchName(batchRows.length),
+          processingType: 0,
+          records: batchRows.length,
+          jData: JSON.stringify(batchRows)
+        }
+      });
+    }).then((result) => {
+      const created = result && result.ok === true
+        ? (Array.isArray(result.outData) ? result.outData[0] : result.outData)
+        : null;
+      const id = created ? validRelatedId(created.id) : null;
+      if (id === null) throw new Error(result && result.msg ? result.msg : 'No se pudo crear el proceso de finalización.');
+      batchId = id;
+      setFinalizeProgress({ batchId: batchId, records: batchRows.length, success: 0, error: 0 });
+      return exe('DoBatch', { batchId: batchId });
+    }).then((result) => {
+      if (!result || result.ok !== true) {
+        throw new Error(result && result.msg ? result.msg : 'No se pudo lanzar el proceso de finalización.');
+      }
+      return waitForBatch(batchId, configId);
+    }).then((batch) => readBatchDetail(batch).then((detailRows) => ({ batch: batch, rows: detailRows })))
+      .then((outcome) => {
+        if (!mountedRef.current) return;
+        setSelectedClaims({});
+        setDetail({ open: true, loading: false, error: '', batch: outcome.batch, rows: outcome.rows, fresh: true });
+        const listState = listStateRef.current;
+        loadClaims(listState.current, listState.pageSize, listState.filters);
+        if (historyStateRef.current.open) loadHistory(historyStateRef.current.current);
+      })
+      .catch((finalizeError) => {
+        if (!mountedRef.current) return;
+        const text = finalizeError && finalizeError.message ? finalizeError.message : 'No se pudo completar la finalización.';
+        Modal.error({
+          title: 'Finalizar Reclamos',
+          content: batchId
+            ? text + ' El proceso ' + batchId + ' quedó registrado: consulte su resultado en el historial de finalizaciones.'
+            : text
+        });
+        if (batchId) {
+          const listState = listStateRef.current;
+          loadClaims(listState.current, listState.pageSize, listState.filters);
+        }
+      })
+      .then(() => {
+        finalizeBusyRef.current = false;
+        if (mountedRef.current) {
+          setFinalizing(false);
+          setFinalizeProgress(null);
+        }
+      });
+  };
+
+  const selectedList = Object.keys(selectedClaims).map((key) => selectedClaims[key]).filter(Boolean);
+  const selectionHasFinal = selectedList.some((claim) => isFinalStage(claim.stageCode));
+
+  const finalizeBlockReason = () => {
+    if (!finalizeAccess.loaded) return 'Verificando la autorización para finalizar reclamos...';
+    if (!finalizeAccess.allowed) return finalizeAccess.msg;
+    if (finalizing) return 'Hay una finalización en curso.';
+    if (!selectedList.length) return 'Seleccione uno o varios reclamos no finalizados.';
+    if (selectionHasFinal) return 'La selección incluye reclamos ya finalizados: quítelos para continuar.';
+    if (selectedList.length > FINALIZE_MAX_CLAIMS) return 'Se pueden finalizar hasta ' + FINALIZE_MAX_CLAIMS + ' reclamos por proceso.';
+    return '';
+  };
+
+  const finalizeDisabledReason = finalizeBlockReason();
+
+  const confirmFinalization = () => {
+    const claims = selectedList.filter((claim) => claim && claim.id);
+    const reason = finalizeBlockReason();
+    if (reason || loading || exporting || !claims.length) {
+      if (reason) message.warning(reason);
+      return;
+    }
+    Modal.confirm({
+      title: 'Finalizar Reclamos',
+      okText: 'Finalizar',
+      cancelText: 'Cancelar',
+      content: (
+        <div className="busqueda-reclamos-finalize-confirm">
+          <p>Se finalizarán {claims.length} reclamo(s) mediante el import «{FINALIZE_IMPORT_NAME}».</p>
+          <p>Cada reclamo se valida antes de pasar a Finalizado: que no esté finalizado, que no tenga pagos o gastos aplicados pendientes de solicitud de cheque, ni órdenes de compra pendientes, ni saldo de reserva pendiente, y que su etapa permita el cierre.</p>
+          <p>Los reclamos que no cumplan quedan sin cambios y el motivo se muestra en el resultado.</p>
+        </div>
+      ),
+      onOk: () => {
+        runFinalization(claims);
+      }
+    });
+  };
+
+  const rowSelection = {
+    selectedRowKeys: Object.keys(selectedClaims),
+    preserveSelectedRowKeys: true,
+    getCheckboxProps: (record) => ({ disabled: finalizing || claimIdOf(record) === null }),
+    onChange: (keys, selectedRecords) => {
+      setSelectedClaims((previous) => {
+        const byKey = {};
+        (selectedRecords || []).forEach((record) => {
+          const id = record ? claimIdOf(record) : null;
+          if (id !== null) byKey[String(id)] = record;
+        });
+        const next = {};
+        (keys || []).forEach((key) => {
+          const record = byKey[String(key)];
+          if (record) {
+            next[String(key)] = {
+              id: claimIdOf(record),
+              code: cleanString(getValue(record, ['code', 'Code'])),
+              stageCode: stageCodeOf(record)
+            };
+          } else if (previous[String(key)]) {
+            next[String(key)] = previous[String(key)];
+          }
+        });
+        return next;
+      });
+    }
+  };
+
+  const detailColumns = [
+    { title: 'Fila', dataIndex: 'line', key: 'line', width: 60, align: 'center' },
+    {
+      title: 'Reclamo',
+      key: 'code',
+      width: 170,
+      render: (_, row) => renderNavigationLink(row.code, row.claimId, 'claim-summary')
+    },
+    {
+      title: 'Resultado',
+      key: 'status',
+      width: 130,
+      align: 'center',
+      render: (_, row) => row.status === 'FINALIZADO'
+        ? <Tag color="green">Finalizado</Tag>
+        : (row.status === 'NO_FINALIZADO' ? <Tag color="red">No finalizado</Tag> : <Tag>Pendiente</Tag>)
+    },
+    {
+      title: 'Motivo / mensaje',
+      dataIndex: 'message',
+      key: 'message',
+      render: (value) => <span className="busqueda-reclamos-detail-message">{value}</span>
+    }
+  ];
+
+  const filteredDetailRows = detail.rows.filter((row) => detailFilter === 'ALL' || row.status === detailFilter);
+
+  const historyColumns = [
+    { title: 'Fecha', key: 'created', width: 190, render: (_, batch) => formatDateTime(batch.created) },
+    { title: 'Usuario', key: 'user', render: (_, batch) => displayValue(batch.user) },
+    { title: 'Cantidad de Registros', key: 'records', width: 110, align: 'right', render: (_, batch) => displayValue(batch.records) },
+    { title: 'Finalizados', key: 'success', width: 100, align: 'right', render: (_, batch) => displayValue(batch.success) },
+    { title: 'No Finalizados', key: 'error', width: 110, align: 'right', render: (_, batch) => displayValue(batch.error) },
+    { title: 'Estado', key: 'status', width: 100, align: 'center', render: (_, batch) => batchStatusLabel(batch) },
+    {
+      title: 'Detalle',
+      key: 'detail',
+      width: 100,
+      align: 'center',
+      render: (_, batch) => (
+        <Button size="small" onClick={() => openBatchDetail(batch)}>Ver detalle</Button>
+      )
+    }
+  ];
 
   React.useEffect(() => {
     mountedRef.current = true;
@@ -1116,6 +1724,23 @@
         display: inline-flex;
         align-items: center;
         justify-content: center;
+      }
+
+      /* Checkbox standard: visible borders consistent with the other views. */
+      .busqueda-reclamos-grid .ant-checkbox-inner {
+        border: 1px solid #6b7c93 !important;
+        border-radius: 3px;
+      }
+
+      .busqueda-reclamos-grid .ant-checkbox:hover .ant-checkbox-inner,
+      .busqueda-reclamos-grid .ant-checkbox-wrapper:hover .ant-checkbox-inner {
+        border-color: #1677ff !important;
+      }
+
+      .busqueda-reclamos-grid .ant-checkbox-checked .ant-checkbox-inner,
+      .busqueda-reclamos-grid .ant-checkbox-indeterminate .ant-checkbox-inner {
+        background: #1677ff !important;
+        border-color: #1677ff !important;
       }
 
       .busqueda-reclamos-download.ant-btn {
@@ -1279,6 +1904,63 @@
         margin: 8px 0 0 !important;
       }
 
+      .busqueda-reclamos-history-grid {
+        border: 1px solid #cbd1d8;
+        border-radius: 6px;
+        overflow: hidden;
+      }
+
+      .busqueda-reclamos-history-grid .ant-table {
+        color: #333;
+        font-size: 12px;
+      }
+
+      .busqueda-reclamos-history-grid .ant-table-thead > tr > th {
+        padding: 6px 8px !important;
+        background: #bfbfbf !important;
+        color: #262626;
+        border-bottom: 1px solid #aeb7c2 !important;
+        border-right: 1px solid #d0d6dd !important;
+        font-weight: 700;
+        white-space: nowrap;
+      }
+
+      .busqueda-reclamos-history-grid .ant-table-thead > tr > th:last-child {
+        border-right: 0 !important;
+      }
+
+      .busqueda-reclamos-history-grid .ant-table-tbody > tr > td {
+        padding: 6px 8px !important;
+        border-right: 1px solid #e0e4e8 !important;
+        border-bottom: 1px solid #cbd1d8 !important;
+        line-height: 18px;
+        vertical-align: middle;
+      }
+
+      .busqueda-reclamos-history-grid .ant-table-tbody > tr > td:last-child {
+        border-right: 0 !important;
+      }
+
+      .busqueda-reclamos-history-grid .ant-table-tbody > tr:hover > td {
+        background: #b7d7ff !important;
+      }
+
+      .busqueda-reclamos-history-grid .ant-table-pagination {
+        margin: 8px 8px !important;
+      }
+
+      .busqueda-reclamos-detail-toolbar {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 8px;
+        margin-bottom: 8px;
+      }
+
+      .busqueda-reclamos-detail-toolbar .ant-select {
+        min-width: 180px;
+      }
+
       .busqueda-reclamos-cell {
         display: block;
         min-width: 0;
@@ -1321,6 +2003,83 @@
       .busqueda-reclamos-amount-zero {
         color: #262626;
         font-weight: 400;
+      }
+
+      .busqueda-reclamos-balance-link {
+        width: 100%;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        font: inherit;
+        text-align: right;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        text-decoration: underline dotted;
+        text-underline-offset: 3px;
+        cursor: pointer;
+      }
+
+      .busqueda-reclamos-balance-link:hover,
+      .busqueda-reclamos-balance-link:focus-visible {
+        text-decoration: underline;
+        outline: none;
+      }
+
+      .busqueda-reclamos-balance-empty {
+        color: #8c8c8c;
+      }
+
+      .busqueda-reclamos-balance-detail {
+        width: 340px;
+      }
+
+      .busqueda-reclamos-balance-detail .ant-descriptions-item-label {
+        width: 190px;
+      }
+
+      .busqueda-reclamos-balance-detail .ant-descriptions-item-content {
+        text-align: right;
+        white-space: nowrap;
+      }
+
+      .busqueda-reclamos-balance-section {
+        margin: 8px 0 4px;
+        color: #1f3b57;
+        font-weight: 600;
+      }
+
+      .busqueda-reclamos-balance-section:first-child {
+        margin-top: 0;
+      }
+
+      .busqueda-reclamos-balance-note {
+        margin-top: 8px;
+        color: #6f7b88;
+        font-size: 12px;
+      }
+
+      .busqueda-reclamos-finalize.ant-btn:not([disabled]):not(.ant-btn-disabled) {
+        border-color: #a8071a !important;
+        background: #cf1322 !important;
+        color: #fff !important;
+        text-shadow: none;
+      }
+
+      .busqueda-reclamos-finalize-progress {
+        margin-bottom: 8px;
+      }
+
+      .busqueda-reclamos-detail-summary {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px 18px;
+        margin-bottom: 10px;
+      }
+
+      .busqueda-reclamos-detail-message {
+        white-space: normal;
+        word-break: break-word;
       }
 
       .busqueda-reclamos-filter-form .ant-form-item {
@@ -1374,6 +2133,7 @@
     window.addEventListener('resize', scheduleViewportFit);
     scheduleViewportFit();
     loadFilterCatalogs();
+    loadFinalizeAccess();
     loadClaims(1, PAGE_SIZE, {}, { orderBy: 'id', orderDir: 'DESC' });
 
     return () => {
@@ -1383,6 +2143,10 @@
       contactRequestRef.current.claimant += 1;
       contactRequestRef.current.insured += 1;
       policyRequestRef.current += 1;
+      balanceRequestRef.current += 1;
+      historyRequestRef.current += 1;
+      detailRequestRef.current += 1;
+      stopFinalizePolling();
       productRequestRef.current += 1;
       Object.keys(searchTimersRef.current).forEach((key) => {
         if (searchTimersRef.current[key]) window.clearTimeout(searchTimersRef.current[key]);
@@ -1410,6 +2174,21 @@
           </div>
           <div className="busqueda-reclamos-toolbar">
           <Space>
+              <Tooltip title={finalizeDisabledReason}>
+                <span>
+                  <Button
+                    className="busqueda-reclamos-finalize"
+                    loading={finalizing}
+                    disabled={Boolean(finalizeDisabledReason) || loading || exporting}
+                    onClick={confirmFinalization}
+                  >
+                    <span>{'Finalizar Reclamos' + (selectedList.length ? ' (' + selectedList.length + ')' : '')}</span>
+                  </Button>
+                </span>
+              </Tooltip>
+              <Button disabled={exporting} onClick={openHistory}>
+                <span>Historial de finalizaciones</span>
+              </Button>
               <Button
                 className="busqueda-reclamos-download"
                 loading={exporting}
@@ -1434,10 +2213,24 @@
 
       {error ? <Alert className="busqueda-reclamos-error" type="error" showIcon message={error} /> : null}
 
+      {finalizeProgress ? (
+        <Alert
+          className="busqueda-reclamos-finalize-progress"
+          type="info"
+          showIcon
+          message={finalizeProgress.batchId
+            ? 'Finalizando reclamos (proceso ' + finalizeProgress.batchId + '): '
+              + (finalizeProgress.success + finalizeProgress.error) + ' de ' + finalizeProgress.records + ' procesados, '
+              + finalizeProgress.success + ' finalizados y ' + finalizeProgress.error + ' no finalizados.'
+            : 'Preparando la finalización de ' + finalizeProgress.records + ' reclamo(s)...'}
+        />
+      ) : null}
+
       <div className="busqueda-reclamos-grid">
           <Table
             size="small"
             rowKey={(record, index) => String(getValue(record, ['id', 'Id', 'code', 'Code']) || ('claim-' + index))}
+            rowSelection={rowSelection}
             loading={loading}
             columns={columns}
             dataSource={rows}
@@ -1488,6 +2281,15 @@
                     options={stageOptions}
                     optionFilterProp="label"
                     placeholder={t('Select stage')}
+                  />
+                </Form.Item>
+              </Col>
+              <Col span={12}>
+                <Form.Item label="Siniestro Abierto" name="openClaim">
+                  <Select
+                    allowClear
+                    placeholder="Todos"
+                    options={[{ value: 'S', label: 'Sí' }, { value: 'N', label: 'No' }]}
                   />
                 </Form.Item>
               </Col>
@@ -1574,16 +2376,20 @@
                   <RangePicker format="DD/MM/YYYY" style={{ width: '100%' }} />
                 </Form.Item>
               </Col>
-              <Col span={12}>
-                <Form.Item label={t('Migration code')} name="migrationCode">
-                  <Input maxLength={MAX_FILTER_LENGTH} placeholder={t('Migration code')} />
-                </Form.Item>
-              </Col>
-              <Col span={12}>
-                <Form.Item label={t('External ID')} name="externalId">
-                  <Input maxLength={MAX_FILTER_LENGTH} placeholder={t('External ID')} />
-                </Form.Item>
-              </Col>
+                </Row>
+              </Tabs.TabPane>
+              <Tabs.TabPane tab="Otros" key="other">
+                <Row gutter={8}>
+                  <Col span={12}>
+                    <Form.Item label={t('Migration code')} name="migrationCode">
+                      <Input maxLength={MAX_FILTER_LENGTH} placeholder={t('Migration code')} />
+                    </Form.Item>
+                  </Col>
+                  <Col span={12}>
+                    <Form.Item label={t('External ID')} name="externalId">
+                      <Input maxLength={MAX_FILTER_LENGTH} placeholder={t('External ID')} />
+                    </Form.Item>
+                  </Col>
                 </Row>
               </Tabs.TabPane>
               <Tabs.TabPane tab={t('Affected object')} key="affectedObject">
@@ -1645,6 +2451,78 @@
             </div>
           </Form>
       </Drawer>
+
+      <Modal
+        title="Historial de finalizaciones masivas"
+        open={historyOpen}
+        width={980}
+        onCancel={closeHistory}
+        footer={[
+          <Button key="reload" disabled={history.loading} onClick={() => loadHistory(history.current, history.pageSize)}>Actualizar</Button>,
+          <Button key="close" type="primary" onClick={closeHistory}>Cerrar</Button>
+        ]}
+      >
+        {history.error ? <Alert type="error" showIcon message={history.error} style={{ marginBottom: 8 }} /> : null}
+        <div className="busqueda-reclamos-history-grid">
+        <Table
+          size="small"
+          rowKey={(batch) => String(batch.id)}
+          loading={history.loading}
+          columns={historyColumns}
+          dataSource={history.rows}
+          pagination={{
+            current: history.current,
+            pageSize: history.pageSize,
+            total: history.total,
+            showSizeChanger: true,
+            pageSizeOptions: ['10', '20', '50'],
+            showTotal: (total) => 'Total ' + total + ' procesos'
+          }}
+          onChange={(nextPagination) => loadHistory(nextPagination.current || 1, nextPagination.pageSize || history.pageSize)}
+          locale={{ emptyText: history.loading ? 'Cargando...' : 'No hay finalizaciones registradas.' }}
+        />
+        </div>
+      </Modal>
+
+      <Modal
+        title={detail.batch
+          ? (detail.fresh ? 'Resultado de la finalización' : 'Detalle del proceso') + ' ' + displayValue(detail.batch.id)
+          : 'Detalle del proceso'}
+        open={detail.open}
+        width={900}
+        zIndex={1020}
+        onCancel={closeBatchDetail}
+        footer={[<Button key="close" type="primary" onClick={closeBatchDetail}>Cerrar</Button>]}
+      >
+        {detail.batch ? (
+          <div className="busqueda-reclamos-detail-summary">
+            <span><strong>Fecha:</strong> {formatDateTime(detail.batch.created)}</span>
+            <span><strong>Usuario:</strong> {displayValue(detail.batch.user)}</span>
+            <span><strong>Registros:</strong> {displayValue(detail.batch.records)}</span>
+            <span><strong>Finalizados:</strong> {displayValue(detail.batch.success)}</span>
+            <span><strong>No finalizados:</strong> {displayValue(detail.batch.error)}</span>
+          </div>
+        ) : null}
+        {detail.error ? <Alert type="error" showIcon message={detail.error} style={{ marginBottom: 8 }} /> : null}
+        <div className="busqueda-reclamos-detail-toolbar">
+          <span>Mostrar:</span>
+          <Select size="small" value={detailFilter} onChange={setDetailFilter}>
+            <Select.Option value="ALL">Todos</Select.Option>
+            <Select.Option value="FINALIZADO">Finalizados</Select.Option>
+            <Select.Option value="NO_FINALIZADO">No finalizados</Select.Option>
+          </Select>
+        </div>
+        <Table
+          size="small"
+          rowKey="key"
+          loading={detail.loading}
+          columns={detailColumns}
+          dataSource={filteredDetailRows}
+          pagination={{ pageSize: 10, showSizeChanger: false, hideOnSinglePage: true,
+            showTotal: (total) => 'Total ' + total + ' registros' }}
+          locale={{ emptyText: detail.loading ? 'Cargando...' : 'Sin registros.' }}
+        />
+      </Modal>
     </div>
   );
 }

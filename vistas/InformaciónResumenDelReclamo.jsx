@@ -502,7 +502,7 @@
           </Table>
           <div className="resumen-repair-order-totals" style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'flex-start', gap: 30, marginTop: 5 }}>
             <Checkbox checked={appliesTax} disabled={readOnly} onChange={(e) => emit(lines, e.target.checked)}>Aplica ITBMS (7%)</Checkbox>
-            <div style={{ textAlign: 'right' }}>
+            <div key={[subtotal, tax, total].join('|')} style={{ textAlign: 'right' }}>
               <div>Sub-total: {money(subtotal, currency)}</div>
               <div>{RO_TAX.label}: {money(tax, currency)}</div>
               <div style={{ fontWeight: 'bold' }}>Total: {money(total, currency)}</div>
@@ -666,7 +666,7 @@
         <Modal title="Nueva solicitud de orden de compra" visible={props.visible} onCancel={props.onCancel}
           onOk={onSave} okText="Guardar órdenes de compra" cancelText="Cancelar"
           okButtonProps={{ disabled: eligibleCoverages.length === 0, loading: saving }} width={1150}
-          wrapClassName="resumen-repair-order-request-modal">
+          wrapClassName="resumen-repair-order-request-modal notranslate">
           {!subType ? <Alert type="warning" showIcon style={{ marginBottom: 10 }}
             message="Configure Main.repairOrderProviderSubType en el producto para habilitar el catálogo de talleres" /> : null}
           {pendingNotice ? <Alert type="warning" showIcon style={{ marginBottom: 10 }} message={pendingNotice} /> : null}
@@ -858,7 +858,7 @@
       };
       const hasConfirmedPayments = settlements.some((p) => p.type === 'PAYMENT' && p.status === 'CONFIRMED');
       if (!order) return <Drawer title="Orden de reparación" visible={props.visible} onClose={props.onClose} width={1150}
-        wrapClassName="resumen-repair-order-drawer">{null}</Drawer>;
+        wrapClassName="resumen-repair-order-drawer notranslate">{null}</Drawer>;
       const isDraft = order.status === 'DRAFT';
       const isActive = order.status === 'ACTIVE';
       const isCancelled = order.status === 'CANCELLED';
@@ -869,7 +869,7 @@
       const predecessor = sameRequestOrders.filter((p) => p.id < order.id && p.status === 'CANCELLED').sort((a, b) => b.id - a.id)[0];
       return (
         <Drawer title={'Orden de reparación RO-' + order.id} visible={props.visible} onClose={props.onClose} width={1150}
-          wrapClassName="resumen-repair-order-drawer">
+          wrapClassName="resumen-repair-order-drawer notranslate">
           {documentGenerating ? <div className="resumen-document-generation-mask resumen-repair-order-generation-mask" role="status" aria-live="polite">
             <div><A.Spin size="large" /><span>Generando documento de la orden de compra...</span></div>
           </div> : null}
@@ -1100,33 +1100,7 @@
         const coverage = props.claim && props.claim.Policy && (props.claim.Policy.Coverages || []).find((c) => c.id === coverageId);
         return coverage ? coverage.name : coverageId;
       };
-      // A payment generated from several orders stores one association per order.
-      // Allocate that payment proportionally by the amount recorded in each association;
-      // reversals carry the same associations and therefore reduce the paid amount too.
-      const orderPaidAmount = (orderId) => {
-        const claim = props.claim;
-        if (!claim) return 0;
-        const payouts = claim && Array.isArray(claim.Payouts) ? claim.Payouts : [];
-        const targetId = Number(orderId);
-        return roundMoney(payouts.reduce((sum, payout) => {
-          if (!payout || Number(payout.claimId) !== Number(claim.id)
-            || String(payout.reserveType || '').trim().toUpperCase() !== 'IN') return sum;
-          const associations = affectedObjectEntries(payout.jAffectedObjects)
-            .filter((entry) => Number(entry && entry.repairOrderId) > 0);
-          const target = associations.find((entry) => Number(entry.repairOrderId) === targetId);
-          if (!target) return sum;
-          const amount = numericValue(payout.payed);
-          if (amount === null) return sum;
-          const totalAssociated = associations.reduce((total, entry) => {
-            const value = numericValue(entry.totalQuoted);
-            return total + (value !== null && value > 0 ? value : 0);
-          }, 0);
-          const targetAmount = numericValue(target.totalQuoted);
-          const allocation = associations.length > 1 && totalAssociated > 0 && targetAmount !== null
-            ? amount * targetAmount / totalAssociated : amount;
-          return sum + allocation;
-        }, 0));
-      };
+      const orderPaidAmount = (orderId) => repairOrderPaidAmount(props.claim, orderId);
       const displayedOrders = data.map((record) => {
         const paid = orderPaidAmount(record.id);
         const approved = numericValue(record.approvedAmount);
@@ -1153,12 +1127,16 @@
       const toggleAll = (selected) => setSelectedRows(selected ? displayedOrders.slice() : []);
       const allSelected = displayedOrders.length > 0 && selectedRows.length === displayedOrders.length;
       const approvedSelected = selectedRows.length > 0 && selectedRows.every((row) => row && row.status === 'ACTIVE');
-      const selectedOrderAmount = () => roundMoney(selectedRows.reduce((sum, row) => {
-        const value = numericValue(row && (row.approvedAmount != null ? row.approvedAmount : row.total));
-        return sum + (value === null ? 0 : value);
+      // MSN-000305: an order is paid only up to its pending balance (approved minus what its payments already settled).
+      const currentSelection = () => selectedRows.map((row) => displayedOrders.find((item) => item.id === row.id) || row);
+      const selectedOrderAmount = () => roundMoney(currentSelection().reduce((sum, row) => {
+        const value = numericValue(row && row.balance);
+        return sum + (value === null || value < 0 ? 0 : value);
       }, 0));
+      const exhaustedOrderIds = () => currentSelection().filter((row) => !(numericValue(row && row.balance) > 0)).map((row) => row.id);
       const openPaymentAmountModal = () => {
         if (paymentGenerating || !approvedSelected || typeof props.onGeneratePayment !== 'function') return;
+        if (exhaustedOrderIds().length) { message.error(repairOrdersPaidText(exhaustedOrderIds())); return; }
         setPaymentInvoiceAmount(selectedOrderAmount());
         setPaymentAmountError('');
         setPaymentAmountVisible(true);
@@ -1170,8 +1148,15 @@
           return;
         }
         if (paymentGenerating || !approvedSelected || typeof props.onGeneratePayment !== 'function') return;
+        if (exhaustedOrderIds().length) { setPaymentAmountError(repairOrdersPaidText(exhaustedOrderIds())); return; }
+        const pending = selectedOrderAmount();
+        if (roundMoney(amount) > pending) {
+          setPaymentAmountError('El monto de la factura supera el saldo pendiente de las órdenes seleccionadas ('
+            + money(pending, (currentSelection()[0] || {}).currency) + ').');
+          return;
+        }
         setPaymentGenerating(true);
-        Promise.resolve(props.onGeneratePayment(selectedRows, amount)).then((success) => {
+        Promise.resolve(props.onGeneratePayment(currentSelection(), amount, setPaymentAmountError)).then((success) => {
           if (success) setPaymentAmountVisible(false);
           return success;
         }).finally(() => setPaymentGenerating(false));
@@ -1198,7 +1183,7 @@
             onOk={generateSelectedPayment} okText="Sí, generar y aprobar" cancelText="Cancelar"
             closable={!paymentGenerating} maskClosable={!paymentGenerating}
             okButtonProps={{ loading: paymentGenerating }}>
-            <p>Ingrese el monto de la factura. Por defecto se muestra la suma de las órdenes seleccionadas.</p>
+            <p>Ingrese el monto de la factura. Por defecto se muestra el saldo pendiente de las órdenes seleccionadas, que es el máximo que se puede pagar.</p>
             <div style={{ marginBottom: 12 }}>
               <div style={{ marginBottom: 5 }}>Monto de la factura</div>
               <InputNumber min={0} precision={2} value={paymentInvoiceAmount} style={{ width: '100%' }}
@@ -1437,6 +1422,7 @@
   const selectedPaymentReserveIdRef = React.useRef(null);
   const [selectedPaymentReserveId, setSelectedPaymentReserveIdState] = React.useState(null);
   const [paymentSaving, setPaymentSaving] = React.useState(false);
+  const [financialScopes, setFinancialScopes] = React.useState({ payments: 'CURRENT', expenses: 'CURRENT' });
   const [paymentError, setPaymentError] = React.useState('');
   const [paymentReserveModalOpen, setPaymentReserveModalOpen] = React.useState(false);
   const [checkRequestModalOpen, setCheckRequestModalOpen] = React.useState(false);
@@ -2250,7 +2236,7 @@
       return {
         id: id,
         code: String(firstValue(coverage.code, coverage.coverageCode, coverage.number, id)),
-        name: String(firstValue(coverage.name, coverage.description, coverage.code, 'Cobertura ' + id)),
+        name: coverageDisplayName(coverage, id),
         affectedObjects: affectedObjectCountByCoverage[id] || 0,
         start: formatDate(firstValue(coverage.start, policy.start)),
         end: formatDate(firstValue(coverage.end, policy.end)),
@@ -2491,7 +2477,15 @@
     }
   };
 
-  const paymentRequestPayoutIds = (request) => {
+  // MSN-000305: a merged request (Fusión de pagos) has no movement of its own; it carries the movements of the requests
+  // merged into it (their parentId). With the claim's request list it is resolved through them, so it no longer makes
+  // every movement of the claim unverifiable; a movement inside a merge is released by reverting the merge first.
+  const mergedRequest = (request) => ['MERGED', 'FUSIONADA'].includes(String(request && request.producer || '').trim().toUpperCase());
+  const mergedRequestChildren = (request, requests) => request && positiveIdText(request.id) && Array.isArray(requests)
+    ? requests.filter((row) => row && row !== request && positiveIdText(row.parentId) === positiveIdText(request.id)) : [];
+  const requestMergeParentId = (request, requests) => request && request.entityState === 'MERGED' && positiveIdText(request.parentId)
+    ? Number(request.parentId) : mergedRequestChildren(request, requests).length ? Number(request.id) : null;
+  const paymentRequestPayoutIds = (request, requests) => {
     const direct = request && request.payoutId;
     const hasDirect = direct !== null && direct !== undefined && direct !== '';
     if (hasDirect && !positiveIdText(direct)) throw new Error('La solicitud tiene una asociación de pago inválida.');
@@ -2506,6 +2500,11 @@
     const ids = Array.from(new Set(details.map((item) => Number(item.payoutId))));
     if (hasDirect && ids.length && !ids.includes(Number(direct))) throw new Error('La solicitud tiene asociaciones de pago contradictorias.');
     if (hasDirect && !ids.length) ids.push(Number(direct));
+    if (!ids.length && !hasDirect) {
+      mergedRequestChildren(request, requests).forEach((child) => paymentRequestPayoutIds(child)
+        .forEach((id) => { if (!ids.includes(id)) ids.push(id); }));
+      if (!ids.length && mergedRequest(request)) return ids;
+    }
     if (!ids.length) throw new Error('No se puede identificar el movimiento de una solicitud del siniestro.');
     return ids;
   };
@@ -2535,11 +2534,11 @@
     }
     return '';
   };
-  const revertedRequestHistory = (requests, payoutId) => {
+  const revertedRequestHistory = (requests, payoutId, all) => {
     if (!requests.length) return true;
     let sum = 0, positive = false, negative = false;
     return requests.every((request) => {
-      const ids = paymentRequestPayoutIds(request), amount = request.total;
+      const ids = paymentRequestPayoutIds(request, all), amount = request.total;
       const noProcess = request.processId == null && request.Process == null;
       if (request.entityState !== 'REVERTED' || requestHasCheque(request)
         || !(noProcess || requestTreasuryUnexecuted(request)) || ids.length !== 1 || ids[0] !== Number(payoutId)
@@ -2560,14 +2559,17 @@
         if (!request || !positiveIdText(request.id) || ids.has(String(request.id)) || Number(request.claimId) !== Number(claim.id))
           throw new Error('La lista de solicitudes es incompatible.');
         ids.add(String(request.id));
-        paymentRequestPayoutIds(request).forEach((id) => {
+        paymentRequestPayoutIds(request, requests).forEach((id) => {
           if (claim.Payouts.filter((payout) => Number(payout.id) === id && Number(payout.claimId) === Number(claim.id)).length !== 1)
             throw new Error('La asociación de la solicitud no es verificable.');
         });
       });
       const request = requests.find((row) => Number(row.id) === Number(requestId));
       if (!request) return 'La solicitud ya no existe.';
-      const references = paymentRequestPayoutIds(request);
+      const mergeParentId = requestMergeParentId(request, requests);
+      if (mergeParentId) return 'La solicitud forma parte de la solicitud fusionada #' + mergeParentId
+        + '. Revierta primero la fusión en «Fusión de pagos».';
+      const references = paymentRequestPayoutIds(request, requests);
       if (references.length !== 1) return 'Las solicitudes de varios movimientos deben gestionarse en el módulo nativo.';
       const payout = claim.Payouts.find((row) => Number(row.id) === references[0] && Number(row.claimId) === Number(claim.id));
       if (payout.reserveType !== 'IN' || !(numericValue(payout.payed) > 0) || ![1, '1', 3, '3'].includes(payout.status))
@@ -2581,8 +2583,8 @@
         || !Number.isFinite(payout.requestedAmount) || payout.requestedAmount < requestGross
         || payout.requestedAmount > numericValue(payout.payed)))
         return 'El monto solicitado del movimiento es incompatible. Refresque y solicite revisión antes de revertir.';
-      const others = requests.filter((row) => row !== request && paymentRequestPayoutIds(row).includes(references[0]));
-      if (!revertedRequestHistory(others, references[0])) return 'Existe otra solicitud activa o no verificable para este movimiento.';
+      const others = requests.filter((row) => row !== request && paymentRequestPayoutIds(row, requests).includes(references[0]));
+      if (!revertedRequestHistory(others, references[0], requests)) return 'Existe otra solicitud activa o no verificable para este movimiento.';
       return '';
     } catch (error) { return error.message; }
   };
@@ -2604,7 +2606,7 @@
         if (!request || !positiveIdText(request.id) || requestIds.has(String(request.id))
           || Number(request.claimId) !== Number(claim.id)) throw new Error('La lista de solicitudes del siniestro es incompatible.');
         requestIds.add(String(request.id));
-        const references = paymentRequestPayoutIds(request);
+        const references = paymentRequestPayoutIds(request, requests);
         if (references.some((id) => !payouts.some((row) => Number(row.id) === id && Number(row.claimId) === Number(claim.id)))) {
           throw new Error('Una solicitud tiene asociaciones de movimiento no verificables.');
         }
@@ -2616,6 +2618,9 @@
     if (executed) return 'La solicitud #' + Number(executed.id)
       + ' está impresa (estado EXECUTED) y no puede anular ni revertir este movimiento.';
     if (uncertain) return uncertain;
+    const mergedParentId = linked.map((request) => requestMergeParentId(request, requests)).find(Boolean);
+    if (mergedParentId) return 'El movimiento está incluido en la solicitud fusionada #' + mergedParentId
+      + '. Revierta primero la fusión en «Fusión de pagos» y luego revierta el movimiento.';
     if (payout.requestedAmount !== undefined && (typeof payout.requestedAmount !== 'number'
       || !Number.isFinite(payout.requestedAmount) || (!linked.length && payout.requestedAmount !== 0)))
       return 'El movimiento conserva un monto solicitado. Revise las solicitudes y sus compensaciones antes de anularlo o revertirlo.';
@@ -2645,9 +2650,7 @@
     coverages.forEach((coverage) => {
       const coverageId = Number(coverage && coverage.id);
       if (Number.isSafeInteger(coverageId) && coverageId > 0) {
-        coverageNames[coverageId] = String(firstValue(
-          coverage.name, coverage.description, coverage.code, 'Cobertura ' + coverageId
-        ));
+        coverageNames[coverageId] = coverageDisplayName(coverage, coverageId);
       }
     });
     const payments = Array.isArray(claim.Payments) ? claim.Payments.filter((payment) =>
@@ -2739,6 +2742,15 @@
       seen[id] = true; return row;
     });
   };
+  const coverageDisplayName = (coverage, fallbackId) => String(firstValue(
+    coverage && coverage.name,
+    coverage && coverage.coverageName,
+    coverage && coverage.description,
+    coverage && coverage.Coverage && coverage.Coverage.name,
+    coverage && coverage.coverage && coverage.coverage.name,
+    coverage && coverage.code,
+    fallbackId == null ? null : 'Cobertura ' + fallbackId
+  ));
   // MSN-000244: applied and pending amounts come from the signed cash receipts of each recovery, read by
   // cmdRecuperacionesPendientesCaja in mode CLAIM. The recovery's IncomeExpense is only an aggregate projection and never
   // feeds the «Pago» column nor «Anular».
@@ -4012,7 +4024,6 @@ END CATCH;`;
   const financialObjects = React.useRef({ version: 0, claim: null, coverageId: null, rows: [], selectedId: null, loading: false, error: '' }).current;
   const [, renderFinancialObjects] = React.useState(0);
   const notifyFinancialObjects = () => { if (mountedRef.current) renderFinancialObjects((value) => value + 1); };
-  const NO_FINANCIAL_OBJECTS = 'Debe registrar al menos un objeto afectado para esta cobertura antes de registrar reservas, pagos o gastos.';
   const readFinancialObjects = (claim, coverageId) => {
     if (!affectedCurrent(claim) || !affectedId(coverageId) || !claim.Policy
       || !(claim.Policy.Coverages || []).some((row) => Number(row.id) === Number(coverageId))) {
@@ -4021,7 +4032,6 @@ END CATCH;`;
     try {
       const objects = readAffectedFormInstances(claim.jCustomForms)
         .filter((entry) => Number(entry.coverageId) === Number(coverageId));
-      if (!objects.length) return Promise.reject(new Error(NO_FINANCIAL_OBJECTS));
       return Promise.resolve(objects);
     } catch (error) {
       return Promise.reject(error);
@@ -4068,7 +4078,7 @@ END CATCH;`;
   };
   const selectExpenseFinancialCoverage = (coverageId) => {
     setExpenseCoverageId(coverageId);
-    return loadFinancialObjects(coverageId);
+    return loadFinancialObjects(coverageId, true);
   };
   const financialObjectLabel = (object) => String(object && object.description || 'Objeto afectado')
     + ' — ' + String(object && object.key || 'Sin identificador');
@@ -4161,13 +4171,14 @@ END CATCH;`;
     let scopedPayoutId = Number(targetId);
     if (action === 'REQUEST_REVERT') {
       const targets = results[1].outData.filter((request) => request && positiveIdText(request.id) === positiveIdText(targetId));
-      const refs = targets.length === 1 ? paymentRequestPayoutIds(targets[0]) : [];
+      const refs = targets.length === 1 ? paymentRequestPayoutIds(targets[0], results[1].outData) : [];
       if (refs.length !== 1) throw new Error('La solicitud no tiene una asociación única verificable.');
       scopedPayoutId = refs[0];
     }
     // Preserve every request for claim-wide association checks; resolve workflow only for the target.
     return Promise.all(results[1].outData.map((request) => {
-      if (!request || !paymentRequestPayoutIds(request).includes(scopedPayoutId) || request.processId == null) return request;
+      // A merged request's workflow is not bound to it (the merge leaves the process without entity id); the merge message stops the action.
+      if (!request || mergedRequest(request) || !paymentRequestPayoutIds(request, results[1].outData).includes(scopedPayoutId) || request.processId == null) return request;
       if (!positiveIdText(request.processId)) throw new Error('Identidad de proceso no válida.');
       const included = request.Process;
       if (included && (typeof included !== 'object' || Array.isArray(included)
@@ -4214,7 +4225,7 @@ END CATCH;`;
       const issue = requestReversalIssue(snapshot.claim, snapshot.requests, requestId);
       if (issue) throw new Error(issue);
       const original = snapshot.requests.find((request) => Number(request.id) === requestId);
-      const targetId = paymentRequestPayoutIds(original)[0], total = original.total;
+      const targetId = paymentRequestPayoutIds(original, snapshot.requests)[0], total = original.total;
       requestAttempted = true;
       return repositoryRequest('RevertClaimPayment', { claimPaymentId: requestId }, undefined, current).then((result) => {
         if (!result || result.ok !== true) throw new Error(result && result.msg || 'El servidor no confirmó la reversión de solicitud.');
@@ -4222,14 +4233,14 @@ END CATCH;`;
       }).then((fresh) => {
         const matches = fresh.requests.filter((request) => Number(request.id) === requestId);
         if (matches.length !== 1 || matches[0].entityState !== 'REVERTED' || matches[0].total !== total
-          || paymentRequestPayoutIds(matches[0]).length !== 1 || paymentRequestPayoutIds(matches[0])[0] !== targetId
+          || paymentRequestPayoutIds(matches[0], fresh.requests).length !== 1 || paymentRequestPayoutIds(matches[0], fresh.requests)[0] !== targetId
           || paymentActionIssue(fresh.claim, fresh.requests, targetId, 'REVERT'))
           throw new Error('No se pudo verificar la compensación de la solicitud.');
         return refresh(fresh);
       });
     };
     const rejectLinkedRequests = (snapshot) => {
-      const linked = snapshot.requests.filter((request) => paymentRequestPayoutIds(request).includes(Number(payoutId)));
+      const linked = snapshot.requests.filter((request) => paymentRequestPayoutIds(request, snapshot.requests).includes(Number(payoutId)));
       const pending = linked.filter((request) => !requestIsRejected(request));
       const rejectionIssue = pending.map(requestRejectionIssue).find(Boolean);
       if (rejectionIssue) throw new Error(rejectionIssue);
@@ -4241,7 +4252,7 @@ END CATCH;`;
           }
         });
       }), Promise.resolve()).then(() => readPaymentActionSnapshot(claim, current, payoutId, action)).then((fresh) => {
-        const currentLinked = fresh.requests.filter((request) => paymentRequestPayoutIds(request).includes(Number(payoutId)));
+        const currentLinked = fresh.requests.filter((request) => paymentRequestPayoutIds(request, fresh.requests).includes(Number(payoutId)));
         if (currentLinked.length !== linked.length || currentLinked.some((request) => !requestIsRejected(request))) {
           throw new Error('No se pudo verificar el rechazo de las solicitudes asociadas al movimiento.');
         }
@@ -4464,12 +4475,13 @@ END CATCH;`;
     return readFinancialObjects(objectClaim, entity.lifeCoverageId).then((objects) => {
       if (!affectedCurrent(objectClaim) || paymentOperationRef.current !== context.operationId) throw new Error('El siniestro cambió. Recargue la información.');
       const selected = objects.find((row) => row.key === selectedObjectId);
-      if (financialObjects.claim !== objectClaim || financialObjects.coverageId !== Number(entity.lifeCoverageId) || !selected) {
+      if (objects.length > 0 && (financialObjects.claim !== objectClaim
+        || financialObjects.coverageId !== Number(entity.lifeCoverageId) || !selected)) {
         throw new Error('Seleccione un objeto afectado de esta cobertura antes de registrar el pago.');
       }
-      const deathError = collectiveDeathPaymentError(objectClaim, selected);
+      const deathError = selected ? collectiveDeathPaymentError(objectClaim, selected) : '';
       if (deathError) throw new Error(deathError);
-      entity.jAffectedObjects = JSON.stringify(selected);
+      entity.jAffectedObjects = selected ? JSON.stringify(selected) : null;
       const purchaseOrderAssociations = payoutAffectedObjectsWithPurchaseOrders(entity, paymentCatalogRef.current);
       if (purchaseOrderAssociations) entity.jAffectedObjects = purchaseOrderAssociations;
       return customDeductiblePayment
@@ -4526,11 +4538,44 @@ END CATCH;`;
       .then((outcome) => finishPaymentOperation(context, outcome));
   };
 
-  const createPaymentFromRepairOrders = (orders, invoiceAmount) => {
+  // A payment generated from several orders stores one association per order.
+  // Allocate that payment proportionally by the amount recorded in each association;
+  // reversals carry the same associations and therefore reduce the paid amount too.
+  const repairOrderPaidAmount = (claim, orderId) => {
+    if (!claim) return 0;
+    const payouts = Array.isArray(claim.Payouts) ? claim.Payouts : [];
+    const targetId = Number(orderId);
+    return roundMoney(payouts.reduce((sum, payout) => {
+      if (!payout || Number(payout.claimId) !== Number(claim.id)
+        || String(payout.reserveType || '').trim().toUpperCase() !== 'IN') return sum;
+      const associations = affectedObjectEntries(payout.jAffectedObjects)
+        .filter((entry) => Number(entry && entry.repairOrderId) > 0);
+      const target = associations.find((entry) => Number(entry.repairOrderId) === targetId);
+      if (!target) return sum;
+      const amount = numericValue(payout.payed);
+      if (amount === null) return sum;
+      const totalAssociated = associations.reduce((total, entry) => {
+        const value = numericValue(entry.totalQuoted);
+        return total + (value !== null && value > 0 ? value : 0);
+      }, 0);
+      const targetAmount = numericValue(target.totalQuoted);
+      const allocation = associations.length > 1 && totalAssociated > 0 && targetAmount !== null
+        ? amount * targetAmount / totalAssociated : amount;
+      return sum + allocation;
+    }, 0));
+  };
+  const repairOrdersPaidText = (ids) => (ids.length === 1 ? 'La orden ' : 'Las órdenes ') + ids.map((id) => 'RO-' + id).join(', ')
+    + (ids.length === 1 ? ' ya está pagada en su totalidad' : ' ya están pagadas en su totalidad')
+    + '. Revierta el pago anterior para registrar uno nuevo.';
+  // MSN-000305: «Generar pago» pays the selected orders only up to their pending balance. Orders and the claim's movements
+  // are read again right before the payment is created; an exhausted order or a larger amount is refused, and each
+  // association records the balance it settles so a later partial payment stays within every order's balance.
+  const createPaymentFromRepairOrders = (orders, invoiceAmount, onError) => {
+    const reportError = typeof onError === 'function' ? onError : setPaymentError;
     const claim = currentClaimRef.current;
     const selectedOrders = Array.isArray(orders) ? orders.filter(Boolean) : [];
     if (!claim || !canEdit(claim) || !selectedOrders.length) {
-      setPaymentError('Seleccione al menos una orden de compra aprobada.');
+      reportError('Seleccione al menos una orden de compra aprobada.');
       return Promise.resolve(false);
     }
     const claimId = Number(claim.id);
@@ -4538,24 +4583,29 @@ END CATCH;`;
     if (selectedOrders.some((order) => Number(order.claimId) !== claimId)
       || coverageIds.length !== 1 || !Number.isSafeInteger(coverageIds[0]) || coverageIds[0] <= 0
       || selectedOrders.some((order) => order.status !== 'ACTIVE')) {
-      setPaymentError('Seleccione únicamente órdenes aprobadas de la misma cobertura y siniestro.');
+      reportError('Seleccione únicamente órdenes aprobadas de la misma cobertura y siniestro.');
       return Promise.resolve(false);
     }
     const coverageId = coverageIds[0];
+    const orderIds = selectedOrders.map((order) => Number(order.id));
+    if (orderIds.some((id) => !Number.isSafeInteger(id) || id <= 0) || new Set(orderIds).size !== orderIds.length) {
+      reportError('Las órdenes seleccionadas no tienen una identidad válida.');
+      return Promise.resolve(false);
+    }
     const amounts = selectedOrders.map((order) => numericValue(order.approvedAmount != null ? order.approvedAmount : order.total));
     if (amounts.some((amount) => amount === null || amount <= 0)) {
-      setPaymentError('Las órdenes seleccionadas no tienen un monto aprobado válido.');
+      reportError('Las órdenes seleccionadas no tienen un monto aprobado válido.');
       return Promise.resolve(false);
     }
     const requestedAmount = numericValue(invoiceAmount);
     if (requestedAmount === null || requestedAmount <= 0) {
-      setPaymentError('El monto de la factura debe ser mayor que cero.');
+      reportError('El monto de la factura debe ser mayor que cero.');
       return Promise.resolve(false);
     }
     const amount = roundMoney(requestedAmount);
     const available = paymentSpendingAvailable(claim, coverageId, 'IN');
     if (!Number.isFinite(available) || amount > available) {
-      setPaymentError('El monto de las órdenes supera el saldo disponible de la reserva de la cobertura.');
+      reportError('El monto de las órdenes supera el saldo disponible de la reserva de la cobertura.');
       return Promise.resolve(false);
     }
     let entity;
@@ -4564,26 +4614,51 @@ END CATCH;`;
     try {
       entity = buildPaymentReserveEntity(claim, coverageId, amount,
         'Pago generado por órdenes de compra: ' + selectedOrders.map((order) => 'RO-' + order.id).join(', '));
-      entity.jAffectedObjects = JSON.stringify(selectedOrders.map((order) => ({
-        key: 'RepairOrder_' + order.id,
-        associationType: 'REPAIR_ORDER',
-        repairOrderId: Number(order.id),
-        description: 'Orden de compra RO-' + Number(order.id),
-        provider: String(order.Provider && order.Provider.name || order.providerCode || ''),
-        totalQuoted: numericValue(order.approvedAmount != null ? order.approvedAmount : order.total) || 0,
-        coverageId: coverageId
-      })));
     } catch (caughtError) {
-      setPaymentError(caughtError && caughtError.message ? caughtError.message : 'El pago generado por órdenes no es válido.');
+      reportError(caughtError && caughtError.message ? caughtError.message : 'El pago generado por órdenes no es válido.');
       return Promise.resolve(false);
     }
-    const context = startPaymentOperation();
+    const context = startPaymentOperation(reportError);
     if (!context) return Promise.resolve(false);
     let createdId = null;
-    const creation = customDeductiblePayment
-      ? exe('ExeChain', { chain: 'cmdCustomLifeCoveragePayout', context: JSON.stringify(entity) })
-      : repositoryRequest('RepoLifeCoveragePayout', { operation: 'ADD', entity: entity });
-    return creation.then((result) => {
+    return Promise.all([
+      repositoryRequest('RepoClaim', { operation: 'GET', filter: 'id=' + claimId, include: ['Payouts'], page: 0, size: 1 }),
+      repositoryRequest('RepoRepairOrder', { operation: 'GET', filter: 'id IN (' + orderIds.join(',') + ')', include: ['Provider'] })
+    ]).then((results) => {
+      const claims = results[0] && results[0].ok === true && Array.isArray(results[0].outData) ? results[0].outData : null;
+      const freshOrders = results[1] && results[1].ok === true && Array.isArray(results[1].outData) ? results[1].outData : null;
+      if (!claims || claims.length !== 1 || Number(claims[0].id) !== claimId || !Array.isArray(claims[0].Payouts) || !freshOrders) {
+        throw new Error('No fue posible verificar el saldo pendiente de las órdenes de compra.');
+      }
+      const balances = orderIds.map((id) => {
+        const order = freshOrders.find((row) => row && Number(row.id) === id);
+        if (!order || Number(order.claimId) !== claimId || order.status !== 'ACTIVE' || Number(order.coverageId) !== coverageId) {
+          throw new Error('La orden RO-' + id + ' ya no está aprobada en esta cobertura del siniestro. Recargue las órdenes.');
+        }
+        const approved = numericValue(order.approvedAmount != null ? order.approvedAmount : order.total);
+        if (approved === null || approved <= 0) throw new Error('La orden RO-' + id + ' no tiene un monto aprobado válido.');
+        return { order: order, balance: roundMoney(approved - repairOrderPaidAmount(claims[0], id)) };
+      });
+      const exhausted = balances.filter((row) => !(row.balance > 0)).map((row) => Number(row.order.id));
+      if (exhausted.length) throw new Error(repairOrdersPaidText(exhausted));
+      const pending = roundMoney(balances.reduce((sum, row) => sum + row.balance, 0));
+      if (amount > pending) {
+        throw new Error('El monto de la factura (' + formatAmount(amount) + ') supera el saldo pendiente de las órdenes seleccionadas ('
+          + formatAmount(pending) + ').');
+      }
+      entity.jAffectedObjects = JSON.stringify(balances.map((row) => ({
+        key: 'RepairOrder_' + row.order.id,
+        associationType: 'REPAIR_ORDER',
+        repairOrderId: Number(row.order.id),
+        description: 'Orden de compra RO-' + Number(row.order.id),
+        provider: String(row.order.Provider && row.order.Provider.name || row.order.providerCode || ''),
+        totalQuoted: row.balance,
+        coverageId: coverageId
+      })));
+      return customDeductiblePayment
+        ? exe('ExeChain', { chain: 'cmdCustomLifeCoveragePayout', context: JSON.stringify(entity) })
+        : repositoryRequest('RepoLifeCoveragePayout', { operation: 'ADD', entity: entity });
+    }).then((result) => {
         const body = confirmedCommandResult(result, 'No fue posible crear el pago de las órdenes de compra.');
         const rows = body && body.outData !== undefined ? responseRows(body, 'el pago de las órdenes')
           : responseRows(result && result.outData, 'el pago de las órdenes');
@@ -4611,7 +4686,7 @@ END CATCH;`;
         return true;
       }).catch((caughtError) => {
         if (mountedRef.current && routeClaimId() === claimId) {
-          setPaymentError(caughtError && caughtError.message
+          reportError(caughtError && caughtError.message
             ? caughtError.message : 'No fue posible generar el pago de las órdenes de compra.');
         }
         return false;
@@ -4635,10 +4710,11 @@ END CATCH;`;
     return readFinancialObjects(objectClaim, entity.lifeCoverageId).then((objects) => {
       if (!affectedCurrent(objectClaim) || paymentOperationRef.current !== context.operationId) throw new Error('El siniestro cambió. Recargue la información.');
       const selected = objects.find((row) => row.key === selectedObjectId);
-      if (financialObjects.claim !== objectClaim || financialObjects.coverageId !== Number(entity.lifeCoverageId) || !selected) {
+      if (objects.length > 0 && (financialObjects.claim !== objectClaim
+        || financialObjects.coverageId !== Number(entity.lifeCoverageId) || !selected)) {
         throw new Error('Seleccione un objeto afectado de esta cobertura antes de registrar el gasto.');
       }
-      entity.jAffectedObjects = JSON.stringify(selected);
+      entity.jAffectedObjects = selected ? JSON.stringify(selected) : null;
       return repositoryRequest('RepoLifeCoveragePayout', { operation: 'ADD', entity: entity });
     })
       .then((result) => {
@@ -4889,6 +4965,41 @@ END CATCH;`;
     }).catch((caught) => { if (paymentCatalogCurrent(session) && session.version === version) session.error = caught.message; })
     .then(() => { if (paymentCatalogCurrent(session) && session.version === version) { session.loading = false; notifyPaymentCatalog(); } });
   };
+  // MSN-000305: purchase orders (RO-n) recorded on a payment movement; their check request proposes «Proveedor»
+  // and the provider of the orders (one provider only; otherwise the person chooses it).
+  const repairOrderIdsOfPayout = (claim, payoutId) => {
+    const payout = claim && Array.isArray(claim.Payouts) ? claim.Payouts.find((row) => row && Number(row.id) === Number(payoutId)) : null;
+    return payout ? Array.from(new Set(affectedObjectEntries(payout.jAffectedObjects)
+      .filter((entry) => entry && entry.associationType === 'REPAIR_ORDER' && Number(entry.repairOrderId) > 0)
+      .map((entry) => Number(entry.repairOrderId)))) : [];
+  };
+  const preselectRepairOrderProvider = (session, orderIds) => Promise.all([
+    loadPaymentBeneficiaries('PRO'),
+    repositoryRequest('RepoRepairOrder', { operation: 'GET', filter: 'id IN (' + orderIds.join(',') + ')' })
+  ]).then((results) => {
+    if (!paymentCatalogCurrent(session) || session.type !== 'PRO' || session.contactId != null || session.error) return null;
+    const result = results[1];
+    const orders = result && result.ok === true && Array.isArray(result.outData)
+      ? result.outData.filter((order) => order && orderIds.includes(Number(order.id))) : [];
+    const codes = Array.from(new Set(orders.map((order) => String(order.providerCode || '').trim()).filter(Boolean)));
+    if (orders.length !== orderIds.length || codes.length !== 1) {
+      session.error = codes.length > 1 ? 'Las órdenes de compra del pago tienen proveedores distintos: seleccione el proveedor.'
+        : 'No se pudo identificar el proveedor de la orden de compra: selecciónelo.';
+      notifyPaymentCatalog();
+      return null;
+    }
+    if (!session.beneficiaries.some((row) => String(row.code) === codes[0])) {
+      session.error = 'El proveedor ' + codes[0] + ' de la orden de compra no está activo: seleccione el proveedor.';
+      notifyPaymentCatalog();
+      return null;
+    }
+    return selectPaymentBeneficiary(codes[0]);
+  }).catch(() => {
+    if (paymentCatalogCurrent(session) && session.type === 'PRO' && session.contactId == null) {
+      session.error = 'No se pudo identificar el proveedor de la orden de compra: selecciónelo.';
+      notifyPaymentCatalog();
+    }
+  });
   const openPaymentCatalogs = (coverageId, payoutId, reserveType) => {
     const claim = currentClaimRef.current;
     if (!claim || !canEdit(claim)) return;
@@ -4918,7 +5029,9 @@ END CATCH;`;
       if (session.config.Claim && session.config.Claim.defaultPaymentValues) throw new Error('La configuración Claim.defaultPaymentValues requiere adaptación antes de ejecutar la solicitud.');
       const type = paymentTypeOptions()[0];
       if (!type) throw new Error('No hay tipos de beneficiario habilitados.');
-      return Promise.all([loadPaymentBeneficiaries(type.value), session.purchaseOrdersEnabled ? loadPaymentPurchaseOrders(session) : Promise.resolve(), loadPaymentStaticCatalogs().then((catalogs) => {
+      const orderIds = payoutId != null && requestedReserveType === 'IN' ? repairOrderIdsOfPayout(claim, payoutId) : [];
+      const providerFirst = orderIds.length > 0 && paymentTypeOptions().some((item) => item.value === 'PRO');
+      return Promise.all([providerFirst ? preselectRepairOrderProvider(session, orderIds) : loadPaymentBeneficiaries(type.value), session.purchaseOrdersEnabled ? loadPaymentPurchaseOrders(session) : Promise.resolve(), loadPaymentStaticCatalogs().then((catalogs) => {
         if (!paymentCatalogCurrent(session)) return;
         session.methods = catalogs.methods.filter((row) => row && (!row.module || row.module === 'PAYMENT')
           && ['cheque', 'transferencia cuenta a cuenta'].indexOf(String(row.name || '').trim().toLowerCase()) !== -1);
@@ -8532,7 +8645,22 @@ END CATCH;`;
       </Modal>
     </React.Fragment>;
   };
-  const renderFinancialSection = (config) => (
+  // MSN-000305: «Vigentes» (default) hides reversed or cancelled movements and their reversal entries; «Todos» shows them all.
+  // A selected movement that the filter hides is deselected, so no toolbar action runs on a row that is not on screen.
+  const financialRowReversed = (row) => !!row && ([2, '2'].includes(row.status)
+    || (Number(row.paid) < 0 && /^Reversi[oó]n\b/i.test(String(row.concept || '').trim())));
+  const financialScopeConfig = (config) => {
+    const scope = financialScopes[config.key] === 'ALL' ? 'ALL' : 'CURRENT';
+    const rows = scope === 'ALL' ? config.rows : config.rows.filter((row) => !financialRowReversed(row));
+    const hidden = !!config.selected && !rows.some((row) => row.id === Number(config.selectedId));
+    const noun = config.key === 'expenses' ? 'gastos' : 'pagos';
+    return Object.assign({}, config, { scope: scope, rows: rows,
+      selected: hidden ? null : config.selected, selectedId: hidden ? null : config.selectedId,
+      emptyText: rows.length || !config.rows.length ? config.emptyText
+        : 'No hay ' + noun + ' vigentes. Seleccione «Todos» para ver los movimientos revertidos o anulados.' });
+  };
+  const renderFinancialSection = (config) => renderScopedFinancialSection(financialScopeConfig(config));
+  const renderScopedFinancialSection = (config) => (
     <section className={'resumen-' + config.key} aria-label={config.ariaLabel}>
       <div className="resumen-coverage-toolbar">
         <SectionTitle>{config.sectionTitle}</SectionTitle>
@@ -8568,6 +8696,11 @@ END CATCH;`;
             onClick={() => generatePaymentRequestDocument(config.selected.checkRequestId)}>Generar solicitud</Button>
           <Button size="small" type="primary" loading={sectionRefreshing} disabled={sectionRefreshing || paymentSaving}
             onClick={() => refreshSection(() => config.refresh(), config.errorSetter)}><ReloadOutlinedIcon /> Refrescar</Button>
+          <span className="resumen-financial-scope" title="Vigentes oculta los movimientos revertidos o anulados y sus reversiones">
+            <A.Radio.Group size="small" optionType="button" buttonStyle="solid" value={config.scope}
+              options={[{ label: 'Vigentes', value: 'CURRENT' }, { label: 'Todos', value: 'ALL' }]}
+              onChange={(event) => setFinancialScopes((current) => Object.assign({}, current, { [config.key]: event.target.value }))} />
+          </span>
         </div>
       </div>
       <small>Solo movimientos del siniestro actual. Disponible corresponde al saldo pendiente de solicitud del movimiento.</small>
@@ -8619,17 +8752,31 @@ END CATCH;`;
         onCancel={() => { if (!paymentSaving) config.setReserveOpen(false); }}>
         <div className="resumen-reserve-form">
           <div className="resumen-reserve-input"><label>Cobertura</label><Select size="small"
-            disabled={!editable || paymentSaving} value={config.coverageId == null ? undefined : Number(config.coverageId)}
+            optionLabelProp="children" labelInValue={config.key === 'expenses'} disabled={!editable || paymentSaving}
+            value={config.key === 'expenses'
+              ? (() => { const selected = config.coverages.find((row) => Number(row.id) === Number(config.coverageId));
+                return selected ? { key: String(selected.id), label: selected.name + ' — ' + formatAmount(selected.available) } : undefined; })()
+              : config.coverageId == null ? undefined : String(config.coverageId)}
             placeholder="Seleccione una cobertura"
-            options={config.coverages.filter((row) => row.available !== null && row.available > 0)
-              .map((row) => ({ value: row.id, label: row.name + ' — ' + formatAmount(row.available) }))}
             onChange={(value) => {
-              config.setCoverageId(value);
-              if (config.key === 'payments') openPaymentCatalogs(value, null, 'IN');
-            }} /></div>
+              const selectedValue = config.key === 'expenses' && value && typeof value === 'object'
+                ? value.key != null ? value.key : value.value : value;
+              if (config.key === 'payments') {
+                selectFinancialCoverage(selectedValue);
+                openPaymentCatalogs(selectedValue, null, 'IN');
+              } else {
+                selectExpenseFinancialCoverage(selectedValue);
+              }
+            }}>
+            {config.coverages.filter((row) => row.available !== null && row.available > 0).map((row) => (
+              <Select.Option key={row.id} value={String(row.id)}>
+                {row.name} — {formatAmount(row.available)}
+              </Select.Option>
+            ))}
+          </Select></div>
           {['payments', 'expenses'].includes(config.key) ? <div className="resumen-reserve-input">
-            <label>Objeto afectado *</label>
-            <Select size="small" aria-label="Objeto afectado" aria-required="true" allowClear
+            <label>Objeto afectado{financialObjects.rows.length > 0 ? ' *' : ''}</label>
+            <Select size="small" aria-label="Objeto afectado" aria-required={financialObjects.rows.length > 0} allowClear
               loading={financialObjects.loading} disabled={!editable || paymentSaving || financialObjects.loading || !config.coverageId}
               value={financialObjects.selectedId == null ? undefined : financialObjects.selectedId}
               placeholder="Seleccione un objeto afectado"
@@ -8669,7 +8816,8 @@ END CATCH;`;
           <div className="resumen-reserve-actions">
             <Button size="small" disabled={paymentSaving} onClick={() => config.setReserveOpen(false)}>Cancelar</Button>
             <Button size="small" type="primary" loading={paymentSaving} disabled={!editable || paymentSaving
-              || ['payments', 'expenses'].includes(config.key) && (financialObjects.loading || !!financialObjects.error || !financialObjects.selectedId)
+              || ['payments', 'expenses'].includes(config.key) && (financialObjects.loading || !!financialObjects.error
+                || financialObjects.rows.length > 0 && !financialObjects.selectedId)
               || config.key === 'payments' && paymentCatalog && paymentCatalog.purchaseOrdersEnabled
                 && paymentCatalog.purchaseOrderMode && !paymentCatalog.purchaseOrderIds.length}
               onClick={config.createReserve}>Registrar</Button>
@@ -8812,7 +8960,7 @@ END CATCH;`;
             {config.key === 'payments' ? <div className="resumen-payment-request-detail-wide">
               <span>Solicitudes asociadas al movimiento</span>
               {(currentClaimRef.current.Payments || []).filter((request) => {
-                try { return paymentRequestPayoutIds(request).includes(Number(detail.id)); } catch (error) { return false; }
+                try { return paymentRequestPayoutIds(request, currentClaimRef.current.Payments || []).includes(Number(detail.id)); } catch (error) { return false; }
               }).map((request) => <div key={request.id}>Solicitud #{request.id} — {displayValue(request.entityState)}{' '}
                 <Button size="small" disabled={!editable || paymentSaving || request.entityState !== 'StartEvent_1'}
                   onClick={() => requestPaymentReversal(request.id)}>Revertir solicitud #{request.id}</Button>
@@ -9264,6 +9412,9 @@ END CATCH;`;
       .resumen-shell .resumen-payments,.resumen-shell .resumen-expenses,.resumen-shell .resumen-recoveries{display:flex;flex:1 1 auto;min-height:0;flex-direction:column;gap:12px}
       .resumen-shell .resumen-coverage-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
       .resumen-shell .resumen-coverage-toolbar .ant-btn{height:28px;border-radius:6px}
+      .resumen-shell .resumen-financial-scope{display:inline-flex;align-items:center;height:28px!important;vertical-align:middle}
+      .resumen-shell .resumen-financial-scope .ant-radio-group{display:inline-flex;height:28px!important;line-height:28px!important}
+      .resumen-shell .resumen-financial-scope .ant-radio-button-wrapper{box-sizing:border-box;height:28px!important;min-height:28px!important;line-height:26px!important;padding:0 9px}
       .resumen-shell .resumen-table-wrap{flex:0 0 auto;max-width:100%;overflow:auto;border:1px solid #cbd1d8;border-radius:6px;background:#fff}
       .resumen-shell .resumen-data-table{width:100%;min-width:1040px;border-collapse:collapse;font-size:12px;line-height:18px}
       .resumen-shell .resumen-payments .resumen-data-table,.resumen-shell .resumen-expenses .resumen-data-table{min-width:1480px;table-layout:fixed}
@@ -10100,9 +10251,10 @@ END CATCH;`;
           reserveOpen: expenseReserveModalOpen, setReserveOpen: setExpenseReserveModalOpen,
           checkOpen: expenseCheckRequestModalOpen, setCheckOpen: setExpenseCheckRequestModalOpen,
           openReserve: () => {
-            const selectedExpenseCoverage = expenseCoverageRows.find((row) => row.id === Number(selectedCoverageId));
+            const availableExpenseCoverages = expenseCoverageRows.filter((row) => row.available !== null && row.available > 0);
+            const selectedExpenseCoverage = availableExpenseCoverages.find((row) => row.id === Number(selectedCoverageId));
             selectExpenseFinancialCoverage(selectedExpenseCoverage ? selectedExpenseCoverage.id
-              : expenseCoverageRows.length === 1 ? expenseCoverageRows[0].id : null);
+              : availableExpenseCoverages.length === 1 ? availableExpenseCoverages[0].id : null);
             setExpenseError('');
             setExpenseReserveModalOpen(true);
           },
@@ -10161,7 +10313,7 @@ END CATCH;`;
           </section>
 
         ) : activeTab === 'repairOrders' ? (
-          <section className="resumen-repair-orders" aria-label="Órdenes de Reparación del siniestro">
+          <section className="resumen-repair-orders notranslate" translate="no" aria-label="Órdenes de Reparación del siniestro">
             <SectionTitle>Órdenes de Reparación</SectionTitle>
             <ClaimRepairOrdersTab claim={currentClaimRef.current} config={repairOrdersConfig} onChanged={refreshClaim}
               onGeneratePayment={createPaymentFromRepairOrders} />

@@ -12,6 +12,34 @@
  
   try
   {
+
+    // AXX-2412 / GLOBUAT-263 (2026-09-30): el selector de roles entrega [{role:'X'}] al seleccionar y
+    // ['X'] al deseleccionar. Un codigo suelto se dibuja como un chip vacio con su "x" y, al volver a
+    // elegir un rol, se guarda un rol vacio. Se deja el campo siempre como [{role:'X'}], sin vacios ni
+    // repetidos, para que cada chip muestre el nombre del rol del catalogo.
+    normalizaRolesDelCampo();
+
+    function normalizaRolesDelCampo() {
+      try {
+        if (typeof contactForm === 'undefined' || !contactForm) return;
+        const actual = contactForm.getFieldValue('Roles');
+        if (!Array.isArray(actual)) return;
+        const vistos = {};
+        const limpio = [];
+        actual.forEach(x => {
+          const item = (x && typeof x === 'object') ? x : { role: x };
+          const codigo = item.role;
+          if (!codigo || vistos[codigo]) return;
+          vistos[codigo] = true;
+          limpio.push(item);
+        });
+        const cambio = limpio.length !== actual.length || actual.some(x => !x || typeof x !== 'object');
+        if (cambio) setTimeout(() => contactForm.setFieldsValue({ Roles: limpio }), 0);
+      } catch (error) {
+        console.error(error);
+      }
+    }
+
     
     //console.log('Validación de Roles: ' + v);
     //var isValid = EsValidoPorRolReasegurador(v);
@@ -28,7 +56,7 @@
         
         const esCliente         = tieneRol("PRE");
         const esEmpleado        = tieneRol("EMP");
-        const esCorredor        = tieneRol("COR");
+        const esCorredor        = tieneRol("BRO");
         const esBanco           = tieneRol("BNK");
         const esGrupoEconomico  = tieneRol("GEC");
         const esConsorcio       = tieneRol("CON");
@@ -196,17 +224,8 @@
     //////////////////////////////////////////////////////////////////////////////////////////
 
     function setCobisDefaultValue(esGEC) {
-      const { isPerson } = contactForm.getFieldsValue();
-
+      // AXX-1726: inicializar al cargar FRMDatoContactoPA_1, nunca al validar.
       $('#nationalId').prop('readonly', false);
-      
-      if (!isPerson) {
-          contactForm.setFieldsValue({
-              nationalId: 0
-          });
-        
-          $('#nationalId').prop('readonly', esGEC);
-      }
     }
 
     // Caché global mientras viva el formulario
@@ -296,7 +315,7 @@
           const $acta = $("#actaConsorcial");
     
           if ($tab.length && $acta.length) {
-            $acta.prop("required", esConsorcio);
+            $acta.prop("required", false);
             resolve(true);
             return;
           }

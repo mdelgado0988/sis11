@@ -3,8 +3,9 @@
  * @name Fusion-de-Solicitudes
  * @description Vista que permite realizar la fusión de pagos agrupados por beneficiarios
  * @purpose Permite al usuario realizar fusiones de varias solicitudes en una validando el beneficiario y de la misma manera generar el reporte de solicitud de pago.
- * @version 1.0.0
+ * @version 1.1.0
  * @created 2026-10-12
+ * @changes 1.1.0 (MSN-000305): «Revertir fusión» on merged requests.
  */
 () => {
   const Card = A.Card;
@@ -33,6 +34,9 @@
   const [mergeError, setMergeError] = React.useState('');
   const [merging, setMerging] = React.useState(false);
   const [mergeReference, setMergeReference] = React.useState('');
+  const [unmergingId, setUnmergingId] = React.useState(null);
+  const [unmergeError, setUnmergeError] = React.useState('');
+  const unmergeLock = React.useRef(false);
   const mounted = React.useRef(true);
   const queryVersion = React.useRef(0);
   const mergeLock = React.useRef(false);
@@ -504,6 +508,116 @@
       if (mounted.current) setMerging(false);
     });
   };
+  // MSN-000305: «Revertir fusión» returns every request merged into a merged request to its own workflow state (native
+  // UndoMerge, one per request), moves the merged request's workflow to «Rechazado» (GotoStep REJECTED) and marks the
+  // merged request REJECTED: the merge leaves its workflow without the request's id, so GotoStep cannot write that state
+  // on the request itself. Allowed while the merged request has no check number and its workflow has not reached check
+  // printing or payment. Each step is read back; running it again finishes a reversal that stopped half way.
+  const mergeReversalBusy = () => loading || merging || mergeVisible || exporting || documentOpening || unmergingId !== null;
+  const readMergeFamily = parentId => exe('RepoClaimPayment', {
+    operation: 'GET', filter: 'id=' + parentId + ' OR parentId=' + parentId, size: 0, page: 0
+  }).then(response => {
+    if (!response || response.ok !== true || !Array.isArray(response.outData)) {
+      throw new Error(message(response, 'No se pudo leer la solicitud fusionada #' + parentId + '.'));
+    }
+    const parents = response.outData.filter(row => row && Number(row.id) === parentId);
+    if (parents.length !== 1) throw new Error('La solicitud fusionada #' + parentId + ' ya no existe.');
+    return { parent: parents[0], children: response.outData.filter(row => row && Number(row.id) !== parentId && Number(row.parentId) === parentId)
+      .sort((left, right) => Number(left.id) - Number(right.id)) };
+  });
+  const readMergeProcess = processId => exe('GetProcesses', { filter: 'id=' + Number(processId), page: 0, size: 0 }).then(result => {
+    const found = result && result.ok === true && Array.isArray(result.outData) ? result.outData : [];
+    if (found.length !== 1 || Number(found[0].id) !== Number(processId)) throw new Error('No se pudo verificar el flujo de la solicitud fusionada.');
+    return found[0];
+  });
+  const processRejected = process => !!process && String(process.entityState || '').trim().toUpperCase() === 'REJECTED';
+  const mergeReversalIssue = (parent, children, process) => {
+    const id = Number(parent.id);
+    if (!isMerged(parent.producer)) return 'La solicitud #' + id + ' no es una solicitud fusionada.';
+    const state = String(parent.entityState || '').trim().toUpperCase();
+    if (excludedStates.includes(state)) return 'La solicitud fusionada #' + id + ' está en estado ' + state + ' y ya no se puede revertir.';
+    if (parent.checkNum != null && String(parent.checkNum).trim() !== '') return 'La solicitud fusionada #' + id + ' ya tiene el cheque ' + parent.checkNum + '.';
+    if (!process) return 'No se pudo verificar el flujo de la solicitud fusionada #' + id + '.';
+    if (processRejected(process)) {
+      return children.length ? 'El flujo de la solicitud fusionada #' + id + ' ya está rechazado pero conserva solicitudes unidas. Revise la solicitud.' : '';
+    }
+    if (process.finalizado) return 'El flujo de la solicitud fusionada #' + id + ' ya terminó.';
+    const step = String(process.estado || process.estadoId || '').trim();
+    if (/cheque|impres|pagar/i.test(step)) return 'La solicitud fusionada #' + id + ' ya está en «' + step + '»: no se puede revertir.';
+    if (children.some(child => String(child.entityState || '').trim().toUpperCase() !== 'MERGED')) {
+      return 'Una solicitud de la fusión #' + id + ' ya no está fusionada. Pulse Actualizar y revise la solicitud.';
+    }
+    const sum = children.reduce((total, child) => total + Number(child.total || 0), 0);
+    if (!Number.isFinite(sum) || Math.abs(sum - Number(parent.total || 0)) > 0.005) {
+      return 'El total de la solicitud fusionada #' + id + ' no coincide con el de sus solicitudes. Revise la solicitud antes de revertir.';
+    }
+    return '';
+  };
+  const runMergeReversal = parentId => {
+    unmergeLock.current = true;
+    setUnmergingId(parentId); setUnmergeError(''); setNotice('');
+    let separated = [], workflowRejected = false;
+    const retry = ' Ejecute de nuevo «Revertir fusión» para terminar.';
+    return readMergeFamily(parentId).then(family => {
+      if (!positiveId(family.parent.processId)) throw new Error('La solicitud fusionada #' + parentId + ' no tiene flujo de trabajo para rechazarla.');
+      return readMergeProcess(family.parent.processId).then(process => {
+        const issue = mergeReversalIssue(family.parent, family.children, process);
+        if (issue) throw new Error(issue);
+        workflowRejected = processRejected(process);
+        return family.children.reduce((sequence, child) => sequence.then(() => exe('UndoMerge', { paymentId: Number(child.id) }).then(result => {
+          if (!result || result.ok !== true) {
+            throw new Error(message(result, 'No se pudo separar la solicitud #' + child.id + '.')
+              + (separated.length ? ' Ya se separaron ' + separated.map(item => '#' + item).join(', ') + '.' + retry : ''));
+          }
+          separated = separated.concat(Number(child.id));
+        })), Promise.resolve());
+      });
+    }).then(() => readMergeFamily(parentId)).then(fresh => {
+      if (fresh.children.length) throw new Error('Quedan solicitudes unidas a la solicitud fusionada #' + parentId + '.' + retry);
+      if (workflowRejected) return fresh;
+      return exe('GotoStep', { procesoId: Number(fresh.parent.processId), estado: 'REJECTED' }).then(result => {
+        if (!result || result.ok !== true) {
+          throw new Error(message(result, 'No se pudo rechazar el flujo de la solicitud fusionada #' + parentId + '.') + ' Las solicitudes ya quedaron separadas.' + retry);
+        }
+        return readMergeFamily(parentId);
+      });
+    }).then(fresh => {
+      if (String(fresh.parent.entityState || '').trim().toUpperCase() === 'REJECTED') return fresh;
+      return exe('SetField', { entity: 'ClaimPayment', entityId: parentId, fieldValue: "entityState='REJECTED'", raw: true }).then(result => {
+        if (!result || result.ok !== true) {
+          throw new Error(message(result, 'No se pudo marcar como rechazada la solicitud fusionada #' + parentId + '.') + retry);
+        }
+        return readMergeFamily(parentId);
+      });
+    }).then(fresh => readMergeProcess(fresh.parent.processId).then(process => {
+      if (fresh.children.length || String(fresh.parent.entityState || '').trim().toUpperCase() !== 'REJECTED' || !processRejected(process)) {
+        throw new Error('No se pudo verificar el rechazo de la solicitud fusionada #' + parentId + '. Pulse Actualizar y revise la solicitud.');
+      }
+      if (!mounted.current) return null;
+      const summary = 'Fusión #' + parentId + ' revertida: la solicitud fusionada quedó rechazada'
+        + (separated.length ? ' y las solicitudes ' + separated.map(item => '#' + item).join(', ') + ' vuelven a estar disponibles.' : '.');
+      return loadPayments(1).then(() => { if (mounted.current) setNotice(summary); });
+    })).catch(failure => {
+      if (mounted.current) setUnmergeError((failure && failure.message) || 'No se pudo revertir la fusión.');
+      if (mounted.current && separated.length) loadPayments(1);
+    }).finally(() => {
+      unmergeLock.current = false;
+      if (mounted.current) setUnmergingId(null);
+    });
+  };
+  const revertMerge = row => {
+    if (!row || !isMerged(row.producer) || !positiveId(row.id) || unmergeLock.current || mergeLock.current || exportLock.current
+      || documentLock.current || loadingRef.current || !mounted.current) return;
+    const parentId = Number(row.id);
+    setUnmergeError('');
+    Modal.confirm({
+      title: 'Revertir fusión #' + parentId,
+      content: 'Las solicitudes unidas en la solicitud fusionada #' + parentId + ' vuelven a quedar separadas, cada una en su estado, '
+        + 'y la solicitud fusionada se rechaza. ¿Desea continuar?',
+      okText: 'Sí, revertir fusión', cancelText: 'Cancelar',
+      onOk: () => runMergeReversal(parentId)
+    });
+  };
   const documentUrl = value => {
     if (typeof value !== 'string' || !/^\/(?!\/)/.test(value) || /[\\\x00-\x1f?#]/.test(value)) return null;
     let decoded;
@@ -766,15 +880,20 @@
     download: 'M472 128h80v384h128L512 704 344 512h128V128zM160 800h704v80H160z',
     filter: 'M128 160h768L560 544v256l-96 64V544L128 160z',
     merge: 'M192 128h80v192l200 160V128h80v352l200-160V128h80v232L552 584v152h120L512 896 352 736h120V584L192 360V128z',
-    document: 'M224 96h384l192 192v640H224V96zm80 80v672h416V336H560V176H304zm48 256h288v64H352v-64zm0 144h288v64H352v-64z'
+    document: 'M224 96h384l192 192v640H224V96zm80 80v672h416V336H560V176H304zm48 256h288v64H352v-64zm0 144h288v64H352v-64z',
+    undo: 'M296 224L112 408l184 184V456h336a136 136 0 0 1 0 272H384v80h248a216 216 0 0 0 0-432H296V224z'
   };
   const ActionIcon = (props) => React.createElement('span', { className: 'anticon fusion-requests-action-icon', 'aria-hidden': true },
     React.createElement('svg', { viewBox: '64 64 896 896', width: '1em', height: '1em', fill: 'currentColor', focusable: false },
       React.createElement('path', { d: actionPaths[props.name] })));
   // Only verified API fields are mapped; unknown columns remain blank.
   const columns = [
-    { title: 'Acciones', key: 'document', width: 135, render: (value, row) => (
-      <Button className="fusion-requests-action" disabled={documentOpening || loading || merging || mergeVisible || exporting} loading={documentOpening} onClick={() => openPaymentDocument(row)}><ActionIcon name="document" />Solicitud</Button>
+    { title: 'Acciones', key: 'document', width: 170, render: (value, row) => (
+      <div className="fusion-requests-row-actions">
+        <Button className="fusion-requests-action" disabled={documentOpening || loading || merging || mergeVisible || exporting} loading={documentOpening} onClick={() => openPaymentDocument(row)}><ActionIcon name="document" />Solicitud</Button>
+        {isMerged(row.producer) ? <Button className="fusion-requests-action fusion-requests-unmerge" danger disabled={mergeReversalBusy()}
+          loading={unmergingId === Number(row.id)} onClick={event => { event.stopPropagation(); revertMerge(row); }}><ActionIcon name="undo" />Revertir fusión</Button> : null}
+      </div>
     ) },
     { title: 'Id', dataIndex: 'id', width: 75, align: 'center' },
     { title: 'No. Siniestro', dataIndex: 'claimId', width: 100, align: 'center' },
@@ -841,6 +960,7 @@
         .fusion-requests-amount-positive { color:#238636; font-weight:600; }
         .fusion-requests-amount-negative { color:#cf222e; font-weight:600; }
         .fusion-requests-merged { color:#1677ff; font-weight:600; }
+        .fusion-requests-row-actions { display:flex; flex-direction:column; align-items:stretch; gap:4px; }
         .fusion-requests-ellipsis { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
         .fusion-requests-shell .ant-checkbox-inner { width:16px; height:16px; border:1px solid #8f9aa7!important; border-radius:3px; background:#fff; }
         .fusion-requests-shell .ant-checkbox:hover .ant-checkbox-inner, .fusion-requests-shell .ant-checkbox-wrapper:hover .ant-checkbox-inner { border-color:#8da9c2!important; }
@@ -905,6 +1025,7 @@
         {error && <Alert type="error" showIcon message={error} description="Pulse Actualizar para reintentar la consulta." />}
         {exportError && <Alert type="error" showIcon message={exportError} />}
         {documentError && <Alert type="error" showIcon message={documentError} />}
+        {unmergeError && <Alert type="error" showIcon message={unmergeError} closable onClose={() => setUnmergeError('')} />}
         {notice && <Alert type="success" showIcon message={notice} />}
         <div className="fusion-requests-section">
           <h3>Solicitudes pendientes de ejecución</h3>
@@ -920,7 +1041,7 @@
                 toggleRowSelection(row);
               }
             })}
-            scroll={{ x: 1445, y: tableScrollY }} loading={loading} pagination={{ current: page, pageSize: pageSize, total: total, showSizeChanger: false, disabled: loading || merging || mergeVisible, onChange: nextPage => loadPayments(nextPage), showTotal: count => count + ' solicitudes' }}
+            scroll={{ x: 1480, y: tableScrollY }} loading={loading} pagination={{ current: page, pageSize: pageSize, total: total, showSizeChanger: false, disabled: loading || merging || mergeVisible, onChange: nextPage => loadPayments(nextPage), showTotal: count => count + ' solicitudes' }}
             locale={{ emptyText: <div className="fusion-requests-empty">{error ? 'Consulta no disponible.' : loading ? 'Consultando solicitudes…' : 'No hay solicitudes pendientes para mostrar.'}</div> }} />
         </div>
         <Drawer title="Filtro de pagos" placement="right" visible={filtersVisible} width={560}
