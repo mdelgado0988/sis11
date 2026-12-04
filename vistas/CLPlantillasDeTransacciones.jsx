@@ -2,6 +2,14 @@
  * @author aiden_mission_configurator
  * @created 2026-11-09
  * @name CLPlantillasDeTransacciones
+ * @version 1.2.0 (2026-12-04, MSN-000327 / AXX-13619, globaluat) Impuestos, deducciones y retenciones de la solicitud de
+ *          pago como parametros contables: las cadenas cmdContabilizaPagoTesoreriaDTO y cmdContabilizacionSolicitudDTO
+ *          devuelven una variable de monto por cada codigo de ValueAddedCatalog (_Impuesto13, _Deduccion10, _Retencion5,
+ *          ...), los totales (_TotalImpuestos, _TotalDeducciones, _TotalRetenciones) y la lista _impuestos. El catalogo
+ *          las lee de la tabla al abrir la vista y las ofrece en el catalogo de variables, en "View Accounts"
+ *          (VariableDebito/VariableCredito y {Variable} de la Descripcion) y en la validacion. Las plantillas de pago
+ *          usan la cadena cmdPlantillaScanSinCeros: la cadena de datos se toma de su context. Se agrega al catalogo la
+ *          cadena cmdContabilizacionSolicitudDTO (plantilla PagoSolicitudManual).
  * @version 1.1.0 (2026-11-27, MSN-000285 / AXX-12159, globaluat) Plantilla PagoTesoreria: el catalogo de variables
  *          incluye cmdContabilizaPagoTesoreriaDTO y "View Accounts" abre la tabla cfgTransaccionesTesoreria con las
  *          variables de monto sugeridas en VariableDebito/VariableCredito, la lista de variables de la Descripcion,
@@ -413,6 +421,16 @@
        chains: fields each scan chain returns (documented from global1). Add a chain here when a new template uses it,
        so its variables can be checked. */
     var entries = function (rows) { return rows.map(function (r) { return { name: r[0], description: r[1], purpose: r[2], usage: r[3] }; }); };
+
+    /* MSN-000327: impuestos, deducciones y retenciones de la solicitud de pago. Los totales y la lista impuestos son
+       fijos y estan aqui; la variable de cada codigo de ValueAddedCatalog se agrega al leer la tabla (applyTaxRows). */
+    var TAX_TOTALS = ["TotalImpuestos", "TotalDeducciones", "TotalRetenciones"];
+    var TAX_FIXED = entries([
+      ["_TotalImpuestos", "Suma de los impuestos (tipo TAX) de la solicitud; 0 si no tiene.", "Importe de una l\u00ednea con todos los impuestos juntos; la plantilla decide si va al d\u00e9bito o al cr\u00e9dito.", "debit: _TotalImpuestos"],
+      ["_TotalDeducciones", "Suma de las deducciones (tipo DED) de la solicitud; 0 si no tiene.", "Importe de una l\u00ednea con todas las deducciones juntas; la plantilla decide si va al d\u00e9bito o al cr\u00e9dito.", "credit: _TotalDeducciones"],
+      ["_TotalRetenciones", "Suma de las retenciones (tipo RET) de la solicitud; 0 si no tiene.", "Importe de una l\u00ednea con todas las retenciones juntas; la plantilla decide si va al d\u00e9bito o al cr\u00e9dito.", "credit: _TotalRetenciones"],
+      ["_impuestos", "Lista con un elemento por cada impuesto, deducci\u00f3n o retenci\u00f3n de la solicitud (variable, codigo, tipo, nombre, tasa, base, monto).", "Crear una l\u00ednea por cada uno con map; el monto es positivo y la plantilla decide si va al d\u00e9bito o al cr\u00e9dito.", "map: _impuestos (luego debit: _item.monto, comments: _item.nombre)"]
+    ]);
     var CATALOG = {
       chains: {
         cmdGetAnticipoContext: {
@@ -520,9 +538,9 @@
           template: "PagoTesoreria", trigger: "Vista 82 CLPagos al ejecutar la solicitud (sin disparador), scanContext {id}; l\u00edneas de la tabla cfgTransaccionesTesoreria",
           tableVariables: {
             amountColumns: ["VariableDebito", "VariableCredito"],
-            amounts: ["MontoCheque", "MontoPago"],
+            amounts: ["MontoCheque", "MontoPago"].concat(TAX_TOTALS),
             textColumns: ["Descripcion"],
-            text: ["NumeroSolicitud", "MontoCheque", "MontoPago", "Beneficiario", "Concepto", "NumeroReclamo", "CodigoAsegurado", "CodigoTipoPago", "TipoPago", "Moneda"]
+            text: ["NumeroSolicitud", "MontoCheque", "MontoPago", "Beneficiario", "Concepto", "NumeroReclamo", "CodigoAsegurado", "CodigoTipoPago", "TipoPago", "Moneda"].concat(TAX_TOTALS)
           },
           fields: entries([
             ["_id", "Id de la solicitud de pago.", "Identificar la solicitud.", "entityId: _id"],
@@ -545,7 +563,30 @@
             ["_unique", "Clave TX-PT#<id>.", "Clave para uniqueKey; evita duplicados.", "uniqueKey: _unique"],
             ["_code", "C\u00f3digo del asiento (PagoTesoreria).", "C\u00f3digo del asiento.", "code: _code"],
             ["_description", "Texto Pago de Solicitud <id> <tipo de pago>.", "Descripci\u00f3n del asiento.", "description: _description"]
-          ])
+          ]).concat(TAX_FIXED)
+        },
+        cmdContabilizacionSolicitudDTO: {
+          template: "PagoSolicitudManual", trigger: "Disparador 16 (ExeClaimPayment) para solicitudes manuales sin reclamo, scanContext {id}",
+          fields: entries([
+            ["_id", "Id de la solicitud de pago.", "Identificar la solicitud.", "entityId: _id"],
+            ["_monto", "Monto neto de la solicitud (el total).", "Importe de la l\u00ednea del haber.", "credit: _monto"],
+            ["_montoDebe", "Total m\u00e1s la retenci\u00f3n de ITBMS (igual al total si no hay ITBMS).", "Importe de la l\u00ednea del debe.", "debit: _montoDebe"],
+            ["_itbmsRetenido", "Retenci\u00f3n de ITBMS (l\u00ednea RET c\u00f3digo 5) de la solicitud; 0 si no tiene.", "Importe de la l\u00ednea de la retenci\u00f3n.", "credit: _itbmsRetenido"],
+            ["_cuentaItbmsRetenido", "Cuenta contable de la retenci\u00f3n de ITBMS.", "Cuenta de la l\u00ednea de la retenci\u00f3n.", "account: _cuentaItbmsRetenido"],
+            ["_cuentaBancaria", "Cuenta contable de la cuenta origen del pago (vac\u00eda si no tiene).", "Cuenta de la l\u00ednea.", "account: _cuentaBancaria"],
+            ["_cuentaDebe", "CuentaDebe del tipo de pago (tabla CuentaTipoPagoSolicitud).", "Cuenta de la l\u00ednea del debe.", "account: _cuentaDebe"],
+            ["_cuentaHabe", "CuentaHabe del tipo de pago; si est\u00e1 vac\u00eda, la cuenta contable de la cuenta origen o la de la tabla CuentaOrigenAutomatica.", "Cuenta de la l\u00ednea del haber.", "account: _cuentaHabe"],
+            ["_cuentaOrigenId", "Id de la cuenta origen del pago.", "Armar comentarios.", "comments: \"'Cuenta origen ' + _cuentaOrigenId\""],
+            ["_cuentaOrigenAutomatica", "Verdadero si el haber usa una cuenta de la tabla CuentaOrigenAutomatica.", "Condiciones de la l\u00ednea.", "condition: _cuentaOrigenAutomatica"],
+            ["_cuentaOrigenAutomaticaId", "Id de la cuenta origen autom\u00e1tica usada (vac\u00edo si no aplica).", "Armar comentarios.", "comments: _cuentaOrigenAutomaticaId"],
+            ["_notaCuentaOrigen", "Texto \" (cuenta origen autom\u00e1tica <id>)\" o vac\u00edo.", "Agregarlo al comentario de la l\u00ednea del haber.", "comments: \"'Pago ' + _tipoPago + _notaCuentaOrigen\""],
+            ["_tipoPago", "Nombre del tipo de pago.", "Armar comentarios.", "comments: _tipoPago"],
+            ["_tipoPagoCode", "C\u00f3digo del tipo de pago.", "Armar comentarios.", "comments: _tipoPagoCode"],
+            ["_referencia", "Texto Pago de Solicitud # <id>.", "Referencia del asiento.", "reference: _referencia"],
+            ["_unique", "Clave TX-S#<id>.", "Clave para uniqueKey; evita duplicados.", "uniqueKey: _unique"],
+            ["_code", "C\u00f3digo del asiento (PagoSolicitud).", "C\u00f3digo del asiento.", "code: _code"],
+            ["_description", "Texto Pago de Solicitud <id> <tipo de pago>.", "Descripci\u00f3n del asiento.", "description: _description"]
+          ]).concat(TAX_FIXED)
         }
       },
       engine: entries([
@@ -591,6 +632,56 @@
         { key: "chain", title: "Datos de la cadena " + (chain || "(sin cadena)"), info: info || null, items: info ? info.fields : [] },
         { key: "engine", title: "Variables del motor", items: CATALOG.engine }
       ];
+    };
+
+    /* ---- MSN-000327: cadena de datos y variables de impuestos ---- */
+    //las plantillas de pago usan el envoltorio cmdPlantillaScanSinCeros: la cadena que devuelve los datos esta en su
+    //context, por ejemplo {templateCode:'PagoTesoreria',chain:'cmdContabilizaPagoTesoreriaDTO',context:"{ id: _id }"}
+    var SCAN_WRAPPER = "cmdPlantillaScanSinCeros";
+    var dataChain = function (chain, context) {
+      var name = typeof chain === "string" ? chain.trim() : "";
+      if (name !== SCAN_WRAPPER) return name;
+      var m = /\bchain\s*:\s*\\?(['"])([A-Za-z0-9_]+)\\?\1/.exec(typeof context === "string" ? context : "");
+      return m ? m[2] : name;
+    };
+    var TAX_CHAINS = ["cmdContabilizaPagoTesoreriaDTO", "cmdContabilizacionSolicitudDTO"];
+    var taxApplied = [];
+    var taxVariableName = function (taxType, code) {
+      var type = taxType === undefined || taxType === null ? "" : String(taxType);
+      var prefix = type === "TAX" ? "Impuesto" : type === "DED" ? "Deduccion" : type === "RET" ? "Retencion" : "Cargo" + type.replace(/[^A-Za-z0-9]/g, "");
+      return prefix + String(code).replace(/[^A-Za-z0-9]/g, "");
+    };
+    //rows of ValueAddedCatalog {code, name, rate, taxType}: one amount variable per row in both payment chains, in the
+    //catalog fields and in the variables the cfgTransaccionesTesoreria table accepts; it can be called again
+    var applyTaxRows = function (rows) {
+      var items = [], names = [];
+      (rows || []).forEach(function (r) {
+        if (!r || r.code === undefined || r.code === null) return;
+        var name = taxVariableName(r.taxType, r.code);
+        if (names.indexOf(name) >= 0) return;
+        names.push(name);
+        var type = r.taxType === undefined || r.taxType === null ? "" : String(r.taxType);
+        var rate = Number(r.rate);
+        var shown = r.name === undefined || r.name === null ? String(r.code) : String(r.name);
+        items.push({
+          name: "_" + name,
+          description: "Monto de " + shown + " (tipo " + type + (isNaN(rate) ? "" : ", tasa " + Math.round(rate * 10000) / 100 + " %") + ") de la solicitud; 0 si no la tiene.",
+          purpose: "Importe de una l\u00ednea; es positivo y la plantilla decide si va al d\u00e9bito o al cr\u00e9dito.",
+          usage: (type === "RET" || type === "DED" ? "credit: _" : "debit: _") + name,
+          taxRow: true
+        });
+      });
+      var notApplied = function (n) { return taxApplied.indexOf(n) < 0; };
+      TAX_CHAINS.forEach(function (c) {
+        var info = CATALOG.chains[c];
+        info.fields = info.fields.filter(function (f) { return !f.taxRow; }).concat(items);
+        if (info.tableVariables) {
+          info.tableVariables.amounts = info.tableVariables.amounts.filter(notApplied).concat(names);
+          info.tableVariables.text = info.tableVariables.text.filter(notApplied).concat(names);
+        }
+      });
+      taxApplied = names;
+      return names.length;
     };
 
     /* ---- validation: engine rules documented for ExeTransactionTemplate ---- */
@@ -704,7 +795,7 @@
       } else if (sc.cmd === "ExeChain") {
         var scData = isPlainObject(sc.data) ? sc.data : {};
         if (typeof scData.chain !== "string" || !scData.chain.trim()) add("error", ["scanCommand", "data", "chain"], "Falta la cadena (chain) del scanCommand.", "Indic\u00e1 la cadena que devuelve las filas, por ejemplo chain: cmdGetAnticipoContext.");
-        else chain = scData.chain.trim();
+        else chain = dataChain(scData.chain, scData.context);
       }
       var chainInfo = chain ? CATALOG.chains[chain] || null : null;
       var chainRoots = {};
@@ -879,6 +970,8 @@
 
     return {
       CATALOG: CATALOG,
+      dataChain: dataChain,
+      applyTaxRows: applyTaxRows,
       catalogGroups: catalogGroups,
       validate: validate,
       formulaTokens: formulaTokens,
@@ -906,6 +999,19 @@
     };
   })();
   /* TPL:END */
+
+  /* MSN-000327: lee ValueAddedCatalog una sola vez y agrega sus codigos al catalogo (impuestos, deducciones y
+     retenciones de la solicitud de pago). Si la lectura falla el catalogo queda como estaba y la proxima llamada reintenta. */
+  var taxCatalogLoad = null;
+  var loadTaxCatalog = function () {
+    if (!taxCatalogLoad) {
+      taxCatalogLoad = exe("RepoValueAddedCatalog", { operation: "GET" }).then(function (r) {
+        if (r && r.ok && Array.isArray(r.outData)) TPL.applyTaxRows(r.outData);
+        else taxCatalogLoad = null;
+      }, function () { taxCatalogLoad = null; });
+    }
+    return taxCatalogLoad;
+  };
 
   /* ---------- iconos: los mismos glifos outlined de @ant-design/icons ---------- */
   var ICON_PATHS = {"check":{"vb":"64 64 896 896","p":["M912 190h-69.9c-9.8 0-19.1 4.5-25.1 12.2L404.7 724.5 207 474a32 32 0 00-25.1-12.2H112c-6.7 0-10.4 7.7-6.3 12.9l273.9 347c12.8 16.2 37.4 16.2 50.3 0l488.4-618.9c4.1-5.1.4-12.8-6.3-12.8z"]},"delete":{"vb":"64 64 896 896","p":["M360 184h-8c4.4 0 8-3.6 8-8v8h304v-8c0 4.4 3.6 8 8 8h-8v72h72v-80c0-35.3-28.7-64-64-64H352c-35.3 0-64 28.7-64 64v80h72v-72zm504 72H160c-17.7 0-32 14.3-32 32v32c0 4.4 3.6 8 8 8h60.4l24.7 523c1.6 34.1 29.8 61 63.9 61h454c34.2 0 62.3-26.8 63.9-61l24.7-523H888c4.4 0 8-3.6 8-8v-32c0-17.7-14.3-32-32-32zM731.3 840H292.7l-24.2-512h487l-24.2 512z"]},"file":{"vb":"64 64 896 896","p":["M854.6 288.6L639.4 73.4c-6-6-14.1-9.4-22.6-9.4H192c-17.7 0-32 14.3-32 32v832c0 17.7 14.3 32 32 32h640c17.7 0 32-14.3 32-32V311.3c0-8.5-3.4-16.7-9.4-22.7zM790.2 326H602V137.8L790.2 326zm1.8 562H232V136h302v216a42 42 0 0042 42h216v494z"]},"folder-open":{"vb":"64 64 896 896","p":["M928 444H820V330.4c0-17.7-14.3-32-32-32H473L355.7 186.2a8.15 8.15 0 00-5.5-2.2H96c-17.7 0-32 14.3-32 32v592c0 17.7 14.3 32 32 32h698c13 0 24.8-7.9 29.7-20l134-332c1.5-3.8 2.3-7.9 2.3-12 0-17.7-14.3-32-32-32zM136 256h188.5l119.6 114.4H748V444H238c-13 0-24.8 7.9-29.7 20L136 643.2V256zm635.3 512H159l103.3-256h612.4L771.3 768z"]},"reload":{"vb":"64 64 896 896","p":["M909.1 209.3l-56.4 44.1C775.8 155.1 656.2 92 521.9 92 290 92 102.3 279.5 102 511.5 101.7 743.7 289.8 932 521.9 932c181.3 0 335.8-115 394.6-276.1 1.5-4.2-.7-8.9-4.9-10.3l-56.7-19.5a8 8 0 00-10.1 4.8c-1.8 5-3.8 10-5.9 14.9-17.3 41-42.1 77.8-73.7 109.4A344.77 344.77 0 01655.9 829c-42.3 17.9-87.4 27-133.8 27-46.5 0-91.5-9.1-133.8-27A341.5 341.5 0 01279 755.2a342.16 342.16 0 01-73.7-109.4c-17.9-42.4-27-87.4-27-133.9s9.1-91.5 27-133.9c17.3-41 42.1-77.8 73.7-109.4 31.6-31.6 68.4-56.4 109.3-73.8 42.3-17.9 87.4-27 133.8-27 46.5 0 91.5 9.1 133.8 27a341.5 341.5 0 01109.3 73.8c9.9 9.9 19.2 20.4 27.8 31.4l-60.2 47a8 8 0 003 14.1l175.6 43c5 1.2 9.9-2.6 9.9-7.7l.8-180.9c-.1-6.6-7.8-10.3-13-6.2z"]},"rocket":{"vb":"64 64 896 896","p":["M864 736c0-111.6-65.4-208-160-252.9V317.3c0-15.1-5.3-29.7-15.1-41.2L536.5 95.4C530.1 87.8 521 84 512 84s-18.1 3.8-24.5 11.4L335.1 276.1a63.97 63.97 0 00-15.1 41.2v165.8C225.4 528 160 624.4 160 736h156.5c-2.3 7.2-3.5 15-3.5 23.8 0 22.1 7.6 43.7 21.4 60.8a97.2 97.2 0 0043.1 30.6c23.1 54 75.6 88.8 134.5 88.8 29.1 0 57.3-8.6 81.4-24.8 23.6-15.8 41.9-37.9 53-64a97 97 0 0043.1-30.5 97.52 97.52 0 0021.4-60.8c0-8.4-1.1-16.4-3.1-23.8H864zM762.3 621.4c9.4 14.6 17 30.3 22.5 46.6H700V558.7a211.6 211.6 0 0162.3 62.7zM388 483.1V318.8l124-147 124 147V668H388V483.1zM239.2 668c5.5-16.3 13.1-32 22.5-46.6 16.3-25.2 37.5-46.5 62.3-62.7V668h-84.8zm388.9 116.2c-5.2 3-11.2 4.2-17.1 3.4l-19.5-2.4-2.8 19.4c-5.4 37.9-38.4 66.5-76.7 66.5-38.3 0-71.3-28.6-76.7-66.5l-2.8-19.5-19.5 2.5a27.7 27.7 0 01-17.1-3.5c-8.7-5-14.1-14.3-14.1-24.4 0-10.6 5.9-19.4 14.6-23.8h231.3c8.8 4.5 14.6 13.3 14.6 23.8-.1 10.2-5.5 19.6-14.2 24.5zM464 400a48 48 0 1096 0 48 48 0 10-96 0z"]},"save":{"vb":"64 64 896 896","p":["M893.3 293.3L730.7 130.7c-7.5-7.5-16.7-13-26.7-16V112H144c-17.7 0-32 14.3-32 32v736c0 17.7 14.3 32 32 32h736c17.7 0 32-14.3 32-32V338.5c0-17-6.7-33.2-18.7-45.2zM384 184h256v104H384V184zm456 656H184V184h136v136c0 17.7 14.3 32 32 32h320c17.7 0 32-14.3 32-32V205.8l136 136V840zM512 442c-79.5 0-144 64.5-144 144s64.5 144 144 144 144-64.5 144-144-64.5-144-144-144zm0 224c-44.2 0-80-35.8-80-80s35.8-80 80-80 80 35.8 80 80-35.8 80-80 80z"]},"stop":{"vb":"64 64 896 896","p":["M512 64C264.6 64 64 264.6 64 512s200.6 448 448 448 448-200.6 448-448S759.4 64 512 64zm0 820c-205.4 0-372-166.6-372-372 0-89 31.3-170.8 83.5-234.8l523.3 523.3C682.8 852.7 601 884 512 884zm288.5-137.2L277.2 223.5C341.2 171.3 423 140 512 140c205.4 0 372 166.6 372 372 0 89-31.3 170.8-83.5 234.8z"]}};
@@ -2472,6 +2578,9 @@
         setMode("ADD");
       }
       setFocusRow(null);
+      var alive = true;
+      loadTaxCatalog().then(function () { if (alive) setEditTick(function (n) { return n + 1; }); });
+      return function () { alive = false; };
     }, [props.value]);
 
     //live checks while editing (without the slower catalog lookups, which run on Validate, Save and Execute Now)
@@ -2564,9 +2673,10 @@
     };
     var runChecks = function () {
       var text = currentText();
-      var first = TPL.validate(text, checkCtx.current);
       setChecking(true);
-      return loadContext(text, first).then(function (ctx) {
+      return loadTaxCatalog().then(function () {
+        return loadContext(text, TPL.validate(text, checkCtx.current));
+      }).then(function (ctx) {
         var res = TPL.validate(text, ctx);
         setChecking(false);
         setResult(res);
@@ -2690,7 +2800,9 @@
     var issues = showIssues && editorMode === "basic" ? indexIssues(result) : {};
     var issueCount = result && result.issues ? result.issues.length : 0;
     var liveEditor = window.global && window.global.templateBehaviour;
-    var chain = TPL.headerValue(editorMode === "basic" || !liveEditor ? model : (TPL.toModel(liveEditor.getValue()).model || model), "chain");
+    var editorModel = editorMode === "basic" || !liveEditor ? model : (TPL.toModel(liveEditor.getValue()).model || model);
+    //the data chain: for cmdPlantillaScanSinCeros (the payment templates) it is the chain named in its context
+    var chain = TPL.dataChain(TPL.headerValue(editorModel, "chain"), TPL.headerValue(editorModel, "context"));
     var accountTableByChain = {
       cmdEmisionIncendioContext: "CuentasEmisionGeneral",
       cmdGetPremiumContext: "CuentasCobroPrimasxLob",

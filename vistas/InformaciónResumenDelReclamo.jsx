@@ -2,7 +2,7 @@
  * @name InformaciónResumenDelReclamo
  * @description Vista de consulta y gestión del resumen de un reclamo.
  * @purpose Mostrar la información principal del reclamo y permitir la ejecución de sus acciones de flujo.
- * @version 1.0.0
+ * @version 1.1.0
  * @created 2026-09-28
  */
 () => {
@@ -400,6 +400,10 @@
     const RepairLinesEditor = function RepairLinesEditor(props) {
       const [categories, setCategories] = React.useState([]);
       const [articles, setArticles] = React.useState({});
+      // GLOB-1414: quick part creation from the article dropdown.
+      const [articleSearch, setArticleSearch] = React.useState({ index: -1, text: '' });
+      const [quickPart, setQuickPart] = React.useState(null);
+      const quickPartToken = React.useRef(0);
       const allLines = props.value || [];
       const lines = roItemLines(allLines);
       const appliesTax = allLines.some(roIsTaxLine);
@@ -439,9 +443,9 @@
         change(index, { categoryCode: categoryCode, cptCode: undefined, description: undefined, publicPrice: null,
           agreedPrice: null, quotedPrice: null, priceSource: undefined, total: 0 });
       };
-      const onArticleChange = (index, cptCode) => {
+      const onArticleChange = (index, cptCode, picked) => {
         const line = lines[index];
-        const article = (articles[line.categoryCode] || []).find((p) => p.code === cptCode);
+        const article = picked || (articles[line.categoryCode] || []).find((p) => p.code === cptCode);
         change(index, { cptCode: cptCode, description: article ? article.description : undefined });
         if (!cptCode || !props.providerCode) return;
         // Reference prices and the proposed quoted price (chain aware, agreed price fallback).
@@ -457,6 +461,61 @@
           } else message.error(r.msg);
         });
       };
+      // Proposes the next free numeric code; codes are unique across the whole catalog.
+      const openQuickPart = (index, categoryCode, text) => {
+        const token = quickPartToken.current + 1;
+        quickPartToken.current = token;
+        const name = (text || '').trim();
+        setQuickPart({ token: token, index: index, categoryCode: categoryCode, code: '', description: name,
+          longDescription: name, longTouched: false, loadingCode: true, saving: false, error: '' });
+        const patchSession = (patch) => setQuickPart((s) => (s && s.token === token ? Object.assign({}, s, patch) : s));
+        exe('RepoCpt', { operation: 'GET', filter: '1=1', size: 0, page: 0 }).then((r) => {
+          if (!r.ok) { patchSession({ loadingCode: false, error: 'No se pudo proponer el siguiente código; escríbalo manualmente.' }); return; }
+          const max = (r.outData || []).reduce((acc, p) => {
+            const code = String(p.code == null ? '' : p.code).trim();
+            return /^\d+$/.test(code) ? Math.max(acc, Number(code)) : acc;
+          }, 0);
+          setQuickPart((s) => (s && s.token === token
+            ? Object.assign({}, s, { loadingCode: false, code: s.code || String(max + 1) }) : s));
+        }).catch(() => patchSession({ loadingCode: false, error: 'No se pudo proponer el siguiente código; escríbalo manualmente.' }));
+      };
+      const closeQuickPart = () => { quickPartToken.current += 1; setQuickPart(null); };
+      const saveQuickPart = () => {
+        const session = quickPart;
+        if (!session || session.saving) return;
+        const code = (session.code || '').trim();
+        const description = (session.description || '').trim();
+        const longDescription = (session.longDescription || '').trim() || description;
+        if (!code || !description) { setQuickPart(Object.assign({}, session, { error: 'El código y el nombre son obligatorios.' })); return; }
+        const token = session.token;
+        const categoryCode = session.categoryCode;
+        const entity = { code: code, description: description, longDescription: longDescription, level: 0, parent: categoryCode };
+        setQuickPart(Object.assign({}, session, { saving: true, error: '' }));
+        const fail = (msg) => setQuickPart((s) => (s && s.token === token ? Object.assign({}, s, { saving: false, error: msg }) : s));
+        exe('RepoCpt', { operation: 'ADD', entity: entity }).then((r) => {
+          if (!r.ok) { fail(r.msg || 'No se pudo crear la parte.'); return; }
+          const out = Array.isArray(r.outData) ? r.outData[0] : r.outData;
+          const created = out && out.code != null ? out : entity;
+          // Reload the category so the new part is listed even if the cache held a partial page.
+          exe('RepoCpt', { operation: 'GET', filter: "parent='" + categoryCode + "' AND level=0" }).then((g) => {
+            const list = g && g.ok ? (g.outData || []) : (articles[categoryCode] || []);
+            const merged = list.some((p) => p.code === created.code) ? list : list.concat([created]);
+            setArticles((cache) => { const next = Object.assign({}, cache); next[categoryCode] = merged; return next; });
+          }).catch(() => {
+            setArticles((cache) => {
+              const next = Object.assign({}, cache);
+              const list = next[categoryCode] || [];
+              next[categoryCode] = list.some((p) => p.code === created.code) ? list : list.concat([created]);
+              return next;
+            });
+          });
+          if (quickPartToken.current === token) { quickPartToken.current += 1; setQuickPart(null); }
+          message.success('Parte ' + created.code + ' creada');
+          const line = lines[session.index];
+          if (line && line.categoryCode === categoryCode) onArticleChange(session.index, created.code, created);
+        }).catch(() => fail('No se pudo crear la parte.'));
+      };
+      const quickPartCategory = quickPart ? categories.find((p) => p.code === quickPart.categoryCode) : null;
       const onQtyChange = (index, qty) => change(index, recompute(Object.assign({}, lines[index], { qty: qty })));
       const onQuotedChange = (index, quotedPrice) => {
         if (quotedPrice != null && Number(quotedPrice) < 0) return;
@@ -479,7 +538,26 @@
               </Select>))} />
             <Table.Column dataIndex="cptCode" title="Artículo / Descripción" width={300} render={(v, r, index) => (readOnly ? <Tooltip title={[v, r.description].filter(Boolean).join(' - ')}><span className="resumen-repair-order-description">{[v, r.description].filter(Boolean).join(' - ') || '-'}</span></Tooltip> : (
               <Select value={v} onChange={(value) => onArticleChange(index, value)} style={{ width: 290 }} showSearch
-                optionFilterProp="children" placeholder="Artículo" onDropdownVisibleChange={() => loadArticles(r.categoryCode)}>
+                optionFilterProp="children" placeholder="Artículo"
+                onSearch={(text) => setArticleSearch({ index: index, text: text })}
+                onDropdownVisibleChange={(open) => { if (open) { setArticleSearch({ index: index, text: '' }); loadArticles(r.categoryCode); } }}
+                dropdownRender={(menu) => {
+                  const text = articleSearch.index === index ? (articleSearch.text || '').trim() : '';
+                  return (
+                    <div>
+                      {menu}
+                      <A.Divider style={{ margin: '4px 0' }} />
+                      <div onMouseDown={(e) => e.preventDefault()} style={{ padding: '0 8px 4px' }}>
+                        <Tooltip title={r.categoryCode ? '' : 'Seleccione primero la categoría'}>
+                          <Button type="link" size="small" icon={<RoIcon name="plus" />} disabled={!r.categoryCode}
+                            onClick={() => openQuickPart(index, r.categoryCode, text)}>
+                            {text ? 'Crear parte «' + text + '»' : 'Crear parte nueva'}
+                          </Button>
+                        </Tooltip>
+                      </div>
+                    </div>
+                  );
+                }}>
                 {(articles[r.categoryCode] || []).map((p) => <Select.Option key={p.code} value={p.code}>{p.code} {p.description}</Select.Option>)}
               </Select>))} />
             <Table.Column dataIndex="qty" title="Cantidad" width={90} render={(v, r, index) => (readOnly ? v
@@ -508,6 +586,41 @@
               <div style={{ fontWeight: 'bold' }}>Total: {money(total, currency)}</div>
             </div>
           </div>
+          <Modal title="Nueva parte" visible={!!quickPart} onOk={saveQuickPart}
+            onCancel={() => { if (!quickPart || !quickPart.saving) closeQuickPart(); }}
+            okText="Crear parte" cancelText="Cancelar" destroyOnClose maskClosable={false}
+            okButtonProps={{ disabled: !quickPart || quickPart.loadingCode, loading: !!(quickPart && quickPart.saving) }}
+            cancelButtonProps={{ disabled: !!(quickPart && quickPart.saving) }}>
+            {quickPart ? (
+              <div>
+                {quickPart.error ? <Alert type="error" showIcon message={quickPart.error} style={{ marginBottom: 10 }} /> : null}
+                <div style={{ marginBottom: 10 }}>
+                  <div>Categoría</div>
+                  <Input disabled value={quickPartCategory ? (quickPartCategory.description || quickPartCategory.code) : quickPart.categoryCode} />
+                </div>
+                <div style={{ marginBottom: 10 }}>
+                  <div>Código <span style={{ color: '#888' }}>(siguiente número libre, puede cambiarlo)</span></div>
+                  <Input value={quickPart.code} disabled={quickPart.saving} maxLength={50}
+                    suffix={quickPart.loadingCode ? <Spin size="small" /> : <span />}
+                    onChange={(e) => { const value = e.target.value; setQuickPart((s) => (s ? Object.assign({}, s, { code: value }) : s)); }} />
+                </div>
+                <div style={{ marginBottom: 10 }}>
+                  <div>Nombre</div>
+                  <Input value={quickPart.description} disabled={quickPart.saving} maxLength={256} autoFocus
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      setQuickPart((s) => (s ? Object.assign({}, s, { description: value },
+                        s.longTouched ? {} : { longDescription: value }) : s));
+                    }} />
+                </div>
+                <div>
+                  <div>Descripción</div>
+                  <Input.TextArea rows={3} value={quickPart.longDescription} disabled={quickPart.saving}
+                    onChange={(e) => { const value = e.target.value; setQuickPart((s) => (s ? Object.assign({}, s, { longDescription: value, longTouched: true }) : s)); }} />
+                </div>
+              </div>
+            ) : null}
+          </Modal>
         </div>
       );
     };
@@ -5942,6 +6055,16 @@ END CATCH;`;
     || Number(currentClaimRef.current.id) !== Number(claim.id) ? claim : currentClaimRef.current;
   const lossTypeMissing = (claim, values) => extraMotor(claim) && !!values
     && values.extra_perdidaTotal === true && !String(values.extra_tipoPerdida || '').trim();
+  // Ramo Auto (6): Provincia, Ciudad y Lugar son obligatorios al crear y al guardar el reclamo desde esta vista.
+  // Ciudad no se exige cuando la provincia elegida no tiene ciudades en el catálogo: no habría qué elegir.
+  const GEO_REQUIRED_FIELDS = ['cmbProvincia', 'cmbMunicipio', 'lugar'];
+  const [extraGeoChecked, setExtraGeoChecked] = React.useState(false);
+  const extraGeoCityOptional = (values) => !!values && !!String(values.extra_cmbProvincia || '').trim()
+    && !extraGeo.loading && !extraGeo.error && extraGeo.cities.length === 0;
+  const extraGeoMissing = (claim, values) => !extraMotor(claim) ? [] : GEO_REQUIRED_FIELDS.filter((name) =>
+    !(name === 'cmbMunicipio' && extraGeoCityOptional(values)) && !String(values && values['extra_' + name] || '').trim());
+  const extraGeoMessage = (missing) => 'Complete ' + missing.map((name) => EXTRA_FIELDS.find((f) => f.name === name).label).join(', ')
+    + ': ' + (missing.length > 1 ? 'son obligatorios' : 'es obligatorio') + ' en los reclamos del ramo Auto.';
   const extraRead = (raw) => {
     const outer = customFormOuter(raw);
     let stored = outer[EXTRA_SECTION];
@@ -5966,6 +6089,8 @@ END CATCH;`;
   const extraMerge = (raw, claim, values, touched) => {
     const policyClaim = extraPolicyClaim(claim);
     if (lossTypeMissing(policyClaim, values)) throw new Error(LOSS_TYPE_REQUIRED);
+    const geoMissing = extraGeoMissing(policyClaim, values);
+    if (geoMissing.length) throw new Error(extraGeoMessage(geoMissing));
     const changed = EXTRA_FIELDS.filter((f) => touched && touched['extra_' + f.name]);
     if (!changed.length) return raw;
     if (!extraDefinitionRef.current) throw new Error('Espere a que se verifique el formulario de información adicional.');
@@ -6023,6 +6148,7 @@ END CATCH;`;
     }).catch(() => { if (current()) setExtraGeo({ provinces: [], cities: [], loading: false, error: 'No se pudieron cargar Provincia/Ciudad. Recargue antes de editarlas.' }); });
     return () => { extraGeoOperation.current += 1; };
   }, [claimId, newClaimCatalogSeq, draft && draft.extra_cmbProvincia]);
+  React.useEffect(() => { setExtraGeoChecked(false); }, [claimId, newClaimCatalogSeq]);
   React.useEffect(() => {
     let active = true;
     repositoryRequest('RepoGenericCatalog', { operation: 'GET', filter: LOSS_TYPE_CATALOG_FILTER, size: 0, page: 0 })
@@ -7390,6 +7516,7 @@ END CATCH;`;
         insuredEventCode: !values.insuredEventCode
       };
       setNewClaimValidation(invalid);
+      if (extraGeoMissing(claim, values).length) setExtraGeoChecked(true);
       if (Object.keys(invalid).some((key) => invalid[key])) {
         throw new Error('Complete los campos requeridos del siniestro.');
       }
@@ -7485,6 +7612,12 @@ END CATCH;`;
     }
     if (lossTypeMissing(currentClaimRef.current, draftRef.current)) {
       setError(LOSS_TYPE_REQUIRED);
+      return Promise.resolve();
+    }
+    const geoMissingNow = extraGeoMissing(currentClaimRef.current, draftRef.current);
+    if (geoMissingNow.length) {
+      setExtraGeoChecked(true);
+      setError(extraGeoMessage(geoMissingNow));
       return Promise.resolve();
     }
     const recoverCanceledCatalog = catalogLoadingRef.current && !eventCatalogRef.current;
@@ -8225,6 +8358,7 @@ END CATCH;`;
     />
   );
   const isAutoClaim = extraMotor(currentClaimRef.current);
+  const geoInvalid = (name) => extraGeoChecked && extraGeoMissing(currentClaimRef.current, draft).includes(name);
   const generalEditable = !!draft && !loading && !saving && !stageSaving && !adjusterLoading;
   const selectedCoverage = coverageRows.find((row) => row.id === Number(selectedCoverageId)) || null;
   const closeReservesDisabled = !editable || reserveSaving
@@ -9337,7 +9471,7 @@ END CATCH;`;
       .resumen-shell .resumen-form-label{padding-right:10px;text-align:left;color:var(--rz-muted);font-size:12px;font-weight:500;white-space:nowrap}
       .resumen-shell .resumen-required-mark{margin-left:2px;color:#cf1322;font-weight:700}
       .resumen-shell .resumen-field-invalid>.resumen-form-label{color:#cf1322}
-      .resumen-shell .resumen-field-invalid .ant-select-selector,.resumen-shell .resumen-field-invalid .ant-picker{border-color:#ff4d4f!important;box-shadow:0 0 0 2px rgba(255,77,79,.12)!important}
+      .resumen-shell .resumen-field-invalid .ant-select-selector,.resumen-shell .resumen-field-invalid .ant-picker,.resumen-shell .resumen-field-invalid .ant-input{border-color:#ff4d4f!important;box-shadow:0 0 0 2px rgba(255,77,79,.12)!important}
       .resumen-shell .resumen-form-control{min-width:0}
       .resumen-shell .resumen-form-control>.ant-input,.resumen-shell .resumen-form-control>.ant-select,.resumen-shell .resumen-form-control>.ant-picker{width:100%}
       .resumen-shell .resumen-claimant-control>.ant-select{width:100%}
@@ -9994,9 +10128,9 @@ END CATCH;`;
                     onChange={(value) => changeDraft('occurrencePeriod', value)} />
                 </div></Field>
                 {extraGeo.error ? <Alert type="warning" message={extraGeo.error} /> : null}
-                <Field label="Provincia">{extraControl("cmbProvincia")}</Field>
-                <Field label="Ciudad">{extraControl("cmbMunicipio")}</Field>
-                <Field label="Lugar">{extraControl("lugar")}</Field>
+                <Field label="Provincia" required={isAutoClaim} invalid={geoInvalid('cmbProvincia')}>{extraControl("cmbProvincia")}</Field>
+                <Field label="Ciudad" required={isAutoClaim && !extraGeoCityOptional(draft)} invalid={geoInvalid('cmbMunicipio')}>{extraControl("cmbMunicipio")}</Field>
+                <Field label="Lugar" required={isAutoClaim} invalid={geoInvalid('lugar')}>{extraControl("lugar")}</Field>
                 {isAutoClaim ? <React.Fragment>
                   <Field label="Fecha de audiencia">{extraControl("fechaAudiencia")}</Field>
                   <Field label="Lugar de audiencia">{extraControl("lugarAudiencia")}</Field>

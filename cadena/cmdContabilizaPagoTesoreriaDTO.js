@@ -1,12 +1,17 @@
 //block
 //noreplace
 /**
- * @author aiden_mission_configurator
+ * Name: cmdContabilizaPagoTesoreriaDTO
+ * Purpose: Contexto de la plantilla contable PagoTesoreria (solicitudes manuales de tesorería sin reclamo): variables
+ *   de la solicitud, cada impuesto, deducción y retención como variable propia, y las líneas de la tabla
+ *   cfgTransaccionesTesoreria del tipo de pago ya resueltas.
+ * Author: aiden_mission_configurator
+ */
+/*
  * @created 2026-11-27
- * @name cmdContabilizaPagoTesoreriaDTO
- * @summary Contexto para la plantilla contable PagoTesoreria: pago de solicitudes manuales de tesorería (no pagos de
- *   reclamo). Las líneas salen de la tabla cfgTransaccionesTesoreria según el tipo de pago de la solicitud.
- * @param context.id Id de la solicitud de pago ejecutada (ClaimPayment), sin reclamo.
+ * @param context.id Id de la solicitud de pago (ClaimPayment), sin reclamo.
+ * @param context.simular true = la solicitud todavía no está ejecutada: lo manda cmdValidaAsientoSolicitudPago para
+ *   simular el asiento antes de enviarla a aprobación. La plantilla no lo manda.
  * @test: { id: 23 }
  * @version 1.0 (2026-11-27, MSN-000285 / AXX-12159) Devuelve las variables de la solicitud con nombre
  *   (NumeroSolicitud, MontoCheque, MontoPago, Beneficiario, Concepto, NumeroReclamo, CodigoAsegurado, CodigoTipoPago,
@@ -16,12 +21,21 @@
  *   Descripcion es texto con variables entre llaves, p. ej. {Concepto}. Devuelve [] si la solicitud tiene reclamo
  *   (la contabiliza PagoReclamo) o si su tipo de pago no está en la tabla (la contabiliza PagoSolicitudManual).
  *   Valida que la solicitud esté ejecutada, que las cuentas existan en el catálogo y que el asiento cuadre.
+ * @version 1.1 (2026-12-04, MSN-000327 / AXX-13619) Cada impuesto, deducción o retención del catálogo
+ *   ValueAddedCatalog es una variable de monto: Impuesto<código> (TAX), Deduccion<código> (DED), Retencion<código>
+ *   (RET), con la suma de esas líneas de la solicitud y de sus hijas si es unificada (0 si no la tiene), más
+ *   TotalImpuestos, TotalDeducciones y TotalRetenciones. Sirven en VariableDebito, VariableCredito y {Descripcion}
+ *   de la tabla y en la plantilla (_Impuesto13, _TotalRetenciones). Devuelve también impuestos (variable, codigo,
+ *   tipo, nombre, tasa, base, monto) para líneas con map. Con context.simular = true no exige que la solicitud
+ *   esté ejecutada. Las variables anteriores no cambian.
  */
 
 /********************** Utilitarios ************************/
 
 const TABLA_TRANSACCIONES = "cfgTransaccionesTesoreria";
-const VARIABLES_MONTO = ["MontoCheque", "MontoPago"];
+const VARIABLES_MONTO_SOLICITUD = ["MontoCheque", "MontoPago"];
+const PREFIJOS_IMPUESTO = { TAX: "Impuesto", DED: "Deduccion", RET: "Retencion" };
+const TOTALES_IMPUESTO = { TAX: "TotalImpuestos", DED: "TotalDeducciones", RET: "TotalRetenciones" };
 
 function texto(valor) {
   return valor === null || valor === undefined ? "" : String(valor).trim();
@@ -78,15 +92,15 @@ function nombreContacto(contactoId) {
     .join(" ");
 }
 
-function valorMonto(campo, variables, fila) {
+function valorMonto(campo, variables, fila, nombresMonto) {
   const valor = texto(campo);
   if (valor == "")
     return 0;
   if (/^-?\d+(\.\d+)?$/.test(valor))
     return redondear(valor);
-  if (VARIABLES_MONTO.indexOf(valor) >= 0)
+  if (nombresMonto.indexOf(valor) >= 0)
     return redondear(variables[valor]);
-  throw `La variable de monto "${valor}" de la línea ${texto(fila.Linea)} del tipo de pago ${texto(fila.IdTransaccion)} en la tabla ${TABLA_TRANSACCIONES} no existe. Use ${VARIABLES_MONTO.join(" o ")}, o un monto fijo`;
+  throw new Error(`@La variable de monto "${valor}" de la línea ${texto(fila.Linea)} del tipo de pago ${texto(fila.IdTransaccion)} en la tabla ${TABLA_TRANSACCIONES} no existe. Use ${nombresMonto.join(", ")} o un monto fijo`);
 }
 
 function textoDescripcion(plantilla, variables, fila) {
@@ -97,6 +111,85 @@ function textoDescripcion(plantilla, variables, fila) {
   });
 }
 
+function lista(valor) {
+  if (Array.isArray(valor))
+    return valor;
+  if (valor && typeof valor.length === "number")
+    return Array.prototype.slice.call(valor);
+  return [];
+}
+
+function nombreVariableImpuesto(tipo, codigo) {
+  const tipoTexto = texto(tipo).toUpperCase();
+  const prefijo = PREFIJOS_IMPUESTO[tipoTexto] || ("Cargo" + tipoTexto.replace(/[^A-Za-z0-9]/g, ""));
+  return prefijo + texto(codigo).replace(/[^A-Za-z0-9]/g, "");
+}
+
+// Una variable por fila del catálogo ValueAddedCatalog (0 si la solicitud no la tiene) y la suma de las líneas
+// Taxes de la solicitud y de sus hijas; impuestos lista sólo los que tienen monto, para líneas con map.
+function impuestosDeSolicitudes(solicitudes) {
+  doCmd({
+    cmd: "RepoValueAddedCatalog",
+    data: {
+      operation: "GET"
+    }
+  });
+
+  const catalogo = typeof RepoValueAddedCatalog === "undefined" ? null : RepoValueAddedCatalog;
+  if (!catalogo || catalogo.ok === false)
+    throw new Error("@No se pudo leer el catálogo de impuestos, deducciones y retenciones (ValueAddedCatalog)");
+
+  const variables = { TotalImpuestos: 0, TotalDeducciones: 0, TotalRetenciones: 0 };
+  const detalle = {};
+  const agregar = function (tipo, codigo, nombre, tasa) {
+    const variable = nombreVariableImpuesto(tipo, codigo);
+    if (!detalle[variable]) {
+      detalle[variable] = { variable: variable, codigo: texto(codigo), tipo: texto(tipo).toUpperCase(), nombre: texto(nombre), tasa: Number(tasa) || 0, base: 0, monto: 0 };
+      variables[variable] = 0;
+    }
+    return detalle[variable];
+  };
+
+  lista(catalogo.outData).forEach(function (fila) { agregar(fila.taxType, fila.code, fila.name, fila.rate); });
+
+  lista(solicitudes).forEach(function (solicitud) {
+    lista(solicitud.Taxes).forEach(function (linea) {
+      const item = agregar(linea.taxType, linea.valueAddedCode, linea.taxName, linea.rate);
+      const monto = Number(linea.amount) || 0;
+      item.monto += monto;
+      item.base += Number(linea.grossAmount) || 0;
+      const total = TOTALES_IMPUESTO[item.tipo];
+      if (total)
+        variables[total] += monto;
+    });
+  });
+
+  Object.keys(TOTALES_IMPUESTO).forEach(function (tipo) {
+    variables[TOTALES_IMPUESTO[tipo]] = redondear(variables[TOTALES_IMPUESTO[tipo]]);
+  });
+
+  const impuestos = [];
+  Object.keys(detalle).forEach(function (variable) {
+    const item = detalle[variable];
+    item.monto = redondear(item.monto);
+    item.base = redondear(item.base);
+    variables[variable] = item.monto;
+    if (item.monto != 0)
+      impuestos.push(item);
+  });
+  impuestos.sort(function (a, b) {
+    if (a.tipo != b.tipo)
+      return a.tipo < b.tipo ? -1 : 1;
+    const numeroA = Number(a.codigo);
+    const numeroB = Number(b.codigo);
+    if (!isNaN(numeroA) && !isNaN(numeroB) && numeroA != numeroB)
+      return numeroA - numeroB;
+    return a.codigo < b.codigo ? -1 : (a.codigo > b.codigo ? 1 : 0);
+  });
+
+  return { variables: variables, impuestos: impuestos };
+}
+
 /********************** Datos de la solicitud de pago ************************/
 
 log('Iniciando recuperación DTO pago tesorería');
@@ -105,13 +198,16 @@ const id = Number(context.id ?? 0);
 if (!(id > 0))
   throw "No se recibió el id de la solicitud de pago";
 
+const simular = context.simular === true || texto(context.simular).toLowerCase() == "true";
+
 log('Recuperando datos del pago');
 
 doCmd({
   cmd: "RepoClaimPayment",
   data: {
     operation: "GET",
-    filter: `id=${id} OR parentId=${id}`
+    filter: `id=${id} OR parentId=${id}`,
+    include: ["Taxes"]
   }
 });
 
@@ -154,7 +250,7 @@ if (filasTipoPago.length == 0) {
   return [];
 }
 
-if (texto(payment.entityState) != "EXECUTED")
+if (!simular && texto(payment.entityState) != "EXECUTED")
   throw `La solicitud ${id} no está ejecutada (estado ${texto(payment.entityState)}); se contabiliza al ejecutar el pago`;
 
 /********************** Datos del tipo de pago ************************/
@@ -222,6 +318,15 @@ const variables = {
   Moneda: texto(payment.currency)
 };
 
+log('Armando variables de impuestos, deducciones y retenciones');
+
+const impuestosSolicitud = impuestosDeSolicitudes(solicitudes);
+const nombresImpuesto = Object.keys(impuestosSolicitud.variables).filter(function (nombre) {
+  return !Object.prototype.hasOwnProperty.call(variables, nombre);
+});
+nombresImpuesto.forEach(function (nombre) { variables[nombre] = impuestosSolicitud.variables[nombre]; });
+const nombresMonto = VARIABLES_MONTO_SOLICITUD.concat(nombresImpuesto);
+
 /********************** Líneas del asiento ************************/
 
 log('Resolviendo líneas de la tabla de transacciones');
@@ -229,8 +334,8 @@ log('Resolviendo líneas de la tabla de transacciones');
 const lineas = [];
 for (let i = 0; i < filasTipoPago.length; i++) {
   const fila = filasTipoPago[i];
-  const debe = valorMonto(fila.VariableDebito, variables, fila);
-  const haber = valorMonto(fila.VariableCredito, variables, fila);
+  const debe = valorMonto(fila.VariableDebito, variables, fila, nombresMonto);
+  const haber = valorMonto(fila.VariableCredito, variables, fila, nombresMonto);
   if (debe == 0 && haber == 0)
     continue;
 
@@ -292,13 +397,14 @@ totalDebe = redondear(totalDebe);
 totalHaber = redondear(totalHaber);
 
 if (totalDebe != totalHaber)
-  throw `El asiento del tipo de pago ${tipoPagoCode} (${tipoPago}) de la solicitud ${id} no cuadra: débitos ${totalDebe}, créditos ${totalHaber}. Revise los montos fijos de la tabla ${TABLA_TRANSACCIONES}`;
+  throw new Error(`@El asiento del tipo de pago ${tipoPagoCode} (${tipoPago}) de la solicitud ${id} no cuadra: débitos ${totalDebe}, créditos ${totalHaber}. Revise las variables y los montos fijos de la tabla ${TABLA_TRANSACCIONES}`);
 
 /********************** Retornando DTO ************************/
 
 log('Retornando DTO');
 
 return [Object.assign({}, variables, {
+  impuestos: impuestosSolicitud.impuestos,
   lineas: lineas,
   totalDebe: totalDebe,
   totalHaber: totalHaber,

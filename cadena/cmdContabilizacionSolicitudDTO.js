@@ -1,10 +1,13 @@
 //block
 //noreplace
 /**
- * @author Michael Delgado
+ * Name: cmdContabilizacionSolicitudDTO
+ * Purpose: Contexto de la plantilla contable PagoSolicitudManual (pago de solicitudes manuales, no de reclamo):
+ *   cuentas y montos del tipo de pago y cada impuesto, deducción y retención como variable propia.
+ * Author: Michael Delgado
+ */
+/*
  * @created 2026-01-15
- * @name cmdContabilizacionSolicitudDTO
- * @summary Contexto para plantilla contable de pago de solicitudes de pago, no pagos de reclamo.
  * @param context.id Id del pago, debe ser un pago de solicitud.
  * @test: { id: 23 }
  * @version 1.1 (2026-11-04, AXX-7255 / ExeControl 11385) Devuelve cuentaDebe y cuentaHabe del tipo de pago (tabla
@@ -19,9 +22,18 @@
  *   se contabilizan con la plantilla PagoTesoreria: para ellos esta cadena ejecuta ExeTransactionTemplate
  *   PagoTesoreria con la solicitud (la plantilla no repite un asiento ya generado) y devuelve [], así
  *   PagoSolicitudManual no genera un segundo asiento. Si PagoTesoreria falla, la cadena lanza su mensaje.
+ * @version 1.4 (2026-12-04, MSN-000327 / AXX-13619) Cada impuesto, deducción o retención del catálogo
+ *   ValueAddedCatalog es una variable de monto: Impuesto<código> (TAX), Deduccion<código> (DED), Retencion<código>
+ *   (RET), con la suma de esas líneas de la solicitud y de sus hijas si es unificada (0 si no la tiene), más
+ *   TotalImpuestos, TotalDeducciones y TotalRetenciones (en la plantilla: _Impuesto13, _TotalRetenciones), y
+ *   impuestos (variable, codigo, tipo, nombre, tasa, base, monto) para líneas con map. Las variables anteriores no
+ *   cambian.
  */
 
 /********************** Utilitarios ************************/
+
+const PREFIJOS_IMPUESTO = { TAX: "Impuesto", DED: "Deduccion", RET: "Retencion" };
+const TOTALES_IMPUESTO = { TAX: "TotalImpuestos", DED: "TotalDeducciones", RET: "TotalRetenciones" };
 
 function texto(valor) {
   return valor === null || valor === undefined ? "" : String(valor).trim();
@@ -71,6 +83,85 @@ function cuentaContableDeCuenta(cuentaId) {
 
   const cuenta = LoadEntity.outData;
   return cuenta ? texto(cuenta.catalogAccountCode) : "";
+}
+
+function lista(valor) {
+  if (Array.isArray(valor))
+    return valor;
+  if (valor && typeof valor.length === "number")
+    return Array.prototype.slice.call(valor);
+  return [];
+}
+
+function nombreVariableImpuesto(tipo, codigo) {
+  const tipoTexto = texto(tipo).toUpperCase();
+  const prefijo = PREFIJOS_IMPUESTO[tipoTexto] || ("Cargo" + tipoTexto.replace(/[^A-Za-z0-9]/g, ""));
+  return prefijo + texto(codigo).replace(/[^A-Za-z0-9]/g, "");
+}
+
+// Una variable por fila del catálogo ValueAddedCatalog (0 si la solicitud no la tiene) y la suma de las líneas
+// Taxes de la solicitud y de sus hijas; impuestos lista sólo los que tienen monto, para líneas con map.
+function impuestosDeSolicitudes(solicitudes) {
+  doCmd({
+    cmd: "RepoValueAddedCatalog",
+    data: {
+      operation: "GET"
+    }
+  });
+
+  const catalogo = typeof RepoValueAddedCatalog === "undefined" ? null : RepoValueAddedCatalog;
+  if (!catalogo || catalogo.ok === false)
+    throw new Error("@No se pudo leer el catálogo de impuestos, deducciones y retenciones (ValueAddedCatalog)");
+
+  const variables = { TotalImpuestos: 0, TotalDeducciones: 0, TotalRetenciones: 0 };
+  const detalle = {};
+  const agregar = function (tipo, codigo, nombre, tasa) {
+    const variable = nombreVariableImpuesto(tipo, codigo);
+    if (!detalle[variable]) {
+      detalle[variable] = { variable: variable, codigo: texto(codigo), tipo: texto(tipo).toUpperCase(), nombre: texto(nombre), tasa: Number(tasa) || 0, base: 0, monto: 0 };
+      variables[variable] = 0;
+    }
+    return detalle[variable];
+  };
+
+  lista(catalogo.outData).forEach(function (fila) { agregar(fila.taxType, fila.code, fila.name, fila.rate); });
+
+  lista(solicitudes).forEach(function (solicitud) {
+    lista(solicitud.Taxes).forEach(function (linea) {
+      const item = agregar(linea.taxType, linea.valueAddedCode, linea.taxName, linea.rate);
+      const monto = Number(linea.amount) || 0;
+      item.monto += monto;
+      item.base += Number(linea.grossAmount) || 0;
+      const total = TOTALES_IMPUESTO[item.tipo];
+      if (total)
+        variables[total] += monto;
+    });
+  });
+
+  Object.keys(TOTALES_IMPUESTO).forEach(function (tipo) {
+    variables[TOTALES_IMPUESTO[tipo]] = redondear(variables[TOTALES_IMPUESTO[tipo]]);
+  });
+
+  const impuestos = [];
+  Object.keys(detalle).forEach(function (variable) {
+    const item = detalle[variable];
+    item.monto = redondear(item.monto);
+    item.base = redondear(item.base);
+    variables[variable] = item.monto;
+    if (item.monto != 0)
+      impuestos.push(item);
+  });
+  impuestos.sort(function (a, b) {
+    if (a.tipo != b.tipo)
+      return a.tipo < b.tipo ? -1 : 1;
+    const numeroA = Number(a.codigo);
+    const numeroB = Number(b.codigo);
+    if (!isNaN(numeroA) && !isNaN(numeroB) && numeroA != numeroB)
+      return numeroA - numeroB;
+    return a.codigo < b.codigo ? -1 : (a.codigo > b.codigo ? 1 : 0);
+  });
+
+  return { variables: variables, impuestos: impuestos };
 }
 
 /********************** Datos de la solicitud de pago ************************/
@@ -268,11 +359,18 @@ if(itbmsRetenido != 0) {
     throw `La cuenta contable ${CUENTA_ITBMS_RETENIDO} de la retención de ITBMS no existe en el catálogo de cuentas`;
 }
 
+/********************** Impuestos, deducciones y retenciones ************************/
+
+log('Armando variables de impuestos, deducciones y retenciones');
+
+const impuestosSolicitud = impuestosDeSolicitudes(solicitudes);
+
 /********************** Retornando DTO ************************/
 
 log('Retornando DTO');
 
-return [{ 
+return [Object.assign({}, impuestosSolicitud.variables, {
+  impuestos: impuestosSolicitud.impuestos,
   monto: payment.total,
   montoDebe: montoDebe,
   itbmsRetenido: itbmsRetenido,
@@ -291,4 +389,4 @@ return [{
   tipoPagoCode: tipoPagoCode,
   unique: `TX-S#${id}`,
   id: id
-}]
+})]

@@ -2,7 +2,7 @@
  * @author aiden_mission_configurator
  * @created 2026-10-31
  * @name CLPagos
- * @version 1.0.0
+ * @version 1.1.0
  * @summary Clon de la vista nativa Administracion > Salida de dinero > Pagos (#/payments): mismos campos,
  *          columnas, filtros, acciones, ventanas y comandos nativos que los componentes Payments,
  *          PaymentFilter, PaymentData, ManualPaymentRequest, MergePayments, PaymentDocuments y TaxField
@@ -13,6 +13,12 @@
  * la vista nativa. Llama unicamente los comandos que llama la vista nativa y lee la misma configuracion
  * (Payment.bulkActions, hiddenColumns, templates, defaultValues, customFormId, readOnlyBeneficiary,
  * editableTaxTypes, Claim.paymentMethods y las reglas de campos de ClaimPayment).
+ *
+ * 1.1.0 (MSN-000327 / AXX-13619, globaluat), con cadenas y sin disparadores:
+ *  - Solicitud de pago: al elegir un Beneficiario sin cuentas, la cadena cmdCuentaPersonalBeneficiario le crea la
+ *    cuenta "Personal" y el combo Cuenta Destino se recarga; si el beneficiario tiene una sola cuenta, se elige.
+ *  - Enviar a aprobacion: la cadena cmdValidaAsientoSolicitudPago simula el asiento que generaria la ejecucion
+ *    (plantilla, cuentas, cuadre, periodo); si no seria correcto, la solicitud no avanza y se muestran los motivos.
  *
  * Notas de plataforma (no borrar):
  *  - Motor react-live 2.4.1 -> buble 0.19.6: sin arrow async, sin ?. ni ??, sin fragmentos <>, sin
@@ -1354,7 +1360,7 @@
       var setLoading = s2[1];
       useEffect(function () {
         if (props.holderId) loadHolderAccounts(props.holderId);
-      }, [props.holderId]);
+      }, [props.holderId, props.reloadKey]);
       useEffect(function () {
         if (props.value && !data.find(function (p) { return p.id == props.value; })) loadValue(props.value);
       }, [props.value]);
@@ -1411,7 +1417,7 @@
       return (
         <Select
           showSearch
-          loading={loading}
+          loading={loading || !!props.loading}
           value={props.value}
           placeholder={isNaN(props.holderId) ? t("Type to search account") : t("Select account")}
           style={props.style}
@@ -3384,6 +3390,13 @@
       var exposedForm = useRef();
       var customFormVar = useRef();
       var openCount = useRef(0);
+      var s10 = useState(0);
+      var accountsReload = s10[0];
+      var setAccountsReload = s10[1];
+      var s11 = useState(false);
+      var preparingAccount = s11[0];
+      var setPreparingAccount = s11[1];
+      var contactRequest = useRef(0);
   
       useEffect(function () {
         var open = ++openCount.current;
@@ -3480,8 +3493,28 @@
           props.form.setFieldsValue({ fiscalNumber: undefined, receiptTypeCode: undefined });
         }
       };
+      //MSN-000327: a beneficiary with no account gets one named Personal (chain cmdCuentaPersonalBeneficiario) and the
+      //Destination Account list reloads; a beneficiary with exactly one account gets it selected
       var onSelectContact = function (contact) {
         setSelectedContact(contact);
+        if (!contact || !contact.id || props.readOnly) return;
+        var request = ++contactRequest.current;
+        setPreparingAccount(true);
+        exe("ExeChain", { chain: "cmdCuentaPersonalBeneficiario", context: JSON.stringify({ contactId: +contact.id, currency: props.form.getFieldValue("currency") || "" }) }).then(function (r) {
+          if (request !== contactRequest.current) return;
+          setPreparingAccount(false);
+          if (!r || !r.ok) {
+            message.error((r && r.msg) || t("The beneficiary accounts could not be loaded"));
+            return;
+          }
+          var result = r.outData || {};
+          var accounts = result.accounts || [];
+          var current = props.form.getFieldValue("accountId");
+          if (result.accountId) props.form.setFieldsValue({ accountId: result.accountId });
+          else if (!accounts.some(function (a) { return a.id == current; })) props.form.setFieldsValue({ accountId: undefined });
+          setAccountsReload(function (c) { return c + 1; });
+          if (result.created) message.success(t("Account created for the beneficiary") + ": " + (accounts[0] ? accounts[0].name : "Personal"));
+        });
       };
       var loadConcepts = function () {
         setLoading(true);
@@ -3611,7 +3644,7 @@
               <Col span={12}>
   
                 <PaymentFormItem fieldRules={fieldRules} label={t("Destination Account")}>
-                  {field("accountId", { rules: [{ required: true }] })(<AccountSelect holderId={values.contactId} style={{ width: "100%" }} />)}
+                  {field("accountId", { rules: [{ required: true }] })(<AccountSelect holderId={values.contactId} reloadKey={accountsReload} loading={preparingAccount} style={{ width: "100%" }} />)}
                 </PaymentFormItem>
               </Col>
             </Row>
@@ -4475,6 +4508,51 @@
           console.error("Could not execute workflow notification script", e);
         }
       };
+      //MSN-000327: why the accounting entry of a request would be wrong, with the lines the execution would post
+      var showEntryErrors = function (payment, check) {
+        var lines = check.lines || [];
+        var cell = { padding: "2px 6px", borderBottom: "1px solid #f0f0f0" };
+        var amount = Object.assign({}, cell, { textAlign: "right", whiteSpace: "nowrap" });
+        Modal.error({
+          title: t("The payment was not sent for approval: its accounting entry would be wrong"),
+          width: 760,
+          content: (
+            <div>
+              <div style={{ marginBottom: 8 }}>{t("Payment") + " " + payment.id + (check.template ? " - " + t("Template") + " " + check.template : "")}</div>
+              <ul style={{ paddingLeft: 18, marginBottom: 8 }}>
+                {(check.errors || []).map(function (e, i) { return <li key={i}>{e}</li>; })}
+              </ul>
+              {lines.length > 0 && (
+                <table style={{ width: "100%", fontSize: 12, borderCollapse: "collapse" }}>
+                  <thead>
+                    <tr>
+                      <th style={cell}>{t("Account")}</th>
+                      <th style={amount}>{t("Debit")}</th>
+                      <th style={amount}>{t("Credit")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {lines.map(function (l, i) {
+                      return (
+                        <tr key={i}>
+                          <td style={cell}>{l.account + (l.accountName ? " " + l.accountName : "")}</td>
+                          <td style={amount}>{Number(l.debit || 0).toFixed(2)}</td>
+                          <td style={amount}>{Number(l.credit || 0).toFixed(2)}</td>
+                        </tr>
+                      );
+                    })}
+                    <tr>
+                      <td style={cell}><b>{t("Total")}</b></td>
+                      <td style={amount}><b>{Number(check.totalDebit || 0).toFixed(2)}</b></td>
+                      <td style={amount}><b>{Number(check.totalCredit || 0).toFixed(2)}</b></td>
+                    </tr>
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )
+        });
+      };
       var sendToApproval = function () {
         var payment = selected && selected.length ? selected[0] : null;
         if (!payment) {
@@ -4490,8 +4568,24 @@
         var advanceWorkflow = function () {
           return exe("GotoStep", { procesoId: processId, estado: "_next" }, undefined, true);
         };
+        //MSN-000327: the accounting entry the execution would post is simulated first (chain cmdValidaAsientoSolicitudPago);
+        //a request whose entry would be wrong does not move
+        var blocked = { blocked: true };
         setSendingApproval(true);
-        advanceWorkflow().then(function (r) {
+        exe("ExeChain", { chain: "cmdValidaAsientoSolicitudPago", context: JSON.stringify({ id: payment.id }) }).then(function (v) {
+          if (!v || !v.ok) {
+            message.error(t("The accounting entry of the payment could not be validated") + ": " + ((v && v.msg) || ""));
+            return blocked;
+          }
+          var check = v.outData || {};
+          if (check.valid !== true) {
+            showEntryErrors(payment, check);
+            return blocked;
+          }
+          if (check.warnings && check.warnings.length) notification.warning({ message: t("Accounting entry"), description: check.warnings.join(" ") });
+          return advanceWorkflow();
+        }).then(function (r) {
+          if (r === blocked) return r;
           if (!r || !r.ok) {
             message.error((r && r.msg) || t("The payment could not be sent for approval"));
             return r;
