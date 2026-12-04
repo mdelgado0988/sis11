@@ -8,6 +8,12 @@
     *Input: { loteId: 59, currentPage: 1, pageSize: 25 }
     *output: { ok, tota, data }
 */
+/*
+    @changed 2026/12/04 MSN-000323: each row says whether the policy being renewed is cancelled (polizaCancelada,
+             fechaCancelacion); a renewal not yet issued of a cancelled policy reads 'Cancelada' instead of
+             'En Proceso'. The answer also counts the cancelled policies of the whole batch (canceladas) and those
+             whose renewal was issued anyway (canceladasRenovadas), for the alert of the batch detail.
+*/
 
 const { loteId, currentPage, pageSize } = context;
 
@@ -41,7 +47,11 @@ SELECT
     nlp.[created] AS fechaIngreso,
     nlp.[activeDate] AS fechaEmision,
     nlp.[fiscalNumber] AS recibo,
-    CASE WHEN nlp.[activeDate] IS NULL THEN 'En Proceso' ELSE 'Renovada' END AS estadoRenovacion
+    CASE WHEN nlp.[activeDate] IS NULL AND lp.[active] = 0 AND lp.[inactiveDate] IS NOT NULL THEN 'Cancelada'
+         WHEN nlp.[activeDate] IS NULL THEN 'En Proceso'
+         ELSE 'Renovada' END AS estadoRenovacion,
+    CASE WHEN lp.[active] = 0 AND lp.[inactiveDate] IS NOT NULL THEN 1 ELSE 0 END AS polizaCancelada,
+    lp.[inactiveDate] AS fechaCancelacion
 FROM [Batch] b
 CROSS APPLY OPENJSON(b.jData) AS item
 INNER JOIN LifePolicy lp ON lp.id = TRY_CAST(JSON_VALUE(item.value, '$[2]') AS INT)
@@ -98,7 +108,9 @@ const dataPaginada = DoQuery?.outData?.map(x => ({
   recibo: x.recibo,
   fechaIngreso: x.fechaIngreso,
   fechaEmision: x.fechaEmision,
-  estadoRenovacion: x.estadoRenovacion
+  estadoRenovacion: x.estadoRenovacion,
+  polizaCancelada: x.polizaCancelada,
+  fechaCancelacion: x.fechaCancelacion
 })) || [];
 
 //return dataPaginada;
@@ -118,8 +130,31 @@ doCmd({
 });
 const totalDatos = DoQuery?.outData[0]?.total ?? 0;
 
+// MSN-000323: cancelled policies of the whole batch, not only of this page
+const sqlCommandCancelled =
+`SELECT
+    COUNT(1) canceladas,
+    ISNULL(SUM(CASE WHEN nlp.[activeDate] IS NOT NULL THEN 1 ELSE 0 END), 0) canceladasRenovadas
+FROM [Batch] b
+CROSS APPLY OPENJSON(b.jData) AS item
+INNER JOIN LifePolicy lp ON lp.id = TRY_CAST(JSON_VALUE(item.value, '$[2]') AS INT)
+LEFT JOIN LifePolicy nlp ON nlp.id = TRY_CAST(JSON_VALUE(item.value, '$[4]') AS INT)
+WHERE b.id = ${Number(loteId) || 0}
+  AND lp.[active] = 0
+  AND lp.[inactiveDate] IS NOT NULL`;
+
+doCmd({
+    cmd:'DoQuery',
+    data: {
+        sql: sqlCommandCancelled
+    }
+});
+const cancelledRow = DoQuery?.outData?.[0] || {};
+
 return {
     ok: true,
     total: totalDatos,
-    data: dataPaginada
+    data: dataPaginada,
+    canceladas: Number(cancelledRow.canceladas || 0),
+    canceladasRenovadas: Number(cancelledRow.canceladasRenovadas || 0)
 }

@@ -4,13 +4,21 @@
  *              pólizas elegibles y administrar lotes de cotización y emisión.
  * @purpose Permitir la gestión masiva del proceso de renovación por aniversario.
  * @category RENOVACION
- * @version 1.0
+ * @version 1.3
+ * @changed 2026-12-04 MSN-000322: «Eliminar del lote» en el detalle del lote quita las ofertas de renovación no emitidas
+ *          (pendientes o con error) de las pólizas seleccionadas (cadena cmdRemoveRenewalOfferFromBatch); la póliza queda
+ *          libre para renovarse de nuevo o emitirse manualmente como excepción. Las renovaciones emitidas no se eliminan.
+ * @changed 2026-12-04 MSN-000323: una póliza cancelada no se renueva. «Generar lote» rechaza la selección que la incluye;
+ *          el detalle del lote avisa cuántas pólizas canceladas tiene, las marca «Cancelada» y no deja seleccionarlas;
+ *          «Cotizar» y «Renovar» las dejan fuera y dicen cuáles y por qué.
+ * @changed 2026-11-17 AXX-9974: «Generar lote» valida la selección, crea y confirma el lote y recién entonces genera
+ *          las renovaciones; cada oferta entra al lote apenas existe y los errores quedan en una ventana persistente.
  * @created 2026-09-23
  */
 () => {
     const { useMemo } = React;
     const { Form, Select, DatePicker, Input, Row, Col, Card, Collapse, Button, Space, Table, Tabs,  Layout , InputNumber, Radio, Divider,Empty,Tag, Tooltip, 
-           notification, Popover, Modal, Spin, Skeleton, Progress, Badge, Dropdown, Menu } = A;
+           notification, Popover, Modal, Spin, Skeleton, Progress, Badge, Dropdown, Menu, Alert } = A;
     const { Panel} = Collapse;
     const { Option } = Select;
     const { TabPane } = Tabs;
@@ -93,6 +101,36 @@
         const month = String(date.getMonth() + 1).padStart(2, '0');
         const year = date.getFullYear();
         return `${day}/${month}/${year}`;
+    }
+
+    // MSN-000323: a policy whose cancellation was executed is inactive with an inactivation date; it is never renewed.
+    const isCancelledPolicy = (policy) => {
+        if (!policy) return false;
+        const active = policy.active;
+        const isActive = active === true || active === 1 || String(active).toLowerCase() === 'true' || String(active) === '1';
+        return !isActive && policy.inactiveDate !== null && policy.inactiveDate !== undefined && String(policy.inactiveDate).trim() !== '';
+    }
+
+    const cancelledPolicyLine = (policy) =>
+        `La renovación no puede realizarse: la póliza ${policy.code || policy.id} se encuentra cancelada desde el ${renderDate(policy.inactiveDate)}.`;
+
+    const loadCancelledPolicies = (policyIds) => {
+        const ids = (policyIds || []).map(id => Number(id)).filter((id, index, values) => id > 0 && values.indexOf(id) === index);
+        if (!ids.length) {
+            return Promise.resolve([]);
+        }
+
+        return exe('LoadEntities', {
+            entity: 'LifePolicy',
+            fields: 'id,code,active,inactiveDate',
+            filter: 'id in (' + ids.join(',') + ')',
+            noTracking: true
+        }).then(response => {
+            if (!response || response.ok === false) {
+                throw new Error(response && response.msg ? response.msg : 'No fue posible validar si las pólizas están canceladas.');
+            }
+            return (Array.isArray(response.outData) ? response.outData : []).filter(isCancelledPolicy);
+        });
     }
 
     //uso de scroll estático
@@ -279,6 +317,27 @@
         .renovacion-shell .policy-renew-errors-button:active {
           background: #a8071a !important;
           border-color: #a8071a !important;
+        }
+
+        .renovacion-shell .policy-renew-remove-button,
+        .renovacion-shell .policy-renew-remove-button:focus {
+          background: #fff !important;
+          border: 1px solid #ff4d4f !important;
+          border-radius: 6px !important;
+          color: #cf1322 !important;
+          box-shadow: none !important;
+        }
+
+        .renovacion-shell .policy-renew-remove-button:hover {
+          background: #fff1f0 !important;
+          border-color: #cf1322 !important;
+          color: #a8071a !important;
+        }
+
+        .renovacion-shell .policy-renew-remove-button[disabled] {
+          background: #f5f5f5 !important;
+          border-color: #d9d9d9 !important;
+          color: rgba(0, 0, 0, 0.25) !important;
         }
 
         .renovacion-view .ant-checkbox-inner {
@@ -1567,8 +1626,13 @@
             });
         }
 
+        const getSourcePolicyId = (policy) => Number(policy && (policy.codigo || policy.lifePolicyId) || 0);
+
+        const getErrorText = (error) => error && error.message ? error.message : String(error);
+
+        // AXX-9974: creates the offer only. Its preparation runs after the offer has joined its batch.
         const createPolicyOfferVersion = (policy) => {
-            const sourcePolicyId = Number(policy.codigo || policy.lifePolicyId || 0);
+            const sourcePolicyId = getSourcePolicyId(policy);
             if (!sourcePolicyId) {
                 return Promise.reject(new Error(`La póliza ${policy.poliza || ''} no tiene un id válido`));
             }
@@ -1593,69 +1657,37 @@
                         throw new Error(`No se recibió el id de la oferta generada para la póliza ${policy.poliza}`);
                     }
 
-                    setBatchGenerationText(`Limpiando recargos de la oferta ${policy.poliza}`);
-
-                    return exe("ExeChain", {
-                        chain: "cmdClearPolicyLoadings",
-                        context: `{ policyId: ${newPolicyId} }`
-                    }).then(clearResponse => {
-                        if (!clearResponse || clearResponse.ok === false) {
-                            throw new Error(
-                                clearResponse && clearResponse.msg
-                                    ? clearResponse.msg
-                                    : `No fue posible limpiar los recargos de la oferta ${policy.poliza}`
-                            );
-                        }
-
-                        setBatchGenerationText(`Actualizando vigencia de la oferta ${policy.poliza}`);
-
-                        return exe("ExeChain", {
-                            chain: "cmdUpdatePolicyRenewalPeriod",
-                            context: `{ policyId: ${newPolicyId}, renewalPolicyId: ${sourcePolicyId} }`
-                        }).then(periodResponse => {
-                            if (!periodResponse || periodResponse.ok === false) {
-                                throw new Error(
-                                    periodResponse && periodResponse.msg
-                                        ? periodResponse.msg
-                                    : `No fue posible actualizar la vigencia de la oferta ${policy.poliza}`
-                            );
-                            }
-
-                            setBatchGenerationText(`Actualizando edad actuarial de la oferta ${policy.poliza}`);
-
-                            return exe("ExeChain", {
-                                chain: "cmdUpdateRenewalActuarialAge",
-                                context: `{ offerPolicyId: ${newPolicyId} }`
-                            }).then(ageResponse => {
-                                if (!ageResponse || ageResponse.ok === false) {
-                                    throw new Error(
-                                        ageResponse && ageResponse.msg
-                                            ? ageResponse.msg
-                                            : `No fue posible actualizar la edad actuarial de la oferta ${policy.poliza}`
-                                    );
-                                }
-
-                            setBatchGenerationText(`Actualizando valores GAP de la oferta ${policy.poliza}`);
-
-                            return exe("ExeChain", {
-                                chain: "cmdActualizarValoresRenovacionGAP",
-                                context: `{ offerPolicyId: ${newPolicyId} }`
-                            }).then(gapResponse => {
-                                if (!gapResponse || gapResponse.ok === false) {
-                                    throw new Error(
-                                        gapResponse && gapResponse.msg
-                                            ? gapResponse.msg
-                                            : `No fue posible actualizar los valores GAP de la oferta ${policy.poliza}`
-                                    );
-                                }
-
-                                return newPolicyId;
-                            });
-                            });
-                        });
-                    });
-
+                    return newPolicyId;
                 });
+        }
+
+        const runOfferPreparationStep = (label, text, chain, context) => {
+            setBatchGenerationText(text);
+
+            return exe("ExeChain", {
+                chain: chain,
+                context: context
+            }).then(response => {
+                if (!response || response.ok === false) {
+                    throw new Error(`${label}: ${response && response.msg ? response.msg : 'sin respuesta'}`);
+                }
+
+                return response;
+            });
+        }
+
+        // The same four chains, in the same order and with the same context, that ran right after AddPolicyVersion.
+        const prepareRenewalOffer = (policy, newPolicyId) => {
+            const sourcePolicyId = getSourcePolicyId(policy);
+
+            return runOfferPreparationStep('Limpieza de recargos', `Limpiando recargos de la oferta ${policy.poliza}`,
+                    "cmdClearPolicyLoadings", `{ policyId: ${newPolicyId} }`)
+                .then(() => runOfferPreparationStep('Vigencia', `Actualizando vigencia de la oferta ${policy.poliza}`,
+                    "cmdUpdatePolicyRenewalPeriod", `{ policyId: ${newPolicyId}, renewalPolicyId: ${sourcePolicyId} }`))
+                .then(() => runOfferPreparationStep('Edad actuarial / depreciación', `Actualizando edad actuarial de la oferta ${policy.poliza}`,
+                    "cmdUpdateRenewalActuarialAge", `{ offerPolicyId: ${newPolicyId} }`))
+                .then(() => runOfferPreparationStep('Valores GAP', `Actualizando valores GAP de la oferta ${policy.poliza}`,
+                    "cmdActualizarValoresRenovacionGAP", `{ offerPolicyId: ${newPolicyId} }`));
         }
 
         const ensureReceiptTypeCode = (policyId) => {
@@ -1734,24 +1766,189 @@
             });
         }
 
-        async function buildBatchRowsWithOffers(policies) {
-            const rows = [];
-            const total = policies.length;
-
-            for (let index = 0; index < total; index++) {
-                const policy = policies[index];
-                const step = index + 1;
-
-                setBatchGenerationText(`Generando oferta ${step} de ${total}: ${policy.poliza}`);
-                setBatchGenerationProgress(Math.round(((step - 1) / total) * 100));
-
-                const offerPolicyId = await createPolicyOfferVersion(policy);
-                rows.push([policy.codigo, policy.poliza, policy.codigo, "No", offerPolicyId]);
-
-                setBatchGenerationProgress(Math.round((step / total) * 100));
+        // AXX-9974: every selected policy is checked, in one query, before anything is created.
+        // MSN-000323: a cancelled policy blocks the generation too, with its own message.
+        const findPoliciesNotRenewable = (policies) => {
+            const invalid = policies
+                .filter(policy => !getSourcePolicyId(policy))
+                .map(policy => `La póliza ${policy.poliza || ''} no tiene un id válido.`);
+            const sourceIds = policies.map(getSourcePolicyId).filter(id => id > 0);
+            if (!sourceIds.length) {
+                return Promise.resolve(invalid);
             }
 
-            return rows;
+            return exe('DoQuery', {
+                sql: `SELECT r.originalPolicyId, r.renewalId, lote.batchId
+                      FROM (SELECT originalPolicyId, MAX(id) AS renewalId
+                            FROM LifePolicy
+                            WHERE originalPolicyId IN (${sourceIds.join(',')})
+                            GROUP BY originalPolicyId) r
+                      OUTER APPLY (
+                          SELECT TOP 1 b.id AS batchId
+                          FROM [Batch] b
+                          JOIN [ImportConfig] ic ON ic.id = b.importConfigId
+                          CROSS APPLY OPENJSON(b.jData) j
+                          WHERE ic.[category] = 'ANNIVERSARYLOTEVIEW'
+                            AND ISJSON(b.jData) > 0
+                            AND TRY_CAST(JSON_VALUE(j.value, '$[4]') AS INT) = r.renewalId
+                          ORDER BY b.id DESC
+                      ) lote;`
+            }).then(response => {
+                if (!response || response.ok === false) {
+                    throw new Error(response && response.msg ? response.msg : 'No fue posible validar si las pólizas ya fueron renovadas.');
+                }
+
+                const found = Array.isArray(response.outData) ? response.outData : [];
+                return invalid.concat(found.map(row => {
+                    const policy = policies.find(item => getSourcePolicyId(item) === Number(row.originalPolicyId));
+                    const code = policy && policy.poliza ? policy.poliza : row.originalPolicyId;
+                    const batchText = Number(row.batchId || 0) > 0 ? `, en el lote ${row.batchId}` : ', sin lote asociado';
+                    return `La póliza ${code} ya tiene una renovación registrada (${row.renewalId}${batchText}).`;
+                }));
+            }).then(messages => loadCancelledPolicies(sourceIds).then(cancelled => messages.concat(cancelled.map(cancelledPolicyLine))));
+        }
+
+        // A lost answer of AddPolicyVersion can hide an offer that was created: look for it before giving up.
+        // The selection was checked without renewals, so a draft renewal found now belongs to this run.
+        const findOfferCreatedFor = (sourcePolicyId) => {
+            return exe('DoQuery', {
+                sql: `SELECT TOP 1 id
+                      FROM LifePolicy
+                      WHERE originalPolicyId = ${sourcePolicyId}
+                        AND activeDate IS NULL
+                      ORDER BY id DESC;`
+            }).then(response => {
+                const found = response && response.ok !== false && Array.isArray(response.outData) ? response.outData : [];
+                return found.length > 0 ? Number(found[0].id || 0) : 0;
+            }, () => 0);
+        }
+
+        const saveBatchRows = (batch, rows) => {
+            // raw: SetField turns double quotes into single quotes unless raw, and jData is JSON.
+            const jData = JSON.stringify(rows).replace(/'/g, "''");
+
+            return exe('SetField', {
+                entity: 'Batch',
+                entityId: batch.id,
+                fieldValue: `[jData]=N'${jData}', [records]=${rows.length}`,
+                raw: true
+            }).then(response => {
+                if (!response || response.ok === false) {
+                    throw new Error(response && response.msg ? response.msg : `No fue posible actualizar el lote ${batch.id}`);
+                }
+            });
+        }
+
+        async function addOfferToBatch(batch, rows, row) {
+            const nextRows = rows.concat([row]);
+            try {
+                await saveBatchRows(batch, nextRows);
+            } catch (firstError) {
+                await saveBatchRows(batch, nextRows);
+            }
+            rows.push(row);
+        }
+
+        async function readBatchOfferIds(batchId) {
+            const response = await exe('LoadEntity', {
+                entity: 'Batch',
+                fields: 'id,jData',
+                filter: `id = ${batchId}`,
+                noTracking: true
+            });
+            const stored = response && response.ok
+                ? (Array.isArray(response.outData) ? response.outData[0] : response.outData)
+                : null;
+            if (!stored) {
+                throw new Error(`No fue posible releer el lote ${batchId}`);
+            }
+
+            let storedRows = [];
+            try {
+                storedRows = JSON.parse(stored.jData || '[]');
+            } catch (error) {
+                throw new Error(`El detalle del lote ${batchId} no es un JSON válido`);
+            }
+
+            return (Array.isArray(storedRows) ? storedRows : [])
+                .map(row => Number(Array.isArray(row) ? row[4] : 0))
+                .filter(id => id > 0);
+        }
+
+        // AXX-9974: the batch exists, is named and closed before the first renewal is generated.
+        async function createConfirmedRenewBatch() {
+            const response = await createRenewBatch([], 0);
+            if (!response || !response.ok) {
+                throw new Error(response && response.msg ? response.msg : 'No fue posible crear el lote');
+            }
+
+            const created = Array.isArray(response.outData) && response.outData.length > 0 ? response.outData[0] : null;
+            const batchId = Number(created && created.id || 0);
+            if (batchId <= 0) {
+                throw new Error('No se recibió la información del lote generado');
+            }
+
+            const renamed = await renameGeneratedBatch(created);
+            if (!renamed || renamed.ok === false) {
+                throw new Error(`El lote ${batchId} se creó, pero no fue posible nombrarlo. ${renamed && renamed.msg ? renamed.msg : ''}`);
+            }
+            await markGeneratedBatchFinished(created);
+            await readBatchOfferIds(batchId);
+
+            return { id: batchId, name: `${created.name}-${batchId}` };
+        }
+
+        async function generateOfferInBatch(batch, rows, policy) {
+            const notes = [];
+            let offerPolicyId = 0;
+            let createError = null;
+            try {
+                offerPolicyId = await createPolicyOfferVersion(policy);
+            } catch (error) {
+                const sourcePolicyId = getSourcePolicyId(policy);
+                offerPolicyId = sourcePolicyId > 0 ? await findOfferCreatedFor(sourcePolicyId) : 0;
+                if (!offerPolicyId) {
+                    return { notes: [`${policy.poliza}: no se generó la renovación. ${getErrorText(error)}`] };
+                }
+                createError = error;
+            }
+
+            try {
+                await addOfferToBatch(batch, rows, [policy.codigo, policy.poliza, policy.codigo, "No", offerPolicyId]);
+            } catch (error) {
+                return {
+                    notes: [`${policy.poliza}: la oferta ${offerPolicyId} no se pudo asociar al lote ${batch.id}. ${getErrorText(error)}`],
+                    unlinkedOfferId: offerPolicyId
+                };
+            }
+
+            if (createError) {
+                notes.push(`${policy.poliza}: la generación respondió con error (${getErrorText(createError)}), pero la oferta ${offerPolicyId} existía y quedó en el lote ${batch.id}.`);
+            }
+
+            try {
+                await prepareRenewalOffer(policy, offerPolicyId);
+            } catch (error) {
+                const detail = getErrorText(error).replace(/[.\s]+$/, '');
+                notes.push(`${policy.poliza}: la oferta ${offerPolicyId} quedó en el lote ${batch.id}, pero su preparación no terminó. ${detail}. Revísela antes de cotizar.`);
+            }
+
+            return { notes: notes };
+        }
+
+        const showGenerationResult = (type, title, lines) => {
+            Modal[type]({
+                title: title,
+                width: 680,
+                okText: 'Aceptar',
+                content: (
+                    <div className="policy-renew-generation-result">
+                        {lines.map((line, index) => (
+                            <p key={index} style={{ marginBottom: 6 }}>{line}</p>
+                        ))}
+                    </div>
+                )
+            });
         }
 
         const createRenewBatch = (batchRows, records) => {
@@ -1820,40 +2017,57 @@
             setLoading(true);
             setBatchGenerationVisible(true);
             setBatchGenerationProgress(0);
-            setBatchGenerationText('Preparando generación de ofertas...');
+            setBatchGenerationText('Validando las pólizas seleccionadas...');
+
+            let batch = null;
+            let blocked = [];
+            let fatalError = '';
+            let notes = [];
+            const rows = [];
+            const unlinked = [];
 
             try {
-                const batchRows = await buildBatchRowsWithOffers(selectedPolicies);
-                setBatchGenerationText('Creando lote de renovación...');
+                // 1. Every selected policy is validated before anything is created.
+                blocked = await findPoliciesNotRenewable(selectedPolicies);
 
-                const RepoBatch = await createRenewBatch(batchRows, selectedPolicies.length);
-                if(!RepoBatch || !RepoBatch.ok) {
-                    throw new Error(RepoBatch && RepoBatch.msg ? RepoBatch.msg : 'No fue posible crear el lote');
+                if (!blocked.length) {
+                    // 2. The batch first: no renewal is generated until it exists.
+                    setBatchGenerationText('Creando lote de renovación...');
+                    batch = await createConfirmedRenewBatch();
+
+                    // 3. Each offer joins the batch as soon as it exists, then it is prepared.
+                    const total = selectedPolicies.length;
+                    for (let index = 0; index < total; index++) {
+                        const policy = selectedPolicies[index];
+                        const step = index + 1;
+
+                        setBatchGenerationText(`Lote ${batch.id}: generando oferta ${step} de ${total}: ${policy.poliza}`);
+                        setBatchGenerationProgress(Math.round(((step - 1) / total) * 100));
+
+                        const outcome = await generateOfferInBatch(batch, rows, policy);
+                        notes = notes.concat(outcome.notes || []);
+                        if (outcome.unlinkedOfferId) {
+                            // Never create another offer while one is outside its batch.
+                            unlinked.push(outcome.unlinkedOfferId);
+                            break;
+                        }
+
+                        setBatchGenerationProgress(Math.round((step / total) * 100));
+                    }
+
+                    // 4. The batch is read back: every offer generated must be in it.
+                    const storedIds = await readBatchOfferIds(batch.id);
+                    rows.forEach(row => {
+                        if (storedIds.indexOf(Number(row[4])) < 0) {
+                            unlinked.push(Number(row[4]));
+                        }
+                    });
+
+                    setBatchGenerationProgress(100);
+                    setBatchGenerationText(`Lote ${batch.id} generado`);
                 }
-
-                const batch = Array.isArray(RepoBatch.outData) && RepoBatch.outData.length > 0 ? RepoBatch.outData[0] : null;
-                if (!batch) {
-                    throw new Error('No se recibió la información del lote generado');
-                }
-
-                await renameGeneratedBatch(batch);
-                await markGeneratedBatchFinished(batch);
-                setBatchGenerationProgress(100);
-                setBatchGenerationText(`Lote ${batch.id} generado correctamente`);
-
-                setSelectedRowKeys([]);
-                setActiveTab("2");
-                notification.info({ message: 'Lote generado', description: `Se ha creado el lote ${batch.id}`, duration: 10 });
-                handleSearchBatch();
-                handleSearch();
             } catch (error) {
-                const description = error && error.message ? error.message : String(error);
-                const isRenewalWarning = /ya tiene una renov/i.test(description);
-                (isRenewalWarning ? notification.warning : notification.error)({
-                    message: isRenewalWarning ? 'Advertencia' : 'Error',
-                    description: description,
-                    duration: 10
-                });
+                fatalError = getErrorText(error);
             } finally {
                 setLoading(false);
                 setTimeout(() => {
@@ -1862,6 +2076,40 @@
                     setBatchGenerationText('');
                 }, 700);
             }
+
+            if (batch) {
+                setSelectedRowKeys([]);
+                setActiveTab("2");
+                handleSearchBatch();
+                handleSearch();
+            }
+
+            if (blocked.length) {
+                showGenerationResult('warning', 'No se generó el lote', blocked.concat([
+                    'No se creó ningún lote ni ninguna renovación. Quite esas pólizas de la selección e intente de nuevo.'
+                ]));
+                return;
+            }
+
+            const summary = batch
+                ? `Lote ${batch.id} (${batch.name}): ${rows.length} de ${selectedPolicies.length} renovación(es) asociada(s).`
+                : 'No se generó ninguna renovación.';
+
+            if (fatalError || unlinked.length) {
+                const lines = [summary].concat(fatalError ? [fatalError] : [], notes);
+                if (unlinked.length) {
+                    lines.push(`Ofertas sin lote: ${unlinked.join(', ')}. La generación se detuvo; repórtelas a soporte.`);
+                }
+                showGenerationResult('error', batch ? `Lote ${batch.id} incompleto` : 'No se generó el lote', lines);
+                return;
+            }
+
+            if (notes.length) {
+                showGenerationResult('warning', `Lote ${batch.id} generado con observaciones`, [summary].concat(notes));
+                return;
+            }
+
+            notification.info({ message: 'Lote generado', description: `Se ha creado el lote ${batch.id} con ${rows.length} renovación(es)`, duration: 10 });
         };
 
         const handleClearSelection = () => {
@@ -1949,7 +2197,7 @@
     //Tab 3 de detalle del lote
     /********************************************/
 
-    const ActionToolbarDetail = ({ loading, processActive, processType, onCalculate, onRenew, onRefresh, onExport, exportLoading, onViewResults, percent, loteId}) => {
+    const ActionToolbarDetail = ({ loading, processActive, processType, onCalculate, onRenew, onRefresh, onExport, exportLoading, onViewResults, onRemove, percent, loteId}) => {
         const quoteMenu = (
           <Menu onClick={(item) => onCalculate(item.key)}>
             <Menu.Item key="selection">Cotizar selección</Menu.Item>
@@ -2009,6 +2257,17 @@
                   icon={<EyeOutlined />}
                 >
                   Ver Errores
+                </Button>
+                {/* MSN-000322: unissued offers (pending or in error) leave the batch */}
+                <Button
+                  className="policy-renew-remove-button"
+                  danger
+                  icon={<DeleteOutlined />}
+                  loading={loading}
+                  disabled={processActive || !loteId}
+                  onClick={() => onRemove()}
+                >
+                  Eliminar del lote
                 </Button>
               </Button.Group>
         
@@ -2158,13 +2417,33 @@
             )
           },
           { title: 'Estado Renovación', dataIndex: 'estadoRenovacion', width: 120, align: 'center',
-           render: (text) => {
+           render: (text, record) => {
+               // MSN-000323: the policy being renewed is cancelled
+               const cancelled = Number(record && record.polizaCancelada) === 1;
+               const cancelledTitle = cancelled
+                 ? `Póliza cancelada desde el ${renderDate(record.fechaCancelacion)}: la renovación no puede realizarse.`
+                 : '';
+               if (text === "Renovada" && cancelled)
+                return (
+                  <span>
+                    <Tag color="green">{text}</Tag>
+                    <Tooltip title={`La póliza anterior está cancelada desde el ${renderDate(record.fechaCancelacion)} y esta renovación está emitida: revísela.`}>
+                      <Tag color="#cf1322">Póliza anterior cancelada</Tag>
+                    </Tooltip>
+                  </span>
+                );
                if (text === "Renovada")
                 return (
                   <Tag color="green">
                     {text}
                   </Tag>
                 );              
+              else if (cancelled)
+                return (
+                  <Tooltip title={cancelledTitle}>
+                    <Tag color="#cf1322">{text}</Tag>
+                  </Tooltip>
+                );
               else
                 return (
                   <Tag color="red">
@@ -2209,13 +2488,15 @@
 
     const TabContent3 = ({loteId, wfId,tableData, loadDataLoteDetalle, searchTotal, handleTableChange, 
                            loading, processActive, processType, handleRefresh, percent, handleCalculate, handleRenew, selectedRowDetailKeys, onSelectChange, pagination,
-                          handleViewResults, onViewPolicy, onExport, exportLoading}) => {
+                          handleViewResults, onViewPolicy, onExport, exportLoading, cancelledSummary, handleRemove}) => {
 
          const onRowSelection = {
           selectedRowDetailKeys,
           onChange: onSelectChange,
           getCheckboxProps: (record) => ({
               //disabled: record.renovar == "No", 
+              // MSN-000323: a cancelled policy cannot be quoted or renewed
+              disabled: Number(record.polizaCancelada) === 1 && record.estadoRenovacion !== 'Renovada',
               name: record.lifePolicyId, 
           }),
         };    
@@ -2233,9 +2514,24 @@
                   onExport={onExport}
                   exportLoading={exportLoading}
                   onViewResults={handleViewResults}
+                  onRemove={handleRemove}
                   percent={percent}
                   loteId={loteId}
                 />
+              {Number(cancelledSummary && cancelledSummary.canceladas) > 0 && (
+                <Alert
+                  style={{ marginTop: '16px' }}
+                  type="error"
+                  showIcon
+                  message={`Pólizas canceladas en este lote: ${cancelledSummary.canceladas}`}
+                  description={
+                    'La renovación de una póliza cancelada no puede realizarse: no se cotiza ni se emite y no se puede seleccionar (estado «Cancelada»).' +
+                    (Number(cancelledSummary.canceladasRenovadas) > 0
+                      ? ` ${cancelledSummary.canceladasRenovadas} de ellas ya tenía la renovación emitida (marca «Póliza anterior cancelada»): revísela(s).`
+                      : '')
+                  }
+                />
+              )}
               <div style={{ marginTop: '20px' }}>
                
                   {/* 3. Tabla de Datos Reutilizable */}
@@ -2357,11 +2653,13 @@
       const [loadingResults, setLoadingResults] = useState(false);
       const [resultsModalVisible, setResultsModalVisible] = useState(false);
       const [exportDetailLoading, setExportDetailLoading] = useState(false);
+      const [cancelledDetail, setCancelledDetail] = useState({ canceladas: 0, canceladasRenovadas: 0 });
 
       useEffect(() => {
         // A detail selection belongs only to the currently opened renewal batch.
         setSelectedRowDetailKeys([]);
         setTableDataDetail([]);
+        setCancelledDetail({ canceladas: 0, canceladasRenovadas: 0 });
         setSearchTotalDetail(0);
         setPaginationDetail({ current: 1, pageSize: 15, total: 0 });
       }, [loteId]);
@@ -2428,6 +2726,7 @@
           setSelectedRowDetailKeys([]);
           setTableDataDetail([]);
           setSearchTotalDetail(0);
+          setCancelledDetail({ canceladas: 0, canceladasRenovadas: 0 });
 
           setPaginationDetail({ current: 1, pageSize: 25, total: 0 });
           setLoteId(loteId);
@@ -2810,6 +3109,10 @@
               setSearchTotalDetail(total);
               setTableDataDetail(polizaPaginada);
               setPaginationDetail({ ...params.pagination, total: total });
+              setCancelledDetail({
+                canceladas: Number(outData.canceladas || 0),
+                canceladasRenovadas: Number(outData.canceladasRenovadas || 0)
+              });
             
           } else{
               notification.error({ message: 'Error', description: r.msg, duration: 10 });
@@ -2871,7 +3174,7 @@
             .filter((value, index, values) => value > 0 && values.indexOf(value) === index);
 
           if (!offerIds.length) {
-            return [];
+            return { ids: [], cancelled: [] };
           }
 
           return exe('LoadEntities', {
@@ -2890,11 +3193,37 @@
               .filter(policy => policy && policy.activeDate !== null && policy.activeDate !== undefined && String(policy.activeDate).trim() !== '')
               .map(policy => Number(policy.id));
 
-            return candidates
-              .filter(item => activeOfferIds.indexOf(item.offerPolicyId) < 0)
-              .map(item => String(item.offerPolicyId))
-              .filter((value, index, values) => values.indexOf(value) === index);
+            // MSN-000323: the renewal of a cancelled policy is not quoted
+            const pending = candidates.filter(item => activeOfferIds.indexOf(item.offerPolicyId) < 0);
+            return loadCancelledPolicies(pending.map(item => item.sourcePolicyId)).then(cancelled => {
+              const cancelledIds = cancelled.map(policy => Number(policy.id));
+              return {
+                ids: pending
+                  .filter(item => cancelledIds.indexOf(item.sourcePolicyId) < 0)
+                  .map(item => String(item.offerPolicyId))
+                  .filter((value, index, values) => values.indexOf(value) === index),
+                cancelled: cancelled
+              };
+            });
           });
+        });
+      };
+
+      const showCancelledWarning = (title, cancelled, othersContinue) => {
+        Modal.warning({
+          title: title,
+          width: 680,
+          okText: 'Aceptar',
+          content: (
+            <div className="policy-renew-cancelled-result">
+              {cancelled.map(policy => (
+                <p key={policy.id} style={{ marginBottom: 6 }}>{cancelledPolicyLine(policy)}</p>
+              ))}
+              <p style={{ marginBottom: 0 }}>
+                {othersContinue ? 'Esas pólizas quedan fuera; las demás continúan.' : 'No se procesó ninguna póliza.'}
+              </p>
+            </div>
+          )
         });
       };
 
@@ -2927,10 +3256,16 @@
             throw new Error('Ya existe un lote de cotización activo para este lote de renovación. Espere a que finalice antes de crear la emisión.');
           }
 
-          const policyIds = await getRenewalPolicyIds(mode);
+          const selection = await getRenewalPolicyIds(mode);
+          const policyIds = selection.ids;
+          if (selection.cancelled.length) {
+            showCancelledWarning('Renovar', selection.cancelled, policyIds.length > 0);
+          }
           if (!policyIds.length) {
             setProcessActive(false);
-            notification.warning({ message: 'Renovar', description: 'No existen pólizas pendientes válidas para renovar.', duration: 5 });
+            if (!selection.cancelled.length) {
+              notification.warning({ message: 'Renovar', description: 'No existen pólizas pendientes válidas para renovar.', duration: 5 });
+            }
             return;
           }
 
@@ -3017,7 +3352,7 @@
             .filter((value, index, values) => value > 0 && values.indexOf(value) === index);
 
           if (!policyIds.length) {
-            return [];
+            return { ids: [], cancelled: [] };
           }
 
           return exe('LoadEntities', {
@@ -3033,10 +3368,23 @@
             }
 
             const policies = Array.isArray(policyResponse.outData) ? policyResponse.outData : [];
-            return policies
+            const pendingIds = policies
               .filter(policy => policy && (policy.activeDate === null || policy.activeDate === undefined || String(policy.activeDate).trim() === ''))
               .map(policy => Number(policy.id))
               .filter((value, index, values) => value > 0 && values.indexOf(value) === index);
+
+            // MSN-000323: the renewal of a cancelled policy does not enter the issuance batch
+            const pending = candidates.filter(item => pendingIds.indexOf(item.offerPolicyId) >= 0);
+            return loadCancelledPolicies(pending.map(item => item.sourcePolicyId)).then(cancelled => {
+              const cancelledIds = cancelled.map(policy => Number(policy.id));
+              const blockedOfferIds = pending
+                .filter(item => cancelledIds.indexOf(item.sourcePolicyId) >= 0)
+                .map(item => item.offerPolicyId);
+              return {
+                ids: pendingIds.filter(id => blockedOfferIds.indexOf(id) < 0),
+                cancelled: cancelled
+              };
+            });
           });
         });
       };
@@ -3046,6 +3394,74 @@
           const source = result && result.outData;
           const user = Array.isArray(source) ? source[0] : source;
           return String(user && (user.email || user.Email || user.userEmail) || '').trim();
+        });
+      };
+
+      // MSN-000322: the selected policies' renewal offers that were not issued (pending or in error) are deleted and their
+      // rows leave the batch; each policy is free to be renewed again or issued manually as an exception.
+      const handleRemoveFromBatch = () => {
+        if (processActive) {
+          return;
+        }
+        if (!loteId) {
+          notification.warning({ message: 'Eliminar del lote', description: 'Debe seleccionar un lote primero.', duration: 5 });
+          return;
+        }
+        const policyIds = (selectedRowDetailKeys || []).map(id => Number(id)).filter(id => id > 0);
+        if (!policyIds.length) {
+          notification.warning({ message: 'Eliminar del lote', description: 'Debe seleccionar al menos una póliza.', duration: 5 });
+          return;
+        }
+
+        Modal.confirm({
+          title: 'Eliminar del lote',
+          width: 560,
+          content: `Se eliminarán del lote las ofertas de renovación no emitidas (pendientes o con error) de ${policyIds.length} póliza(s) seleccionada(s). Las renovaciones ya emitidas no se eliminan. ¿Desea continuar?`,
+          okText: 'Eliminar',
+          okType: 'danger',
+          cancelText: 'Cancelar',
+          onOk() {
+            setLoadingBatch(true);
+            return getCurrentUserEmail()
+              .then(userEmail => exe('ExeChain', {
+                chain: 'cmdRemoveRenewalOfferFromBatch',
+                context: JSON.stringify({ loteId: loteId, policyIds: policyIds, userEmail: userEmail })
+              }))
+              .then(response => {
+                if (!response || response.ok === false) {
+                  throw new Error(response && response.msg ? String(response.msg).replace(/^@/, '') : 'No fue posible eliminar las pólizas del lote.');
+                }
+                const result = response.outData || {};
+                const removed = Array.isArray(result.removed) ? result.removed : [];
+                const refused = Array.isArray(result.refused) ? result.refused : [];
+                const warnings = Array.isArray(result.warnings) ? result.warnings : [];
+                const lines = refused.map(item => item.reason).concat(warnings);
+                const notify = removed.length ? (lines.length ? notification.warning : notification.success) : notification.error;
+                notify({
+                  message: 'Eliminar del lote',
+                  description: (
+                    <div className="policy-renew-remove-result">
+                      <p style={{ marginBottom: 6 }}>
+                        {removed.length
+                          ? `Se eliminaron del lote ${removed.length} oferta(s): ${removed.map(item => item.sourceCode || item.sourcePolicyId).join(', ')}.`
+                          : 'No se eliminó ninguna oferta del lote.'}
+                      </p>
+                      {lines.map((line, index) => <p key={index} style={{ marginBottom: 6 }}>{line}</p>)}
+                    </div>
+                  ),
+                  duration: lines.length ? 0 : 6
+                });
+                // Removed rows leave the table; the refused ones stay selected, as the table still shows them checked.
+                const refusedIds = refused.map(item => Number(item.sourcePolicyId));
+                setSelectedRowDetailKeys((selectedRowDetailKeys || []).filter(key => refusedIds.indexOf(Number(key)) >= 0));
+                handleRefreshDetail();
+                handleSearchBatch();
+              })
+              .catch(error => {
+                notification.error({ message: 'Eliminar del lote', description: error && error.message ? error.message : String(error), duration: 0 });
+              })
+              .finally(() => setLoadingBatch(false));
+          }
         });
       };
 
@@ -3150,9 +3566,15 @@
               return;
             }
 
-            getAnniversariesForQuote(mode).then(anniversaries => {
+            getAnniversariesForQuote(mode).then(selection => {
+              const anniversaries = selection.ids;
+              if (selection.cancelled.length) {
+                showCancelledWarning('Cotizar', selection.cancelled, anniversaries.length > 0);
+              }
               if (!anniversaries || anniversaries.length === 0) {
-                notification.warning({ message: 'Cotizar', description: 'No existen pólizas válidas para cotizar.', duration: 5 });
+                if (!selection.cancelled.length) {
+                  notification.warning({ message: 'Cotizar', description: 'No existen pólizas válidas para cotizar.', duration: 5 });
+                }
                 return;
               }
 
@@ -3746,10 +4168,12 @@
                                 exportLoading={exportDetailLoading}
                                 handleCalculate={handleCalculate}
                                 handleRenew={handleRenew}
+                                handleRemove={handleRemoveFromBatch}
                                 selectedRowDetailKeys={selectedRowDetailKeys}
                                 onSelectChange={onSelectChange}
                                 handleViewResults={handleViewResults}
                                 onViewPolicy={handleViewPolicy}
+                                cancelledSummary={cancelledDetail}
                               />
                           </TabPane>
                       </Tabs>

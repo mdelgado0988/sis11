@@ -6,21 +6,31 @@
  * @author Michael Delgado
  * @email michael.delgado@axxis-systems.com
  * @created 2026/01/09
- * @version 1.0
+ * @version 1.1
  * @purpose Execute the policy quotation and persist the calculated result.
  * @input context.row.lifePolicyId Policy identifier to quote.
  * @output { ok, msg, outData }
  * @example { row: { lifePolicyId: 90 } }
+ */
+/*
+ * @changed 2026/12/04 MSN-000323: a renewal whose original policy is cancelled is not quoted; the row fails with
+ *          the message before QuotePolicy runs.
  */
 
 const policyId = getPolicyId(context);
 const userEmail = getUserEmail(context);
 
 if (!policyId) {
-  throw new Error('Debe informar un lifePolicyId válido para cotizar la póliza.');
+  //throw new Error('@Debe informar un lifePolicyId válido para cotizar la póliza.');
+  return {
+    ok: true,
+    msg: `Debe informar un lifePolicyId válido para cotizar la póliza.`,
+    outData: null
+  };
 }
 
 loadPolicy(policyId);
+validateOriginalNotCancelled(policyId);
 const quoteResult = executePolicyQuote(policyId);
 updateQuotationEventUser(policyId, userEmail);
 const documentResult = generateQuotationDocument(policyId);
@@ -122,6 +132,49 @@ function loadPolicy(policyId) {
   }
 
   return policy;
+}
+
+// MSN-000323: the next term of a cancelled policy is never quoted
+function validateOriginalNotCancelled(policyId) {
+  doCmd({
+    cmd: 'LoadEntities',
+    data: {
+      entity: 'LifePolicy p JOIN LifePolicy o ON o.id=p.originalPolicyId',
+      fields: 'p.id,p.code,p.policyVersion,o.id AS originalId,o.code AS originalCode,o.active AS originalActive,o.inactiveDate AS originalInactiveDate',
+      filter: `p.id=${policyId}`,
+      noTracking: true
+    }
+  });
+
+  validateCommandResult(LoadEntities, 'No fue posible validar el estado de la póliza original.');
+
+  const rows = Array.isArray(LoadEntities.outData) ? LoadEntities.outData : [];
+  const policy = rows.length > 0 ? rows[0] : null;
+  if (!policy || !isCancelled(policy.originalActive, policy.originalInactiveDate)) {
+    return;
+  }
+
+  const version = Number(policy.policyVersion || 0);
+  const label = (policy.code || `id ${policyId}`) + (version > 0 ? ` (versión ${version})` : '');
+  throw new Error(
+    `@La renovación no puede realizarse: la póliza ${policy.originalCode || ''} (id ${policy.originalId}) se encuentra cancelada desde el ${formatDay(policy.originalInactiveDate)}. ` +
+    `No se cotiza la póliza de renovación ${label}.`
+  );
+}
+
+function isCancelled(active, inactiveDate) {
+  const isActive = active === true || active === 1 || String(active).toLowerCase() === 'true' || String(active) === '1';
+  return !isActive && inactiveDate !== null && inactiveDate !== undefined && String(inactiveDate) !== '';
+}
+
+// The day in Panama (UTC-5, no daylight saving), as the renewal view shows it; inactiveDate is stored in UTC.
+function formatDay(value) {
+  const text = value instanceof Date ? value.toISOString() : String(value || '');
+  const parts = text.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/);
+  if (!parts) return text;
+  if (parts[4] === undefined) return `${parts[3]}/${parts[2]}/${parts[1]}`;
+  const day = new Date(Date.UTC(Number(parts[1]), Number(parts[2]) - 1, Number(parts[3]), Number(parts[4]), Number(parts[5])) - 5 * 3600000);
+  return `${String(day.getUTCDate()).padStart(2, '0')}/${String(day.getUTCMonth() + 1).padStart(2, '0')}/${day.getUTCFullYear()}`;
 }
 
 function executePolicyQuote(policyId) {

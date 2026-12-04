@@ -6,8 +6,12 @@
  * @author Michael Delgado
  * @email michael.delgado@axxis-systems.com
  * @created 2026/01/09
- * @version 1.1
+ * @version 1.2
  * @purpose Creates a quotation batch from selected anniversary policies.
+ */
+/*
+ * @changed 2026/12/04 MSN-000323: renewals whose original policy is cancelled are left out of the quotation batch
+ *          and named in the answer; when every selected renewal is cancelled no batch is created (ok:false).
  */
 
 try {
@@ -54,7 +58,20 @@ try {
     throw new Error(sourceBatch.msg);
   }
 
-  const policies = buildQuotationRows(sourceBatch.rows, selectedPolicyIds, input.loteId, userEmail);
+  // MSN-000323: a renewal whose original policy is cancelled is never quoted
+  const cancelled = getCancelledRenewals(selectedPolicyIds);
+  if (!cancelled.ok) {
+    throw new Error(cancelled.msg);
+  }
+  const cancelledIds = cancelled.rows.map(item => String(item.renewalId));
+  const quotablePolicyIds = selectedPolicyIds.filter(id => cancelledIds.indexOf(String(id)) < 0);
+  const cancelledNote = cancelled.rows.length > 0 ? buildCancelledMessage(cancelled.rows) : '';
+
+  if (quotablePolicyIds.length === 0) {
+    return buildResult(false, cancelledNote, 0);
+  }
+
+  const policies = buildQuotationRows(sourceBatch.rows, quotablePolicyIds, input.loteId, userEmail);
   if (policies.length === 0) {
     return buildResult(false, 'No se encontraron pólizas válidas en el lote seleccionado', 0);
   }
@@ -64,7 +81,7 @@ try {
     throw new Error(config.msg);
   }
 
-  markPoliciesAsRenewal(input.loteId, selectedPolicyIds);
+  markPoliciesAsRenewal(input.loteId, quotablePolicyIds);
 
   const quotationBatch = createQuotationBatch(
     input.loteId,
@@ -78,7 +95,8 @@ try {
 
   return buildResult(
     true,
-    'Lote de cotización generado, espere que termine el proceso para verificar las primas y refresque para validar los cálculos',
+    'Lote de cotización generado, espere que termine el proceso para verificar las primas y refresque para validar los cálculos' +
+      (cancelledNote ? `. ${cancelledNote}` : ''),
     quotationBatch.id
   );
 } catch (error) {
@@ -176,6 +194,44 @@ function getPendingIssuanceBatchCount(loteId) {
     msg: '',
     count: toNonNegativeInteger(row && row.cantidad)
   };
+}
+
+function getCancelledRenewals(renewalIds) {
+  const ids = renewalIds.map(id => Number(id)).filter(id => Number.isInteger(id) && id > 0);
+  if (ids.length === 0) {
+    return { ok: true, msg: '', rows: [] };
+  }
+
+  const sql = `
+    SELECT p.id AS renewalId, o.id AS originalId, o.code AS originalCode, CONVERT(VARCHAR(19), o.inactiveDate, 126) AS cancelledOn
+    FROM LifePolicy p
+    JOIN LifePolicy o ON o.id = p.originalPolicyId
+    WHERE p.id IN (${ids.join(',')})
+      AND o.active = 0
+      AND o.inactiveDate IS NOT NULL;`;
+
+  const response = executeDoQuery(sql);
+  if (!response.ok) {
+    return { ok: false, msg: response.msg, rows: [] };
+  }
+
+  return { ok: true, msg: '', rows: Array.isArray(response.outData) ? response.outData : [] };
+}
+
+function buildCancelledMessage(rows) {
+  const names = rows.map(item => `${item.originalCode || ''} (id ${item.originalId}, cancelada desde el ${formatDay(item.cancelledOn)})`);
+  return `La renovación no puede realizarse para ${rows.length === 1 ? 'la póliza' : `${rows.length} pólizas`} ${names.join(', ')}: ` +
+    `${rows.length === 1 ? 'la póliza se encuentra cancelada y no se cotiza' : 'las pólizas se encuentran canceladas y no se cotizan'}.`;
+}
+
+// The day in Panama (UTC-5, no daylight saving), as the renewal view shows it; inactiveDate is stored in UTC.
+function formatDay(value) {
+  const text = value instanceof Date ? value.toISOString() : String(value || '');
+  const parts = text.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/);
+  if (!parts) return text;
+  if (parts[4] === undefined) return `${parts[3]}/${parts[2]}/${parts[1]}`;
+  const day = new Date(Date.UTC(Number(parts[1]), Number(parts[2]) - 1, Number(parts[3]), Number(parts[4]), Number(parts[5])) - 5 * 3600000);
+  return `${String(day.getUTCDate()).padStart(2, '0')}/${String(day.getUTCMonth() + 1).padStart(2, '0')}/${day.getUTCFullYear()}`;
 }
 
 function getSourceBatch(loteId) {

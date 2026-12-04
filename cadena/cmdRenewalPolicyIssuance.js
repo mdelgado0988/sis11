@@ -5,13 +5,18 @@
  * @author Michael Delgado
  * @email michael.delgado@axxis-systems.com
  * @created 2026/07/21
- * @version 1.2
+ * @version 1.4
  * @changed 2026/10/26 MSN-000101: IssuePolicy sends renewalIssuance:true, which the VALIDATE RENEW ISSUE POLICY
  *          interceptor requires to issue a renewal (policy with originalPolicyId).
  * @changed 2026/10/30 MSN-000121: the check "already issued" and the issuance run under a per-policy ChainLock.
  *          The event bus can run the same batch row twice at once; both runs passed the activeDate check and the
  *          renewal was issued twice (documents and the "Renovación ejecutada" event duplicated). The second run now
  *          waits for the lock, re-reads the policy and skips the issuance (ok, nothing written).
+ * @changed 2026/12/04 MSN-000323: a renewal whose original policy is cancelled is not issued. The check runs under
+ *          the lock, before any write (account, workflow user, issuance); the row fails with the message.
+ * @changed 2026/12/04 MSN-000322: before issuing a motor renewal offer, the chassis (VIN) is checked again with
+ *          cmdValidateVINMotor. An offer quoted in its batch before a manual exception policy was issued for the
+ *          same vehicle and period is no longer issued as a second policy; the row fails with the conflict message.
  * @purpose Update the renewal workflow user and issue the policy.
  * @context.row.policyId Policy identifier to issue.
  * @context.row.loteId Renewal batch identifier used to validate the request context.
@@ -63,7 +68,9 @@ try {
       };
     }
 
+    validateOriginalNotCancelled(policyId);
     validatePolicyQuotation(policyId);
+    validateVehicleNotInsured(policyId);
     ensurePolicyAccount(current);
 
     const processId = getPositiveInteger(current.processId);
@@ -226,6 +233,41 @@ function addPolicyAccount(account, policyId) {
   }
 }
 
+// MSN-000323: the next term of a cancelled policy is never issued
+function validateOriginalNotCancelled(policyId) {
+  const rows = loadEntities(
+    'LifePolicy p JOIN LifePolicy o ON o.id=p.originalPolicyId',
+    'p.id,p.code,p.policyVersion,o.id AS originalId,o.code AS originalCode,o.active AS originalActive,o.inactiveDate AS originalInactiveDate',
+    `p.id=${policyId}`
+  );
+  const policy = rows.length > 0 ? rows[0] : null;
+  if (!policy || !isCancelled(policy.originalActive, policy.originalInactiveDate)) {
+    return;
+  }
+
+  const version = Number(policy.policyVersion || 0);
+  const label = (policy.code || `id ${policyId}`) + (version > 0 ? ` (versión ${version})` : '');
+  throw new Error(
+    `La renovación no puede realizarse: la póliza ${policy.originalCode || ''} (id ${policy.originalId}) se encuentra cancelada desde el ${formatDay(policy.originalInactiveDate)}. ` +
+    `No se emite la póliza de renovación ${label}.`
+  );
+}
+
+function isCancelled(active, inactiveDate) {
+  const isActive = active === true || active === 1 || String(active).toLowerCase() === 'true' || String(active) === '1';
+  return !isActive && inactiveDate !== null && inactiveDate !== undefined && String(inactiveDate) !== '';
+}
+
+// The day in Panama (UTC-5, no daylight saving), as the renewal view shows it; inactiveDate is stored in UTC.
+function formatDay(value) {
+  const text = value instanceof Date ? value.toISOString() : String(value || '');
+  const parts = text.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/);
+  if (!parts) return text;
+  if (parts[4] === undefined) return `${parts[3]}/${parts[2]}/${parts[1]}`;
+  const day = new Date(Date.UTC(Number(parts[1]), Number(parts[2]) - 1, Number(parts[3]), Number(parts[4]), Number(parts[5])) - 5 * 3600000);
+  return `${String(day.getUTCDate()).padStart(2, '0')}/${String(day.getUTCMonth() + 1).padStart(2, '0')}/${day.getUTCFullYear()}`;
+}
+
 function validatePolicyQuotation(policyId) {
   const policyEvents = loadEntities(
     'PolicyEvent',
@@ -245,6 +287,47 @@ function validatePolicyQuotation(policyId) {
 
   if (payPlans.length === 0) {
     throw new Error(`La póliza ${policyId} no tiene plan de pago. Debe cotizarse antes de emitirse.`);
+  }
+}
+
+// MSN-000322: the batch quote checked the VIN when the offer was quoted; a policy issued afterwards for the same vehicle
+// and period (a manual exception) is only caught here. Only a found conflict blocks: a missing VIN was the quote's call.
+function validateVehicleNotInsured(policyId) {
+  doCmd({
+    cmd: "DoQuery",
+    data: {
+      sql: `SELECT COUNT(1) AS vehicles FROM InsuredObject io JOIN ObjectDefinition od ON od.id = io.objectDefinitionId WHERE io.lifePolicyId = ${policyId} AND od.code = 'DTAUT'`
+    }
+  });
+
+  if (typeof DoQuery === "undefined" || !DoQuery || DoQuery.ok === false) {
+    throw new Error(`No fue posible leer el vehículo de la póliza ${policyId}.`);
+  }
+
+  const rows = Array.isArray(DoQuery.outData) ? DoQuery.outData : [];
+  if (rows.length === 0 || Number(rows[0].vehicles || 0) === 0) {
+    return;
+  }
+
+  doCmd({
+    cmd: "ExeChain",
+    data: {
+      chain: "cmdValidateVINMotor",
+      context: JSON.stringify({ policyId: policyId })
+    }
+  });
+
+  if (typeof ExeChain === "undefined" || !ExeChain || ExeChain.ok === false) {
+    throw new Error(
+      ExeChain && ExeChain.msg
+        ? `No fue posible validar el VIN de la póliza ${policyId}: ${String(ExeChain.msg).replace(/^@/, "")}`
+        : `No fue posible validar el VIN de la póliza ${policyId}.`
+    );
+  }
+
+  const check = ExeChain.outData || {};
+  if (check.exists === true) {
+    throw new Error(`La renovación ${policyId} no se emite: ${check.msg}`);
   }
 }
 

@@ -2995,6 +2995,10 @@
       var grossAmount = props.grossAmount || 0;
       //MSN-000272: a 0%-rate line of a type outside Payment.editableTaxTypes (5 "Retencion de ITBMS") takes a typed amount, kept when the gross changes
       var isTypedLine = function (p) { return editableTaxTypes.indexOf(p.taxType) < 0 && Number(p.rate) === 0; };
+      //MSN-000326: the amount of a tax line (Taxes, type TAX) can be typed at payment time; rate x gross is only the proposal.
+      //A typed amount (one that differs from rate x its gross) is kept when the gross changes; the others follow the gross.
+      var isTaxLine = function (p) { return p.taxType === "TAX"; };
+      var isEditedTax = function (p) { return isTaxLine(p) && roundMoney(Number(p.rate) * Number(p.grossAmount || 0), props.currency) !== Number(p.amount); };
       useEffect(function () {
         getConfigProfile().then(function (profile) {
           setEditableTaxTypes(safeGet(["Payment", "editableTaxTypes"], profile, ["DED", "RETSALV", "ADDSALV"]));
@@ -3002,7 +3006,7 @@
       }, []);
       useEffect(function () {
         if (props.grossAmount && taxes.length > 0 && taxes.some(function (p) { return p.grossAmount !== props.grossAmount; })) {
-          var newTaxes = taxes.map(function (p) { return Object.assign({}, p, { grossAmount: props.grossAmount, amount: isTypedLine(p) ? p.amount : roundMoney(p.rate * props.grossAmount, props.currency) }); });
+          var newTaxes = taxes.map(function (p) { return Object.assign({}, p, { grossAmount: props.grossAmount, amount: isTypedLine(p) || isEditedTax(p) ? p.amount : roundMoney(p.rate * props.grossAmount, props.currency) }); });
           var newTotal = newTaxes.reduce(function (p, c) { return p + c.amount; }, 0);
           props.onChange(newTotal);
           props.onDetailChange(otherTaxes.concat(newTaxes));
@@ -3035,6 +3039,13 @@
         setDetailVisible(false);
         setSelectedTax(undefined);
       };
+      var onChangeTaxAmount = function (record, newValue) {
+        record.amount = roundMoney(Number(newValue) || 0, props.currency);
+        var newTaxes = taxes.slice();
+        var newTotal = roundMoney(newTaxes.reduce(function (p, c) { return p + c.amount; }, 0), props.currency);
+        props.onChange(newTotal);
+        props.onDetailChange(otherTaxes.concat(newTaxes));
+      };
       var onChangeAmount = function (record, newValue) {
         record.amount = newValue;
         var newTaxes = taxes.slice();
@@ -3052,7 +3063,7 @@
               <Table.Column title={t("Code")} dataIndex="valueAddedCode" />
               <Table.Column title={t("Name")} dataIndex="taxName" />
               <Table.Column title={t("Rate")} dataIndex="rate" />
-              <Table.Column title={t("Amount")} dataIndex="amount" render={function (v, r) { return editableTaxTypes.indexOf(r.taxType) >= 0 || isTypedLine(r) ? <InputNumber value={v} onChange={function (value) { onChangeAmount(r, value); }} /> : v; }} />
+              <Table.Column title={t("Amount")} dataIndex="amount" render={function (v, r) { return isTaxLine(r) ? <InputNumber value={v} onChange={function (value) { onChangeTaxAmount(r, value); }} /> : editableTaxTypes.indexOf(r.taxType) >= 0 || isTypedLine(r) ? <InputNumber value={v} onChange={function (value) { onChangeAmount(r, value); }} /> : v; }} />
               <Table.Column title={t("Actions")} key="actions" render={function (v, r) {
                 return (
                   <div>
