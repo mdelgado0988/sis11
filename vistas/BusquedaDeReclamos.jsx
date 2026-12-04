@@ -88,7 +88,6 @@
   const [balancesLoading, setBalancesLoading] = React.useState(false);
   const [balancesError, setBalancesError] = React.useState('');
   const [selectedClaims, setSelectedClaims] = React.useState({});
-  const [finalizeAccess, setFinalizeAccess] = React.useState({ loaded: false, allowed: false, msg: '' });
   const [finalizing, setFinalizing] = React.useState(false);
   const [finalizeProgress, setFinalizeProgress] = React.useState(null);
   const [historyOpen, setHistoryOpen] = React.useState(false);
@@ -1172,29 +1171,6 @@
     loadClaims(nextPagination.current || 1, nextPagination.pageSize || PAGE_SIZE, filters);
   };
 
-  /* MSN-000312: finalización masiva por importación (import «Finalización Masiva de Reclamos», cadena cmdImportClaimMassiveFinalization). */
-  const loadFinalizeAccess = () => exe('ExeChain', {
-    chain: FINALIZE_CHAIN,
-    context: JSON.stringify({ accion: 'autorizacion' })
-  }).then((result) => {
-    const output = chainOutput(result, 'No se pudo verificar la autorización para finalizar reclamos.');
-    if (!mountedRef.current) return;
-    const groups = Array.isArray(output.gruposHabilitados) ? output.gruposHabilitados : [];
-    setFinalizeAccess({
-      loaded: true,
-      allowed: output.autorizado === true,
-      msg: output.autorizado === true ? '' : 'Su usuario no está autorizado para finalizar reclamos'
-        + (groups.length ? ' (grupos habilitados: ' + groups.join(', ') + ').' : '.')
-    });
-  }).catch((accessError) => {
-    if (!mountedRef.current) return;
-    setFinalizeAccess({
-      loaded: true,
-      allowed: false,
-      msg: accessError && accessError.message ? accessError.message : 'No se pudo verificar la autorización para finalizar reclamos.'
-    });
-  });
-
   const finalizeImportConfigId = () => exe('RepoImportConfig', {
     operation: 'GET',
     filter: "category = '" + FINALIZE_IMPORT_CATEGORY + "'"
@@ -1465,8 +1441,6 @@
   const selectionHasFinal = selectedList.some((claim) => isFinalStage(claim.stageCode));
 
   const finalizeBlockReason = () => {
-    if (!finalizeAccess.loaded) return 'Verificando la autorización para finalizar reclamos...';
-    if (!finalizeAccess.allowed) return finalizeAccess.msg;
     if (finalizing) return 'Hay una finalización en curso.';
     if (!selectedList.length) return 'Seleccione uno o varios reclamos no finalizados.';
     if (selectionHasFinal) return 'La selección incluye reclamos ya finalizados: quítelos para continuar.';
@@ -2133,7 +2107,6 @@
     window.addEventListener('resize', scheduleViewportFit);
     scheduleViewportFit();
     loadFilterCatalogs();
-    loadFinalizeAccess();
     loadClaims(1, PAGE_SIZE, {}, { orderBy: 'id', orderDir: 'DESC' });
 
     return () => {

@@ -192,6 +192,90 @@ El **3 de diciembre de 2026** se sincronizaron todos los productos de UAT (`glob
 
 La verificación confirmó coincidencia completa de `config`, `configJson` y los campos principales. En `FIAMIS1`, la API normalizó `configJsonOwn` en DEV para que coincidiera con `configJson`; por ello ese campo puede no conservar exactamente el formato interno de UAT aunque la configuración efectiva sí coincida.
 
+## Sincronización de RepoImportConfig
+
+Para trasladar un import entre ambientes se debe consultar primero el registro con `RepoImportConfig` y verificar que las referencias a cadenas (`Chain`) existan en el ambiente destino.
+
+El **3 de diciembre de 2026** se trasladó el import UAT `85`, **Finalización Masiva de Reclamos**, hacia DEV como un registro nuevo.
+
+### Dependencia de cadena
+
+En UAT el import apuntaba a la cadena `cmdImportClaimMassiveFinalization`, con ID `939`. Ese ID no podía copiarse directamente porque en DEV correspondía a otra cadena. La misma cadena se encontró en DEV con ID `976`.
+
+### Resultado
+
+- Import origen UAT: `85`.
+- Import creado en DEV: `89`.
+- Nombre: `Finalización Masiva de Reclamos`.
+- Categoría: `FinalizacionReclamos`.
+- Operación/cadena en DEV: `976` (`cmdImportClaimMassiveFinalization`).
+- Mapeos conservados: `Id Reclamo → claimId` y `Reclamo → code`.
+- Import DEV existente con ID `85`: conservado sin modificaciones.
+
+Payload conceptual usado para el nuevo registro:
+
+```json
+{
+  "cmd": "RepoImportConfig",
+  "data": {
+    "operation": "ADD",
+    "entity": {
+      "id": 0,
+      "name": "Finalización Masiva de Reclamos",
+      "category": "FinalizacionReclamos",
+      "jMappings": "[[\"Id Reclamo\",\"\",\"claimId\"],[\"Reclamo\",\"\",\"code\"]]",
+      "operation": 976,
+      "bulk": false
+    }
+  }
+}
+```
+
+Regla importante: no copiar el ID del import ni el ID de la cadena sin validarlos en DEV. Los IDs pueden estar ocupados o referir a entidades distintas; se debe mapear por nombre/código y usar los IDs propios del ambiente destino.
+
+## Sincronización de tablas dinámicas
+
+Para trasladar una tabla dinámica se debe consultar `GetTables` por nombre y actualizar el registro existente en DEV mediante `AddOrUpdateTable`. Los IDs de tabla son propios de cada ambiente.
+
+El **4 de diciembre de 2026** se sincronizó `tarificacionSIS9Auto`:
+
+- UAT: ID `1454`.
+- DEV: ID `1472`, actualizado sin crear duplicados.
+- El contenido completo de `data` fue copiado desde UAT.
+- La longitud final y el hash SHA-256 coincidieron entre ambos ambientes.
+
+## Sincronización de vistas LiveView
+
+Las vistas se registran mediante `RepoLiveView`. El campo `id` es `IDENTITY`, por lo que normalmente se debe crear con ID automático. Para una vista que requiera un ID específico, se utilizó `DoQuery` con una transacción e `IDENTITY_INSERT`, seguido de una validación con `RepoLiveView`.
+
+La vista **Administración de Contratos de Reaseguro bk** quedó registrada en UAT con ID `77`, categoría `REINSURANCE` y `multiComponent=false`.
+
+## Sincronización de RepoContactRole
+
+`RepoContactRole` representa asociaciones entre `contactId` y `role`; no debe confundirse con `RoleCatalog`. Los `contactId` de UAT y DEV no deben intercambiarse automáticamente, porque pueden representar contactos diferentes.
+
+El rol Cliente corresponde al código `PRE`. En DEV se corrigieron cuatro asociaciones con rol `COR` a `BRO`, conservando sus `contactId` de DEV. No se modificaron entidades `Contact`.
+
+Regla para futuras sincronizaciones:
+
+1. Mantener los `contactId` propios de DEV.
+2. Actualizar únicamente el campo `role` de las asociaciones necesarias.
+3. Si una asociación usa un rol que será retirado, cambiarla primero a `PRE` (Cliente) y luego retirar el rol para evitar referencias inválidas.
+4. No mapear asociaciones por ID de contacto UAT sin una clave de correspondencia validada.
+
+## Sincronización de productos del ramo 6
+
+El **4 de diciembre de 2026** se sincronizó la configuración completa de los productos con `lobCode = '6'` desde UAT (`globaluat`) hacia DEV (`global1`).
+
+- Productos en UAT: 51.
+- Productos en DEV: 51.
+- Faltantes en DEV: 0.
+- Productos exclusivos de DEV dentro del filtro: 0.
+- Productos actualizados: 51.
+- Diferencias posteriores en campos principales y configuración: 0.
+
+Se utilizó `RepoProduct UPDATE` por `code`, enviando la entidad completa con `config`, `configJson` y `configJsonOwn`. Las actualizaciones se ejecutaron en lotes pequeños para evitar tiempos de espera del endpoint.
+
 ## Nota de seguridad
 
 Este archivo contiene un token de acceso en texto plano. No debe publicarse, compartirse ni confirmarse en un repositorio. Si el proyecto utiliza control de versiones, agregar este archivo al `.gitignore` o reemplazar el token por una variable de entorno.

@@ -17,7 +17,7 @@
     Si pasa, lo lleva a la etapa 7 FINALIZADO con SetClaimStage y registra el evento «Finalizado» del reclamo con la fecha y el
     usuario que lanzó el proceso (como cmdUpdateClaimStage). Si no pasa, la fila falla (throw «@…») con todos los motivos y
     el reclamo queda sin cambios: el detalle queda en el lote del import.
-    Autorización: el usuario que creó y lanzó el lote tiene que ser miembro de uno de los grupos de AUTHORIZED_GROUPS.
+    La ejecución no restringe el usuario por grupos; conserva únicamente las validaciones operativas del reclamo.
   @Version: 1.0
   @Parameters:
     Fila (DoBatch): {"row":{"claimId":"540","code":"R-AU-000540"},"batchId":1200,"configId":90,"configName":"…","extra":{"user":"…"}}
@@ -29,25 +29,11 @@ const IMPORT_NAME = "Finalización Masiva de Reclamos";
 const FINAL_STAGE = "7";
 const FINAL_STAGES = ["7", "F"];
 const BLOCKED_STAGES = ["4", "5", "R", "13"];
-const AUTHORIZED_GROUPS = [
-  { id: 5, name: "Gerencia de Siniestros" },
-  { id: 6, name: "Administradores" },
-  { id: 8, name: "Admin Axxis" }
-];
 const MAX_IDS = 500;
 const args = typeof context === "string" ? JSON.parse(context || "{}") : (context || {});
 
 if (args.accion === "autorizacion") {
-  try {
-    doCmd({ cmd: "GetCurrentUser", data: {} });
-    const current = GetCurrentUser.ok ? plain(GetCurrentUser.outData) || {} : {};
-    const email = String(current.email || "").trim();
-    const groups = email ? authorizedGroupsOf(email) : [];
-    return { ok: true, msg: groups.length ? "Autorizado" : "Sin autorización", autorizado: groups.length > 0, usuario: email,
-      grupos: groups, gruposHabilitados: AUTHORIZED_GROUPS.map(function (g) { return g.name; }) };
-  } catch (error) {
-    return { ok: false, msg: errorText(error), autorizado: false };
-  }
+  return { ok: true, msg: "Autorización no requerida", autorizado: true, usuario: "", grupos: [], gruposHabilitados: [] };
 }
 
 if (args.accion === "validar") {
@@ -71,16 +57,6 @@ try {
 
   const batch = loadBatch(Number(args.batchId), claimId);
   const launcher = batch.user;
-  const extraUser = args.extra && typeof args.extra === "object" ? String(args.extra.user || "").trim() : "";
-  const users = [launcher];
-  if (extraUser && extraUser.toUpperCase() !== "SUPERVISOR" && extraUser.toLowerCase() !== launcher.toLowerCase()) users.push(extraUser);
-  users.forEach(function (user) {
-    if (!authorizedGroupsOf(user).length) {
-      fail("El usuario " + user + " no tiene autorización para finalizar reclamos (grupos habilitados: "
-        + AUTHORIZED_GROUPS.map(function (g) { return g.name; }).join(", ") + ").");
-    }
-  });
-
   const check = validateClaims([claimId])[0];
   label = check.code || label;
   if (!check.finalizable) fail(check.motivos.join(" | "));
@@ -130,13 +106,6 @@ function readIds(list) {
   });
   if (ids.length > MAX_IDS) fail("Se pueden validar hasta " + MAX_IDS + " reclamos por llamada.");
   return ids;
-}
-
-function authorizedGroupsOf(email) {
-  const ids = AUTHORIZED_GROUPS.map(function (g) { return g.id; }).join(",");
-  const rows = query("SELECT DISTINCT g.id, g.name FROM UsrGroupMembership m JOIN UsrGroup g ON g.id = m.usrGroupId WHERE m.usrEmail = N'"
-    + sql(email) + "' AND g.id IN (" + ids + ")");
-  return rows.map(function (r) { return r.name; });
 }
 
 function loadBatch(batchId, claimId) {

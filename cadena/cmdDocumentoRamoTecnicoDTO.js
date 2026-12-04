@@ -12,6 +12,8 @@
   *@Changes: MSN-000151 - ramo 96: dirección completa del tomador, teléfono del asegurado, número de oferta, cuotas de la oferta, coberturas numeradas con límite propio y columna de deducible. Los demás ramos que usan esta cadena no cambian.
   *@Changes: MSN-000292 - CAR: límites, primas y deducibles de la cotización en curso (context.coverages, o la tarifa si la base aún tiene 0), deducible de las coberturas sin opción propia según el grupo (G1-G4) de la opción principal, y EndososOferta: los mismos endosos EDS que se emiten, con sus parámetros.
   *@Changes: MSN-000290 - los endosos de la oferta también toman las entradas ISSUE_PACKAGE: los documentos de emisión de CAR ahora los genera, en orden, el paquete documental de emisión (cmdPaqueteDocumentalEmision).
+  *@Changes: MSN-000315 - ramo 96: la columna de límite imprime el texto de la opción de sumas elegida en la pestaña Riesgo (tabla cfgRamoTecnicoLimiteOpcion: Producto, Cobertura, Opcion, Texto), p. ej. la RC de CAR con la segregación por propietario, persona y accidente. Sin fila para la opción (o con MONTO), el monto.
+  *@Changes: MSN-000314 - ramo 96: sin plan de pagos (oferta), las cuotas siguen la «Duración del pago» personalizada, como el plan del convenio.
 */
 
 const policyId = context.policyId;
@@ -33,6 +35,7 @@ let limites;
 let cotizacionRamoTecnico = [];
 let configProductoCache;
 let tablaDeduciblesCache;
+let tablaLimiteOpcionCache;
 const objectDefinitionCode = 'DT_RAMO_TECNICO';
 const hoy = new Date();
 const hoyPanama = toPanamaDate(hoy);
@@ -197,6 +200,9 @@ resultado.Coberturas = coberturasDocumento
       Porcentaje: findCoverage && findCoverage.Porcentaje ? findCoverage.Porcentaje : 0,
       //findCoverage
     };
+    // MSN-000315: ramo 96, la opción de sumas elegida puede tener su propio texto de límite (cfgRamoTecnicoLimiteOpcion).
+    const textoLimite = esRamoTecnico ? textoLimiteDeOpcion(code, findCoverage) : "";
+    if (textoLimite) cov.Limite = textoLimite;
     const findDTCoverageDeducible = configCobtar.find(x => x.coverageCode == code && x.name == "Deducible"
       && (!esRamoTecnico || vEqual(x.productCode) == vEqual(policy.productCode)));
     cov.findDTCoverageDeducible = findDTCoverageDeducible;
@@ -357,6 +363,23 @@ function tablaDeducibles() {
     tablaDeduciblesCache = mapearTablaConfig(GetFullTable.outData ?? []);
   }
   return tablaDeduciblesCache;
+}
+
+function textoLimiteDeOpcion(codigo, filaCobtar) {
+  // Texto del límite de la opción de sumas elegida («Opcion» de la fila de la cobertura). Sin fila configurada, vacío: se imprime el monto.
+  const opcion = String(filaCobtar?.Opcion ?? "").trim();
+  if (!opcion) return "";
+  const fila = tablaLimiteOpcion().find(x => vEqual(x.Producto) == vEqual(policy.productCode)
+    && vEqual(x.Cobertura) == vEqual(codigo) && vEqual(x.Opcion) == vEqual(opcion));
+  return String(fila?.Texto ?? "").trim();
+}
+
+function tablaLimiteOpcion() {
+  if (!tablaLimiteOpcionCache) {
+    doCmd({"cmd":"GetFullTable","data":{"table":"cfgRamoTecnicoLimiteOpcion"}});
+    tablaLimiteOpcionCache = mapearTablaConfig(GetFullTable.outData ?? []);
+  }
+  return tablaLimiteOpcionCache;
 }
 
 function evaluarFormula(formula, variables) {
@@ -836,6 +859,14 @@ function getCodigoOferta() {
 function getCuotasEsperadas() {
   // Misma regla que el plan de pagos del primer año: pagos por año según la periodicidad, acotados en contratos de meses.
   let cuotas = pagosPorAnio(policy.periodicity);
+  // MSN-000314: «Duración del pago» personalizada, como la regla «Cuotas personalizadas» del convenio (MSN-000152): con una
+  // periodicidad de varios pagos al año (mensual, bimensual, trimestral, semestral, 10 cuotas), una cantidad distinta de la
+  // de la periodicidad es la cantidad de cuotas. Contado, Pago Único y Anual conservan su cuota única.
+  const periodicidad = String(policy.periodicity ?? "");
+  const cuotasDuracionPago = Number(policy.paymentDuration);
+  const cuotasPeriodicidad = periodicidad == "m1" ? 10 : cuotas;
+  if (/^[mqs]/.test(periodicidad) && cuotas > 1 && Number.isInteger(cuotasDuracionPago) && cuotasDuracionPago > 0 && cuotasDuracionPago != cuotasPeriodicidad)
+    return cuotasDuracionPago;
   const mesesContrato = Number(policy.durationMonths ?? 0);
   if (Number(policy.duration ?? 0) == 0 && mesesContrato > 0 && Number(policy.paymentDuration ?? 0) == 0 && cuotas > mesesContrato) cuotas = mesesContrato;
   return cuotas;

@@ -10272,7 +10272,10 @@ END CATCH;`;
               </div>
             </div>
             {recoveryError ? <Alert type="warning" showIcon message={recoveryError} /> : null}
-            {recoveryLoading ? <div><Spin size="small" /> Cargando recuperaciones...</div> : <div className="resumen-table-wrap"><table className="resumen-data-table">
+            {/* MSN-000319: the loader and the table are different elements (keys) and the loader text sits in its own span, so a browser
+                page translator (Edge/Chrome «Translate page», which swaps text nodes for its own) cannot make React remove a text node that
+                is no longer there: that stopped the whole view with «Failed to execute 'removeChild' on 'Node'» when the list loaded. */}
+            {recoveryLoading ? <div key="recovery-loading"><Spin size="small" /><span> Cargando recuperaciones...</span></div> : <div key="recovery-table" className="resumen-table-wrap"><table className="resumen-data-table">
               <thead><tr>{recoveryColumns.map((label) => <th key={label}>{label}</th>)}</tr></thead>
               <tbody>{recoveryRows.length ? recoveryRows.map((row) => <tr key={row.id}>{recoveryValues(row).map((value, index) => <td key={index}>{value}</td>)}</tr>)
                 : <tr><td className="resumen-empty-row" colSpan={recoveryColumns.length}>Sin recuperaciones.</td></tr>}</tbody>

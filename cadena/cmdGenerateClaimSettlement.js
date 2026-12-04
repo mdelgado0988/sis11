@@ -9,6 +9,8 @@
  * Creation Date: 06/09/2026
  * Input: { claimId }
  * Output: { ok, msg }
+ * 2026-12-04 (MSN-000320): a document whose name holds "(ACREEDOR GLOBAL BANK)" is generated only when the
+ *   policy's creditor is a GLOBAL BANK contact (name contains GLOBAL BANK); "(ACREEDOR)" keeps every creditor.
  */
 
 const claimId = context?.claimId;
@@ -204,6 +206,10 @@ function getSettlementDocs(product, policy) {
             return false;
         }
 
+        if (name.includes("(ACREEDOR GLOBAL BANK)")) {
+            return hasCessionBeneficiary && isGlobalBankCreditor(policy);
+        }
+
         if (name.includes("(ACREEDOR)")) {
             return hasCessionBeneficiary;
         }
@@ -214,6 +220,20 @@ function getSettlementDocs(product, policy) {
 
         return true;
     });
+}
+
+function isGlobalBankCreditor(policy) {
+
+    doCmd({
+        cmd: "LoadEntity",
+        data: {
+            entity: "Contact",
+            fields: "id, CASE WHEN isPerson = 1 THEN CONCAT_WS(' ', name, surname1, surname2) ELSE surname2 END AS name",
+            filter: `id = ${Number(policy.cessionBeneficiary)}`
+        }
+    });
+
+    return /GLOBAL\s*BANK/i.test(String((LoadEntity.outData || {}).name || ""));
 }
 
 function getReportName(doc, reportCoverageName) {
