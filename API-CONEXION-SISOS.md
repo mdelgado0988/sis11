@@ -276,6 +276,101 @@ El **4 de diciembre de 2026** se sincronizó la configuración completa de los p
 
 Se utilizó `RepoProduct UPDATE` por `code`, enviando la entidad completa con `config`, `configJson` y `configJsonOwn`. Las actualizaciones se ejecutaron en lotes pequeños para evitar tiempos de espera del endpoint.
 
+## Sincronización de cambios locales: comandos y vistas
+
+El flujo para integrar cambios locales hacia DEV se mantiene actualmente mediante prompts; no existe un pipeline CI/CD automático para esta operación.
+
+### Clasificación
+
+1. Revisar `git status` y `git diff`.
+2. Clasificar únicamente archivos `cadena/*.js` como comandos (`RepoChain`) y `vistas/*.jsx` como vistas (`RepoLiveView`).
+3. No trasladar automáticamente JSON auxiliares, hojas Excel u otros archivos de soporte: sólo deben incluirse si existe una instrucción y un mapeo explícito a una entidad de SISOS.
+
+### Comandos (`RepoChain`)
+
+- Buscar por `name`, nunca por el ID de UAT.
+- Si existe en DEV, usar `UPDATE` conservando el ID, categoría y descripción de operación propios de DEV; reemplazar `code` con el contenido del archivo local.
+- Si no existe, buscar la metadata en UAT y usar `ADD` con `id: 0`, el nombre, el contenido local (`code`), categoría y descripción de operación.
+- Verificar después de escribir que el `code` remoto tenga el mismo hash SHA-256 que el archivo local.
+
+### Vistas (`RepoLiveView`)
+
+- Buscar por `name`.
+- Para una vista existente en DEV, usar `UPDATE` conservando el ID, categoría, operación y `multiComponent` de DEV; reemplazar `code` con el JSX local.
+- No copiar IDs de UAT, porque los IDs de vistas son propios de cada ambiente.
+- Confirmar con hash SHA-256 y longitud del código que DEV coincide con el archivo local.
+
+Payload conceptual de actualización:
+
+```json
+{
+  "cmd": "RepoChain",
+  "data": {
+    "operation": "UPDATE",
+    "entity": {
+      "id": 0,
+      "name": "<nombre>",
+      "code": "<contenido local>",
+      "category": "<categoria DEV>",
+      "operation": "<descripcion DEV>"
+    }
+  }
+}
+```
+
+Para `RepoLiveView` se utiliza la misma estructura de repositorio, agregando `multiComponent` y usando el código JSX en `code`.
+
+### Última integración registrada
+
+El **4 de diciembre de 2026** se integraron y verificaron 4 comandos y 3 vistas:
+
+- Comandos actualizados en DEV: `cmdContabilizaPagoTesoreriaDTO` (ID `963`) y `cmdContabilizacionSolicitudDTO` (ID `718`).
+- Comandos creados en DEV: `cmdCuentaPersonalBeneficiario` (ID `982`) y `cmdValidaAsientoSolicitudPago` (ID `983`).
+- Vistas actualizadas: `CLPagos` (ID `74`), `CLPlantillasDeTransacciones` (ID `76`) e `InformaciónResumenDelReclamo` (ID `48`).
+- Verificación: 7 de 7 contenidos coincidieron con los archivos locales.
+- Commit y push: `0c2f828 Sync payment commands and views to DEV` en `origin/main`.
+
+## Sincronización de catálogos de eventos
+
+`RepoEventReasonCatalog` y `RepoInsuredEventCatalog` se comparan por `code`, no por ID.
+
+- Usar `UPDATE` para códigos existentes y `ADD` para códigos faltantes en DEV.
+- Conservar `name` y `disabled` en razones.
+- Conservar `name`, `mode`, `disabled` y `hasHealthProcedures` en eventos asegurados.
+- El resultado debe verificarse con conteos, códigos faltantes, códigos exclusivos y diferencias de campos.
+
+En la sincronización registrada se verificaron 14 razones y 62 eventos asegurados, con cero faltantes, exclusivos o diferencias en DEV.
+
+## Sincronización controlada de impuestos (`RepoValueAddedCatalog`)
+
+Para reducir el catálogo con `taxType = 'TAX'`, primero deben migrarse las referencias de pagos y después eliminarse los registros del catálogo.
+
+En la operación registrada:
+
+1. Se localizaron los `PaymentTax` con `valueAddedCode = '2'` y `taxType = 'TAX'`.
+2. En UAT, 4 pagos fueron cambiados de código `2` (`ISC 5%`) a código `13` (`ITBMS 5%`), incluyendo el nombre `ITBMS 5%`; la tasa e importes permanecieron en 5%.
+3. Se eliminaron del catálogo los códigos adicionales `1`, `2`, `6` y `7`.
+4. Se comprobó que no quedaran pagos `TAX` referenciando esos códigos.
+5. En DEV no había pagos asociados a esos códigos; se agregaron los cinco impuestos objetivo y se eliminaron los cuatro adicionales.
+
+El catálogo final en ambos ambientes quedó con los códigos `13`, `14`, `15`, `16` y `99`:
+
+- `13`: ITBMS 5%.
+- `14`: Auto 1%.
+- `15`: ITBMS 2%.
+- `16`: Sobre Primas 5%.
+- `99`: Sobre Primas 2%.
+
+Regla: antes de eliminar un impuesto, consultar `PaymentTax` filtrando por `taxType = 'TAX'`. Si existen referencias, migrarlas a un código compatible y verificar que la tasa, el importe y el nombre queden correctos.
+
+## Tabla dinámica de eventos asegurados
+
+El **4 de diciembre de 2026** se sincronizó `SysInsuredEventsPerCoverage` mediante `GetTables` y `AddOrUpdateTable`.
+
+- UAT y DEV usaban el ID `1038`.
+- Se copió el `data` completo de UAT a DEV.
+- Resultado: 323 filas en ambos ambientes y hash SHA-256 idéntico.
+
 ## Nota de seguridad
 
 Este archivo contiene un token de acceso en texto plano. No debe publicarse, compartirse ni confirmarse en un repositorio. Si el proyecto utiliza control de versiones, agregar este archivo al `.gitignore` o reemplazar el token por una variable de entorno.

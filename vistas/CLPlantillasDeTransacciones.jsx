@@ -2151,21 +2151,26 @@
     ".tpl-account-selector-label{flex:0 0 auto;color:#4a5a6a;font-size:12px;font-weight:600}",
     ".tpl-account-hint{margin-bottom:8px;color:#4a5a6a;font-size:12px}",
     ".tpl-account-table{border:1px solid #aebdcd;border-radius:6px;overflow:hidden}",
-    ".tpl-account-table .ant-table-thead > tr > th{height:30px;padding:0 6px !important;line-height:30px;vertical-align:middle;background:#bfbfbf}",
-    ".tpl-account-table .ant-table-tbody > tr{height:30px !important}",
-    ".tpl-account-table .ant-table-tbody > tr > td{height:30px !important;padding:0 6px !important;line-height:0 !important;font-size:0;vertical-align:middle;border-bottom:1px solid #b8c4d1}",
+    ".tpl-variable-table{border:1px solid #aebdcd;border-radius:6px;overflow:hidden}",
+    ".tpl-grid-ellipsis{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
+    ".tpl-account-tabs .ant-tabs-content{min-height:560px}",
+    ".tpl-account-table .ant-table-thead > tr > th,.tpl-variable-table .ant-table-thead > tr > th{height:27px;padding:0 6px !important;line-height:27px;vertical-align:middle;background:#bfbfbf;border-bottom:1px solid #8c9db3 !important}",
+    ".tpl-account-table .ant-table-tbody > tr,.tpl-variable-table .ant-table-tbody > tr{height:27px !important}",
+    ".tpl-account-table .ant-table-tbody > tr > td,.tpl-variable-table .ant-table-tbody > tr > td{height:27px !important;padding:0 6px !important;line-height:0 !important;font-size:0;vertical-align:middle;border-bottom:1px solid #aebdcd !important}",
+    ".tpl-variable-table .ant-table-tbody > tr > td .tpl-grid-ellipsis{font-size:12px;line-height:25px;color:#183153}",
     ".tpl-account-table .ant-table-body{padding-top:0 !important}",
     ".tpl-account-table .ant-table-body > table{margin-top:0 !important}",
     ".tpl-account-table .ant-table-tbody:before{display:none !important;content:none !important}",
-    ".tpl-account-table .ant-table-tbody > tr > td .ant-input-sm, .tpl-account-table .ant-table-tbody > tr > td .ant-input{display:block;width:100% !important;height:28px !important;min-height:28px;margin:0 !important;padding:1px 7px;line-height:24px;box-sizing:border-box}",
-    ".tpl-account-table .ant-table-tbody > tr > td .ant-select{display:block;width:100% !important;height:28px !important;line-height:28px}",
-    ".tpl-account-table .ant-table-tbody > tr > td .ant-select-selector{width:100% !important;height:28px !important;line-height:26px !important}",
+    ".tpl-account-table .ant-table-tbody > tr > td .ant-input-sm, .tpl-account-table .ant-table-tbody > tr > td .ant-input{display:block;width:100% !important;height:25px !important;min-height:25px;margin:0 !important;padding:1px 7px;line-height:21px;box-sizing:border-box}",
+    ".tpl-account-table .ant-table-tbody > tr > td .ant-select{display:block;width:100% !important;height:25px !important;line-height:25px}",
+    ".tpl-account-table .ant-table-tbody > tr > td .ant-select-selector{width:100% !important;height:25px !important;line-height:23px !important}",
     ".tpl-account-table .ant-input, .tpl-account-table .ant-select:not(.ant-select-customize-input) .ant-select-selector, .tpl-account-selector .ant-select:not(.ant-select-customize-input) .ant-select-selector{border-color:#8c9db3;border-radius:4px}",
     ".tpl-account-table .ant-input:hover, .tpl-account-table .ant-input:focus, .tpl-account-table .ant-select:not(.ant-select-disabled):hover .ant-select-selector, .tpl-account-table .ant-select-focused .ant-select-selector, .tpl-account-selector .ant-select:not(.ant-select-disabled):hover .ant-select-selector, .tpl-account-selector .ant-select-focused .ant-select-selector{border-color:#1890ff}",
-    ".tpl-account-table .ant-table-body{overflow-y:scroll !important;scrollbar-width:auto;scrollbar-gutter:stable}",
-    ".tpl-account-table .ant-table-body::-webkit-scrollbar{width:12px;height:12px}",
-    ".tpl-account-table .ant-table-body::-webkit-scrollbar-track{background:#f1f1f1}",
-    ".tpl-account-table .ant-table-body::-webkit-scrollbar-thumb{background:#9aa7b5;border-radius:6px;border:2px solid #f1f1f1}",
+    ".tpl-account-table .ant-table-body,.tpl-variable-table .ant-table-body{overflow-y:scroll !important;overflow-x:scroll !important;scrollbar-width:auto;scrollbar-gutter:stable}",
+    ".tpl-account-table .ant-table-body::-webkit-scrollbar,.tpl-variable-table .ant-table-body::-webkit-scrollbar{width:12px;height:12px}",
+    ".tpl-account-table .ant-table-body::-webkit-scrollbar-track,.tpl-variable-table .ant-table-body::-webkit-scrollbar-track{background:#f1f1f1}",
+    ".tpl-account-table .ant-table-body::-webkit-scrollbar-thumb,.tpl-variable-table .ant-table-body::-webkit-scrollbar-thumb{background:#9aa7b5;border-radius:6px;border:2px solid #f1f1f1}",
+    ".tpl-variable-filter{margin-bottom:8px}",
     ".tpl-warn-box{margin:4px 0;padding:6px 10px;border:1px solid #f1d9ab;border-radius:6px;background:#fdf3e3;color:#9a5b12}",
     ".tpl-var-group{margin-bottom:12px}",
     ".tpl-var-name{font-family:monospace;font-weight:600;white-space:nowrap}",
@@ -2547,6 +2552,7 @@
     var s17 = useState(null), accountsTable = s17[0], setAccountsTable = s17[1];
     var s18 = useState(null), accountsTableId = s18[0], setAccountsTableId = s18[1];
     var s19 = useState(null), selectedTransactionKey = s19[0], setSelectedTransactionKey = s19[1];
+    var s20 = useState(""), variableFilter = s20[0], setVariableFilter = s20[1];
     var savedConfig = useRef(null);
     var checkCtx = useRef({ accounts: {}, auxTypes: null, costCenters: null });
 
@@ -2816,6 +2822,36 @@
     };
     var accountTableName = accountTableByChain[chain] || null;
     var tableVariables = chain && TPL.CATALOG.chains[chain] && TPL.CATALOG.chains[chain].tableVariables ? TPL.CATALOG.chains[chain].tableVariables : null;
+    var chainInfo = chain && TPL.CATALOG.chains[chain] ? TPL.CATALOG.chains[chain] : null;
+    var chainFields = chainInfo && Array.isArray(chainInfo.fields) ? chainInfo.fields : [];
+    var fieldByName = {};
+    chainFields.forEach(function (field) { fieldByName[field.name] = field; });
+    var amountVariableNames = tableVariables ? tableVariables.amounts.map(function (name) { return String(name); }) : [];
+    var accountVariableNames = chainFields.filter(function (field) {
+      return field && /account|cuenta/i.test(String(field.usage || "") + " " + String(field.name || ""));
+    }).map(function (field) { return field.name; });
+    var variableCatalogRows = chainFields.map(function (field, index) {
+      return {
+        key: "chain-variable-" + index,
+        name: field.name,
+        meaning: field.description || "",
+        source: chainInfo ? chainInfo.template + " / " + chain : ""
+      };
+    });
+    if (tableVariables) {
+      tableVariables.amounts.forEach(function (name, index) {
+        var field = fieldByName["_" + name];
+        if (!field && fieldByName[name]) field = fieldByName[name];
+        if (!variableCatalogRows.some(function (row) { return row.name === name || row.name === "_" + name; })) {
+          variableCatalogRows.push({
+            key: "table-variable-" + index,
+            name: name,
+            meaning: field ? field.description : "Variable numérica aceptada por la tabla.",
+            source: accountTableName || "Tabla de cuentas"
+          });
+        }
+      });
+    }
     var cellText = function (value) { return value === undefined || value === null ? "" : String(value).trim(); };
     var tableVariableErrors = function (table) {
       if (!tableVariables || !table || !table.length) return [];
@@ -2963,10 +2999,13 @@
         render: function (value, record) {
           var text = value === undefined || value === null ? "" : String(value);
           var setCell = function (v) { updateAccountCell(record.rowIndex, columnIndex, v); };
-          if (tableVariables && A.AutoComplete && tableVariables.amountColumns.indexOf(cellText(header)) >= 0) {
+          var isAmountColumn = tableVariables && tableVariables.amountColumns.indexOf(cellText(header)) >= 0;
+          var isAccountColumn = headerKey === "cuentacontable";
+          var suggestions = isAmountColumn ? amountVariableNames : isAccountColumn ? accountVariableNames : [];
+          if (suggestions.length && A.AutoComplete) {
             var AmountInput = A.AutoComplete;
             return <AmountInput size="small" style={{ width: 150 }} value={text} onChange={setCell}
-              options={tableVariables.amounts.map(function (v) { return { value: v }; })}
+              options={suggestions.map(function (v) { return { value: v }; })}
               filterOption={function (input, option) { return String(option.value).toLowerCase().indexOf(String(input).toLowerCase()) >= 0; }} />;
           }
           return <Input size="small" value={text} onChange={function (e) { setCell(e.target.value); }} />;
@@ -2988,6 +3027,15 @@
       render: function (value, record) {
         return <Button type="link" danger onClick={function () { deleteAccountRow(record.rowIndex); }}>{t("Delete")}</Button>;
       }
+    });
+    var variableColumns = [
+      { title: "Variable", dataIndex: "name", key: "name", width: 220, render: function (value) { return <span className="tpl-grid-ellipsis" title={value}>{value}</span>; } },
+      { title: "Significado", dataIndex: "meaning", key: "meaning", width: 760, render: function (value) { return <span className="tpl-grid-ellipsis" title={value}>{value}</span>; } }
+    ];
+    var visibleVariableRows = variableCatalogRows.filter(function (row) {
+      var search = String(variableFilter || "").trim().toLowerCase();
+      if (!search) return true;
+      return String(row.name || "").toLowerCase().indexOf(search) >= 0 || String(row.meaning || "").toLowerCase().indexOf(search) >= 0;
     });
     return (
       <div className="tx-pane-list">
@@ -3050,42 +3098,49 @@
           footer={null}
           onCancel={function () { setAccountsModalOpen(false); }}
         >
-          <div className="tpl-account-actions">
-            <Button className="tx-action" icon={<Ico type="file" />} onClick={addAccountRow} disabled={!selectedTransactionKey}>
-              {"Agregar línea"}
-            </Button>
-            <Button type="primary" className="tx-action" icon={<Ico type="save" />} onClick={saveAccountsTable} loading={accountsSaving}>
-              {t("Save")}
-            </Button>
-            <Button className="tx-action" onClick={function () { setAccountsModalOpen(false); }}>
-              {t("Close")}
-            </Button>
-          </div>
-          <div className="tpl-account-selector">
-            <span className="tpl-account-selector-label">{"Transacción"}</span>
-            <Select
-              showSearch
-              allowClear
-              value={selectedTransactionKey || undefined}
-              placeholder={"Buscar por nombre o ID"}
-              style={{ flex: 1, minWidth: 280 }}
-              optionFilterProp="label"
-              filterOption={function (input, option) { return String(option.props.label || "").toLowerCase().indexOf(String(input || "").toLowerCase()) >= 0; }}
-              onChange={function (value) { setSelectedTransactionKey(value || null); }}
-            >
-              {transactionOptions.map(function (item) {
-                return <Select.Option key={item.value} value={item.value} label={item.search}>{item.label}</Select.Option>;
-              })}
-            </Select>
-          </div>
-          {tableVariables ? (
-            <div className="tpl-account-hint">
-              {"D\u00e9bito y cr\u00e9dito: " + tableVariables.amounts.join(", ") + " o un monto fijo (se contabiliza tal cual). Descripci\u00f3n: texto con variables entre llaves: " + tableVariables.text.map(function (v) { return "{" + v + "}"; }).join(" ")}
-            </div>
-          ) : null}
-          <div className="tpl-account-table">
-            <Table size="small" bordered tableLayout="fixed" rowKey="key" columns={accountColumns} dataSource={accountRows} pagination={false} scroll={{ x: 1050, y: 520 }} />
-          </div>
+          <Tabs defaultActiveKey="accounts" className="tpl-account-tabs">
+            <Tabs.TabPane tab={t("Accounts")} key="accounts">
+              <div className="tpl-account-actions">
+                <Button className="tx-action" icon={<Ico type="file" />} onClick={addAccountRow} disabled={!selectedTransactionKey}>
+                  {"Agregar l\u00ednea"}
+                </Button>
+                <Button type="primary" className="tx-action" icon={<Ico type="save" />} onClick={saveAccountsTable} loading={accountsSaving}>
+                  {t("Save")}
+                </Button>
+                <Button className="tx-action" onClick={function () { setAccountsModalOpen(false); }}>
+                  {t("Close")}
+                </Button>
+              </div>
+              <div className="tpl-account-selector">
+                <span className="tpl-account-selector-label">{"Transacci\u00f3n"}</span>
+                <Select
+                  showSearch
+                  allowClear
+                  value={selectedTransactionKey || undefined}
+                  placeholder={"Buscar por nombre o ID"}
+                  style={{ flex: 1, minWidth: 280 }}
+                  optionFilterProp="label"
+                  filterOption={function (input, option) { return String(option.props.label || "").toLowerCase().indexOf(String(input || "").toLowerCase()) >= 0; }}
+                  onChange={function (value) { setSelectedTransactionKey(value || null); }}
+                >
+                  {transactionOptions.map(function (item) {
+                    return <Select.Option key={item.value} value={item.value} label={item.search}>{item.label}</Select.Option>;
+                  })}
+                </Select>
+              </div>
+              <div className="tpl-account-table">
+                <Table size="small" bordered tableLayout="fixed" rowKey="key" columns={accountColumns} dataSource={accountRows} pagination={false} scroll={{ x: 1050, y: 520 }} />
+              </div>
+            </Tabs.TabPane>
+            <Tabs.TabPane tab={"Variables"} key="variables">
+              <div className="tpl-variable-filter">
+                <Input.Search allowClear value={variableFilter} onChange={function (e) { setVariableFilter(e.target.value); }} placeholder={"Buscar variable o significado"} />
+              </div>
+              <div className="tpl-variable-table">
+                <Table size="small" bordered tableLayout="fixed" rowKey="key" columns={variableColumns} dataSource={visibleVariableRows} pagination={false} scroll={{ x: 980, y: 560 }} />
+              </div>
+            </Tabs.TabPane>
+          </Tabs>
         </Modal>
 
         {editorMode === "basic" ? (
