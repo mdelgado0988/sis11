@@ -11,6 +11,10 @@
  *   cmdApplyReaChangeCoverage                           Cession y CessionPart por changeId
  * GLOBUAT-392: las coberturas dependientes conservan sus dias configurados;
  * multiplos de 365/366 se calculan como anos calendario en cmdCalcChangeCoverageSurety.
+ * MSN-000184: las cuotas del endoso salen de cmdEndorsementPayPlanByPolicy (periodicidad y
+ * calendario de la poliza); el impuesto del movimiento se reparte entre las cuotas nuevas.
+ * MSN-000333: jAdditional.coverageTerms lleva las fechas anteriores y nuevas de cada cobertura que el endoso
+ * mueve (y selectedCoverage); el documento del endoso, que el workflow genera dentro de ChangeCoverage ADD, las imprime.
  */
 () => {
   const Tabs = A.Tabs;
@@ -1284,83 +1288,28 @@
     return Array.isArray(response.outData) ? response.outData : [];
   }
 
-  function buildNativePayPlan(oldPayPlan, difference, effectiveDate, lifePolicyId) {
-    const rows = Array.isArray(oldPayPlan)
-      ? oldPayPlan.map(function (item) { return Object.assign({}, item); })
-      : [];
-    let remainingCents = Math.round(money(difference) * 100);
-    if (!remainingCents) return rows;
-
-    // Reparte el movimiento entre las cuotas que aún tienen saldo sin pagar.
-    // Ninguna cuota puede quedar por debajo de lo que ya fue pagado.
-    let candidates = rows.map(function (row, index) {
-      const amount = Math.round(Number(row.minimum !== undefined ? row.minimum : row.expected || 0) * 100);
-      const paid = Math.round(Number(row.payed !== undefined ? row.payed : row.paid || 0) * 100);
-      return { row: row, index: index, amount: amount, paid: paid, weight: Math.max(amount, 1) };
-    }).filter(function (item) {
-      return !item.row.cancellationDate && item.amount > item.paid;
+  // MSN-000184: el movimiento se reparte entre las cuotas pendientes y el saldo sin cuotas pendientes
+  // sigue el calendario de la poliza; lo calcula el comando con la configuracion de la poliza.
+  async function distributePolicyPayPlan(oldPayPlan, difference, effectiveDate, lifePolicyId) {
+    const response = await exe('ExeChain', {
+      chain: 'cmdEndorsementPayPlanByPolicy',
+      context: JSON.stringify({
+        mode: 'DISTRIBUTE',
+        policyId: Number(lifePolicyId),
+        effectiveDate: effectiveDate,
+        difference: Number(difference || 0),
+        payPlan: Array.isArray(oldPayPlan) ? oldPayPlan : []
+      })
     });
-
-    while (candidates.length && remainingCents) {
-      const initialRemaining = remainingCents;
-      const totalWeight = candidates.reduce(function (sum, item) { return sum + item.weight; }, 0);
-      let applied = 0;
-      const nextCandidates = [];
-
-      candidates.forEach(function (item, index) {
-        const portion = index === candidates.length - 1
-          ? initialRemaining - applied
-          : Math.round(initialRemaining * item.weight / totalWeight);
-        const nextAmount = item.amount + portion;
-        const limitedAmount = initialRemaining < 0 ? Math.max(item.paid, nextAmount) : nextAmount;
-        const actualPortion = limitedAmount - item.amount;
-        item.amount = limitedAmount;
-        item.row.minimum = money(limitedAmount / 100);
-        item.row.expected = money(limitedAmount / 100);
-        applied += actualPortion;
-        if (initialRemaining >= 0 || item.amount > item.paid) nextCandidates.push(item);
-      });
-
-      remainingCents -= applied;
-      if (!applied) break;
-      candidates = nextCandidates;
+    let data = response && response.outData;
+    if (typeof data === 'string') {
+      try { data = JSON.parse(data); } catch (parseError) { data = null; }
     }
-
-    if (!remainingCents) return rows;
-
-    const last = rows[rows.length - 1] || {};
-    const lastNumber = rows.reduce(function (max, item) {
-      return Math.max(max, Number(item && item.numberInYear || 0));
-    }, 0);
-    const contractYear = rows.reduce(function (max, item) {
-      return Math.max(max, Number(item && item.contractYear || 0));
-    }, 0) || 1;
-
-    rows.push(Object.assign({}, last, {
-      id: 0,
-      lifePolicyId: Number(lifePolicyId),
-      concept: 'Prima',
-      expected: money(remainingCents / 100),
-      minimum: money(remainingCents / 100),
-      payed: 0,
-      payedDate: null,
-      transferId: null,
-      dueDate: effectiveDate,
-      coveredUntil: effectiveDate,
-      allocationDate: null,
-      contractYear: contractYear,
-      final: false,
-      finalDate: null,
-      numberInYear: lastNumber + 1,
-      allocationId: null,
-      cancellationDate: null,
-      compensationDate: null,
-      created: null,
-      normalDueDate: effectiveDate,
-      changeId: null,
-      PayPlanDetail: null
-    }));
-    return rows;
+    if (Array.isArray(data) && data.length === 1) data = data[0];
+    if (!response || response.ok === false || !data || data.ok === false || !Array.isArray(data.plan)) {
+      throw new Error((data && data.msg) || (response && response.msg) || t('No se pudo calcular el plan de pagos de la poliza'));
+    }
+    return data.plan;
   }
 
   // Abierta desde el menu no llega ?policyId=: se busca por numero o por codigo de poliza.
@@ -2314,6 +2263,18 @@
         });
       });
     });
+    // MSN-000333: el documento del endoso se genera dentro de ChangeCoverage ADD (paso del workflow), antes de
+    // ejecutar, y el Change guarda jNewCoverages con las fechas viejas: las fechas exactas viajan en jAdditional.
+    const coverageTerms = newCoverages.map(function (coverage) {
+      const previous = oldCoverages.find(function (item) { return txt(item && item.code) === txt(coverage && coverage.code); }) || {};
+      return {
+        code: txt(coverage && coverage.code),
+        oldStart: day10(previous.start), oldEnd: day10(previous.end),
+        newStart: day10(coverage && coverage.start), newEnd: day10(coverage && coverage.end)
+      };
+    }).filter(function (term) {
+      return term.code && (term.oldStart !== term.newStart || term.oldEnd !== term.newEnd);
+    });
     const payload = {
       policyId: policyId,
       jOldCoverages: JSON.stringify(oldCoverages),
@@ -2333,7 +2294,9 @@
         premium: calc.billing && calc.billing.premium ? calc.billing.premium.after : 0,
         tax: calc.billing && calc.billing.tax ? calc.billing.tax.after : 0,
         total: calc.billing && calc.billing.total ? calc.billing.total.after : 0,
-        reinsuranceSnapshot: reinsuranceSnapshot
+        reinsuranceSnapshot: reinsuranceSnapshot,
+        coverageTerms: coverageTerms,
+        selectedCoverage: txt(calc.rows[0] && calc.rows[0].code)
       })
     };
 
@@ -2376,10 +2339,10 @@
       const newTotal = calc && calc.billing && calc.billing.total
         ? Number(calc.billing.total.after || 0)
         : oldTotal;
-      payload.jNewPayPlan = JSON.stringify(buildNativePayPlan(
+      payload.jNewPayPlan = JSON.stringify(await distributePolicyPayPlan(
         oldPayPlan,
         newTotal - oldTotal,
-        dateAtNoon(calc.rows[0] && calc.rows[0].newEnd),
+        payload.effectiveDate,
         policyId
       ));
       const createdResponse = await exe('ChangeCoverage', payload);
@@ -2441,13 +2404,25 @@
           }
         }
 
-        const endorsementInstallments = plannedRows.filter(function (item) {
+        const newInstallments = plannedRows.filter(function (item) {
           return !Number(item && item.id || 0);
-        }).map(function (item) {
+        });
+        // Con varias cuotas nuevas el impuesto del movimiento se reparte en proporcion a su importe.
+        const movementTax = calc && calc.billing && calc.billing.tax
+          ? money(calc.billing.tax.after - calc.billing.tax.before) : 0;
+        const movementTaxCents = Math.round(movementTax * 100);
+        const newInstallmentsCents = newInstallments.reduce(function (total, item) {
+          return total + Math.round(money(item.minimum !== undefined ? item.minimum : item.expected) * 100);
+        }, 0);
+        let taxCentsLeft = movementTaxCents;
+        const endorsementInstallments = newInstallments.map(function (item, index) {
           const installmentAmount = money(item.minimum !== undefined ? item.minimum : item.expected);
-          const movementTax = calc && calc.billing && calc.billing.tax
-            ? money(calc.billing.tax.after - calc.billing.tax.before) : 0;
-          const detailTax = Math.abs(movementTax) <= Math.abs(installmentAmount) ? movementTax : 0;
+          const taxCents = index === newInstallments.length - 1
+            ? taxCentsLeft
+            : (newInstallmentsCents ? Math.round(movementTaxCents * Math.round(installmentAmount * 100) / newInstallmentsCents) : 0);
+          taxCentsLeft -= taxCents;
+          const installmentTax = money(taxCents / 100);
+          const detailTax = Math.abs(installmentTax) <= Math.abs(installmentAmount) ? installmentTax : 0;
           const detailConcept = 'Detalle de cuota #' + (item.numberInYear || '');
           return Object.assign({}, item, { changeId: changeId, PayPlanDetail: [
             { amount: money(installmentAmount - detailTax), concept: detailConcept, detail: 'Prima Cobertura', order: 1, paid: 0 },

@@ -2,6 +2,10 @@
  * @author aiden_mission_configurator
  * @created 2026-11-09
  * @name CLPlantillasDeTransacciones
+ * @version 1.3.0 (2026-12-07, MSN-000331 / AXX-14031, globaluat) MontoManual: variable de monto de
+ *          cfgTransaccionesTesoreria cuyo importe ingresa el usuario en cada solicitud de pago (vista 82 CLPagos). Se
+ *          sugiere en VariableDebito/VariableCredito, figura en la pestana Variables (con la nueva columna Uso) y al
+ *          guardar la tabla se rechaza una fila con MontoManual en debito y credito a la vez o sin CuentaContable.
  * @version 1.2.0 (2026-12-04, MSN-000327 / AXX-13619, globaluat) Impuestos, deducciones y retenciones de la solicitud de
  *          pago como parametros contables: las cadenas cmdContabilizaPagoTesoreriaDTO y cmdContabilizacionSolicitudDTO
  *          devuelven una variable de monto por cada codigo de ValueAddedCatalog (_Impuesto13, _Deduccion10, _Retencion5,
@@ -538,7 +542,12 @@
           template: "PagoTesoreria", trigger: "Vista 82 CLPagos al ejecutar la solicitud (sin disparador), scanContext {id}; l\u00edneas de la tabla cfgTransaccionesTesoreria",
           tableVariables: {
             amountColumns: ["VariableDebito", "VariableCredito"],
-            amounts: ["MontoCheque", "MontoPago"].concat(TAX_TOTALS),
+            amounts: ["MontoCheque", "MontoPago", "MontoManual"].concat(TAX_TOTALS),
+            //MSN-000331: amount typed by the user in each payment request, per line (saved in ClaimPayment.jDetail)
+            manualAmount: "MontoManual",
+            descriptions: {
+              MontoManual: ["Monto ingresado manualmente por el usuario del pago", "D\u00e9bito o cr\u00e9dito de una l\u00ednea contable"]
+            },
             textColumns: ["Descripcion"],
             text: ["NumeroSolicitud", "MontoCheque", "MontoPago", "Beneficiario", "Concepto", "NumeroReclamo", "CodigoAsegurado", "CodigoTipoPago", "TipoPago", "Moneda"].concat(TAX_TOTALS)
           },
@@ -2835,6 +2844,7 @@
         key: "chain-variable-" + index,
         name: field.name,
         meaning: field.description || "",
+        purpose: field.purpose || "",
         source: chainInfo ? chainInfo.template + " / " + chain : ""
       };
     });
@@ -2842,11 +2852,13 @@
       tableVariables.amounts.forEach(function (name, index) {
         var field = fieldByName["_" + name];
         if (!field && fieldByName[name]) field = fieldByName[name];
+        var described = tableVariables.descriptions && tableVariables.descriptions[name];
         if (!variableCatalogRows.some(function (row) { return row.name === name || row.name === "_" + name; })) {
           variableCatalogRows.push({
             key: "table-variable-" + index,
             name: name,
-            meaning: field ? field.description : "Variable numérica aceptada por la tabla.",
+            meaning: described ? described[0] : field ? field.description : "Variable numérica aceptada por la tabla.",
+            purpose: described ? described[1] : field ? field.purpose || "" : "",
             source: accountTableName || "Tabla de cuentas"
           });
         }
@@ -2865,6 +2877,16 @@
           if (headers.indexOf(column) >= 0 && value && !fixedAmount.test(value) && tableVariables.amounts.indexOf(value) < 0)
             errors.push(label + ", " + column + ": \"" + value + "\" no es " + tableVariables.amounts.join(" ni ") + " ni un monto fijo");
         });
+        //MSN-000331: a MontoManual line is one amount on one side, posted to its own account
+        if (tableVariables.manualAmount) {
+          var manualColumns = tableVariables.amountColumns.filter(function (column) {
+            return headers.indexOf(column) >= 0 && cellText(row[headers.indexOf(column)]) === tableVariables.manualAmount;
+          });
+          if (manualColumns.length > 1)
+            errors.push(label + ": " + tableVariables.manualAmount + " no puede estar en d\u00e9bito y cr\u00e9dito a la vez");
+          if (manualColumns.length && headers.indexOf("CuentaContable") >= 0 && !cellText(row[headers.indexOf("CuentaContable")]))
+            errors.push(label + ": una l\u00ednea con " + tableVariables.manualAmount + " necesita CuentaContable");
+        }
         tableVariables.textColumns.forEach(function (column) {
           if (headers.indexOf(column) < 0) return;
           (cellText(row[headers.indexOf(column)]).match(/\{(\w+)\}/g) || []).forEach(function (mark) {
@@ -3030,12 +3052,13 @@
     });
     var variableColumns = [
       { title: "Variable", dataIndex: "name", key: "name", width: 220, render: function (value) { return <span className="tpl-grid-ellipsis" title={value}>{value}</span>; } },
-      { title: "Significado", dataIndex: "meaning", key: "meaning", width: 760, render: function (value) { return <span className="tpl-grid-ellipsis" title={value}>{value}</span>; } }
+      { title: "Significado", dataIndex: "meaning", key: "meaning", width: 480, render: function (value) { return <span className="tpl-grid-ellipsis" title={value}>{value}</span>; } },
+      { title: "Uso", dataIndex: "purpose", key: "purpose", width: 280, render: function (value) { return <span className="tpl-grid-ellipsis" title={value}>{value}</span>; } }
     ];
     var visibleVariableRows = variableCatalogRows.filter(function (row) {
       var search = String(variableFilter || "").trim().toLowerCase();
       if (!search) return true;
-      return String(row.name || "").toLowerCase().indexOf(search) >= 0 || String(row.meaning || "").toLowerCase().indexOf(search) >= 0;
+      return [row.name, row.meaning, row.purpose].some(function (v) { return String(v || "").toLowerCase().indexOf(search) >= 0; });
     });
     return (
       <div className="tx-pane-list">

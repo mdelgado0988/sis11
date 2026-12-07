@@ -28,12 +28,22 @@
  *   de la tabla y en la plantilla (_Impuesto13, _TotalRetenciones). Devuelve también impuestos (variable, codigo,
  *   tipo, nombre, tasa, base, monto) para líneas con map. Con context.simular = true no exige que la solicitud
  *   esté ejecutada. Las variables anteriores no cambian.
+ * @version 1.2 (2026-12-07, MSN-000331 / AXX-14031) MontoManual en VariableDebito o VariableCredito: el monto de esa
+ *   línea lo ingresa el usuario en la solicitud (vista 82 CLPagos) y se guarda en ClaimPayment.jDetail como
+ *   {"manualAmounts":[{key, line, side, amount, account, description}]}, con key = tipoPago-<tipo de pago>-<línea
+ *   con dos dígitos> (p. ej. tipoPago-898-03) y side debit o credit. Cada línea toma el monto de su clave. Error que
+ *   nombra línea y cuenta, al contabilizar y al simular (cmdValidaAsientoSolicitudPago): falta el monto, no es un
+ *   número mayor que cero, quedó del otro lado o de otra cuenta, sobra un monto que ya no corresponde a una línea
+ *   MontoManual del tipo de pago, o la línea tiene MontoManual en débito y crédito a la vez. MontoManual no cambia
+ *   el bruto ni el total de la solicitud; el asiento tiene que cuadrar como siempre.
  */
 
 /********************** Utilitarios ************************/
 
 const TABLA_TRANSACCIONES = "cfgTransaccionesTesoreria";
 const VARIABLES_MONTO_SOLICITUD = ["MontoCheque", "MontoPago"];
+const VARIABLE_MANUAL = "MontoManual";
+const LADOS_MANUAL = { debit: "débito", credit: "crédito" };
 const PREFIJOS_IMPUESTO = { TAX: "Impuesto", DED: "Deduccion", RET: "Retencion" };
 const TOTALES_IMPUESTO = { TAX: "TotalImpuestos", DED: "TotalDeducciones", RET: "TotalRetenciones" };
 
@@ -100,7 +110,33 @@ function valorMonto(campo, variables, fila, nombresMonto) {
     return redondear(valor);
   if (nombresMonto.indexOf(valor) >= 0)
     return redondear(variables[valor]);
-  throw new Error(`@La variable de monto "${valor}" de la línea ${texto(fila.Linea)} del tipo de pago ${texto(fila.IdTransaccion)} en la tabla ${TABLA_TRANSACCIONES} no existe. Use ${nombresMonto.join(", ")} o un monto fijo`);
+  throw new Error(`@La variable de monto "${valor}" de la línea ${texto(fila.Linea)} del tipo de pago ${texto(fila.IdTransaccion)} en la tabla ${TABLA_TRANSACCIONES} no existe. Use ${nombresMonto.concat([VARIABLE_MANUAL]).join(", ")} o un monto fijo`);
+}
+
+// Clave de un monto manual: tipo de pago y línea (dos dígitos), la misma que arma la vista 82 CLPagos.
+function claveMontoManual(tipoPagoCode, linea) {
+  const lineaTexto = texto(linea);
+  const numero = Number(lineaTexto);
+  const parte = lineaTexto != "" && Number.isInteger(numero) && numero >= 0
+    ? (numero < 10 ? "0" : "") + numero
+    : lineaTexto;
+  return `tipoPago-${texto(tipoPagoCode)}-${parte}`;
+}
+
+// jDetail de la solicitud: {"manualAmounts":[...]}; cualquier otra forma (vacío, el arreglo de detalle nativo) no trae montos manuales.
+function montosManualesDe(solicitud) {
+  const detalle = texto(solicitud && solicitud.jDetail);
+  if (detalle == "")
+    return [];
+  let leido = null;
+  try {
+    leido = JSON.parse(detalle);
+  } catch (e) {
+    return [];
+  }
+  if (!leido || Array.isArray(leido) || typeof leido !== "object")
+    return [];
+  return lista(leido.manualAmounts).filter(function (m) { return m && typeof m === "object"; });
 }
 
 function textoDescripcion(plantilla, variables, fila) {
@@ -331,11 +367,61 @@ const nombresMonto = VARIABLES_MONTO_SOLICITUD.concat(nombresImpuesto);
 
 log('Resolviendo líneas de la tabla de transacciones');
 
+const montosManuales = montosManualesDe(payment);
+const montoManualPorClave = {};
+montosManuales.forEach(function (m) {
+  const clave = texto(m.key);
+  if (clave != "" && !montoManualPorClave[clave])
+    montoManualPorClave[clave] = m;
+});
+const clavesManualesUsadas = {};
+const erroresManuales = [];
+
+// Monto de una línea con MontoManual: el que el usuario guardó en la solicitud para este tipo de pago y esta línea.
+// Un problema se anota (no corta) para informar todas las líneas juntas; la línea vale 0 mientras tanto.
+function montoManualDeFila(fila, lado) {
+  const linea = texto(fila.Linea);
+  const cuenta = texto(fila.CuentaContable);
+  const ladoTexto = LADOS_MANUAL[lado];
+  const clave = claveMontoManual(tipoPagoCode, linea);
+  clavesManualesUsadas[clave] = true;
+  if (cuenta == "") {
+    erroresManuales.push(`La línea ${linea} del tipo de pago ${tipoPagoCode} en la tabla ${TABLA_TRANSACCIONES} tiene ${VARIABLE_MANUAL} y no tiene cuenta contable.`);
+    return 0;
+  }
+  const guardado = montoManualPorClave[clave];
+  if (!guardado) {
+    erroresManuales.push(`La línea ${linea} requiere un monto manual para la cuenta ${cuenta} (${ladoTexto}).`);
+    return 0;
+  }
+  const ladoGuardado = texto(guardado.side).toLowerCase();
+  if (ladoGuardado != lado) {
+    erroresManuales.push(`El monto manual de la línea ${linea} se guardó como ${LADOS_MANUAL[ladoGuardado] || ladoGuardado || "sin lado"} y la tabla ${TABLA_TRANSACCIONES} ahora lo pide al ${ladoTexto} (cuenta ${cuenta}): edite la solicitud y vuelva a ingresarlo.`);
+    return 0;
+  }
+  const cuentaGuardada = texto(guardado.account);
+  if (cuentaGuardada != "" && cuentaGuardada != cuenta) {
+    erroresManuales.push(`El monto manual de la línea ${linea} se ingresó para la cuenta ${cuentaGuardada} y la tabla ${TABLA_TRANSACCIONES} ahora usa la cuenta ${cuenta}: edite la solicitud y confirme el monto.`);
+    return 0;
+  }
+  const montoTexto = texto(guardado.amount);
+  const monto = typeof guardado.amount === "number" ? guardado.amount : (/^-?\d+(\.\d+)?$/.test(montoTexto) ? Number(montoTexto) : NaN);
+  if (!isFinite(monto) || redondear(monto) < 0) {
+    erroresManuales.push(`El monto manual de la línea ${linea} (cuenta ${cuenta}) debe ser un número mayor o igual que cero; tiene "${montoTexto}".`);
+    return 0;
+  }
+  return redondear(monto);
+}
+
 const lineas = [];
 for (let i = 0; i < filasTipoPago.length; i++) {
   const fila = filasTipoPago[i];
-  const debe = valorMonto(fila.VariableDebito, variables, fila, nombresMonto);
-  const haber = valorMonto(fila.VariableCredito, variables, fila, nombresMonto);
+  const manualDebe = texto(fila.VariableDebito) == VARIABLE_MANUAL;
+  const manualHaber = texto(fila.VariableCredito) == VARIABLE_MANUAL;
+  if (manualDebe && manualHaber)
+    throw new Error(`@La línea ${texto(fila.Linea)} del tipo de pago ${tipoPagoCode} en la tabla ${TABLA_TRANSACCIONES} tiene ${VARIABLE_MANUAL} en débito y en crédito a la vez: corrija la tabla`);
+  const debe = manualDebe ? montoManualDeFila(fila, "debit") : valorMonto(fila.VariableDebito, variables, fila, nombresMonto);
+  const haber = manualHaber ? montoManualDeFila(fila, "credit") : valorMonto(fila.VariableCredito, variables, fila, nombresMonto);
   if (debe == 0 && haber == 0)
     continue;
 
@@ -355,6 +441,15 @@ for (let i = 0; i < filasTipoPago.length; i++) {
     descripcion: textoDescripcion(fila.Descripcion, variables, fila)
   });
 }
+
+// el detalle guardado tiene que seguir correspondiendo a las líneas MontoManual actuales del tipo de pago
+montosManuales.forEach(function (m) {
+  const clave = texto(m.key);
+  if (clave == "" || !clavesManualesUsadas[clave])
+    erroresManuales.push(`La solicitud tiene un monto manual (${clave || "sin clave"}, línea ${texto(m.line) || "?"}) que ya no corresponde a una línea ${VARIABLE_MANUAL} del tipo de pago ${tipoPagoCode} en la tabla ${TABLA_TRANSACCIONES}: edite la solicitud y vuelva a guardar los montos.`);
+});
+if (erroresManuales.length > 0)
+  throw new Error("@" + erroresManuales.join(" "));
 
 if (lineas.length == 0) {
   log('La solicitud no tiene montos que contabilizar');
@@ -397,7 +492,7 @@ totalDebe = redondear(totalDebe);
 totalHaber = redondear(totalHaber);
 
 if (totalDebe != totalHaber)
-  throw new Error(`@El asiento del tipo de pago ${tipoPagoCode} (${tipoPago}) de la solicitud ${id} no cuadra: débitos ${totalDebe}, créditos ${totalHaber}. Revise las variables y los montos fijos de la tabla ${TABLA_TRANSACCIONES}`);
+  throw new Error(`@El asiento del tipo de pago ${tipoPagoCode} (${tipoPago}) de la solicitud ${id} no cuadra: débitos ${totalDebe}, créditos ${totalHaber}. Revise las variables y los montos fijos de la tabla ${TABLA_TRANSACCIONES}` + (Object.keys(clavesManualesUsadas).length > 0 ? " y los montos manuales de la solicitud" : ""));
 
 /********************** Retornando DTO ************************/
 

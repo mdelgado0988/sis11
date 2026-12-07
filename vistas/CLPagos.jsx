@@ -2,7 +2,7 @@
  * @author aiden_mission_configurator
  * @created 2026-10-31
  * @name CLPagos
- * @version 1.1.0
+ * @version 1.2.0
  * @summary Clon de la vista nativa Administracion > Salida de dinero > Pagos (#/payments): mismos campos,
  *          columnas, filtros, acciones, ventanas y comandos nativos que los componentes Payments,
  *          PaymentFilter, PaymentData, ManualPaymentRequest, MergePayments, PaymentDocuments y TaxField
@@ -19,6 +19,15 @@
  *    cuenta "Personal" y el combo Cuenta Destino se recarga; si el beneficiario tiene una sola cuenta, se elige.
  *  - Enviar a aprobacion: la cadena cmdValidaAsientoSolicitudPago simula el asiento que generaria la ejecucion
  *    (plantilla, cuentas, cuadre, periodo); si no seria correcto, la solicitud no avanza y se muestran los motivos.
+ *
+ * 1.2.0 (MSN-000331 / AXX-14031, globaluat), sin comandos ni disparadores nuevos:
+ *  - Montos manuales: si el Tipo de Pago tiene lineas MontoManual en cfgTransaccionesTesoreria (VariableDebito o
+ *    VariableCredito), la ventana Solicitud de pago muestra cada linea (concepto, debito/credito, cuenta, descripcion)
+ *    con su monto. Todos son obligatorios, numericos y mayores que cero; se guardan en jDetail como
+ *    {"manualAmounts":[{key:"tipoPago-<tipo>-<linea 2 digitos>", line, side, amount, account, description}]}, la
+ *    clave que lee la cadena cmdContabilizaPagoTesoreriaDTO. No cambian Monto Bruto ni Total. DoManualPaymentRequest
+ *    no recibe jDetail: tras crear la solicitud se escribe con RepoClaimPayment GET + UPDATE. Al editar se reconstruyen
+ *    desde jDetail; con la solicitud ejecutada son de solo lectura. No aplica a pagos de reclamo (claimId).
  *
  * Notas de plataforma (no borrar):
  *  - Motor react-live 2.4.1 -> buble 0.19.6: sin arrow async, sin ?. ni ??, sin fragmentos <>, sin
@@ -138,7 +147,14 @@
       ".pg-acc-modal .ant-table-tbody > tr:hover > td { background:#b7d7ff; }",
       ".pg-acc-modal .pg-acc-account { white-space:nowrap; font-variant-numeric:tabular-nums; }",
       ".pg-acc-modal .pg-acc-num { font-variant-numeric:tabular-nums; white-space:nowrap; }",
-      ".pg-acc-modal .pg-acc-totals { display:flex; justify-content:flex-end; align-items:center; gap:24px; padding:6px 8px 0; font-weight:700; color:#1e293b; }"
+      ".pg-acc-modal .pg-acc-totals { display:flex; justify-content:flex-end; align-items:center; gap:24px; padding:6px 8px 0; font-weight:700; color:#1e293b; }",
+      ".pg-manual-modal .ant-input-number { width:100%; border:1px solid #8c9db3; border-radius:4px; }",
+      ".pg-manual-modal .ant-input-number:hover, .pg-manual-modal .ant-input-number-focused { border-color:#1890ff; box-shadow:0 0 0 1px rgba(24,144,255,.08); }",
+      ".pg-manual-modal .ant-input-number-input { text-align:right; }",
+      ".pg-manual-modal .ant-input-number-handler-wrap { display:none !important; }",
+      ".pg-manual-modal .ant-input-number-input { padding-right:8px !important; }",
+      ".pg-manual-modal .pg-manual-line { padding:6px 0; border-top:1px solid #aebdcd; }",
+      ".pg-manual-modal .pg-manual-line:first-child { border-top:0; }"
     ].join("\n");
 
     /* ---------- config.js, Lib/Dal, Lib/Helpers, Lib/Cache ---------- */
@@ -3359,6 +3375,98 @@
     };
     //GLOB-1364: a new request only offers Cheque (CH) and account-to-account transfer (TF); editing keeps every method
     var NEW_REQUEST_METHODS = ["CH", "TF"];
+    /* MSN-000331: MontoManual. A payment type whose lines in cfgTransaccionesTesoreria carry MontoManual in VariableDebito or
+       VariableCredito asks for the amount of each of those lines. They are saved in ClaimPayment.jDetail as
+       {manualAmounts:[{key, line, side, amount, account, description}]} and chain cmdContabilizaPagoTesoreriaDTO reads them
+       (accounting and the pre-approval check). The key must be the one the chain builds: tipoPago-<type>-<line, 2 digits>. */
+    var TREASURY_TABLE = "cfgTransaccionesTesoreria";
+    var MANUAL_AMOUNT = "MontoManual";
+    var cellValue = function (v) { return v === undefined || v === null ? "" : String(v).trim(); };
+    var manualAmountKey = function (paymentType, line) {
+      var text = cellValue(line);
+      var n = Number(text);
+      var part = text !== "" && Math.floor(n) === n && n >= 0 ? (n < 10 ? "0" : "") + n : text;
+      return "tipoPago-" + cellValue(paymentType) + "-" + part;
+    };
+    var tableRecords = function (rows) {
+      if (!Array.isArray(rows) || !rows.length || !Array.isArray(rows[0])) return [];
+      var header = rows[0].map(cellValue);
+      return rows.slice(1).map(function (r) {
+        var o = {};
+        header.forEach(function (h, i) { o[h] = Array.isArray(r) ? r[i] : undefined; });
+        return o;
+      });
+    };
+    var manualLinesFor = function (records, paymentType) {
+      var code = cellValue(paymentType);
+      if (!code || !records) return [];
+      return records.filter(function (r) {
+        return cellValue(r.IdTransaccion) === code && (cellValue(r.VariableDebito) === MANUAL_AMOUNT || cellValue(r.VariableCredito) === MANUAL_AMOUNT);
+      }).map(function (r) {
+        var debit = cellValue(r.VariableDebito) === MANUAL_AMOUNT;
+        var credit = cellValue(r.VariableCredito) === MANUAL_AMOUNT;
+        return { key: manualAmountKey(code, r.Linea), line: cellValue(r.Linea), side: debit ? "debit" : "credit", bothSides: debit && credit,
+          account: cellValue(r.CuentaContable), description: cellValue(r.Descripcion), name: cellValue(r.NombreTransaccion) };
+      }).sort(function (a, b) { return (Number(a.line) || 0) - (Number(b.line) || 0); });
+    };
+    var parseDetail = function (jDetail) {
+      if (jDetail === undefined || jDetail === null || jDetail === "") return null;
+      if (typeof jDetail === "object") return jDetail;
+      try {
+        return JSON.parse(jDetail);
+      } catch (e) {
+        return null;
+      }
+    };
+    var isDetailObject = function (d) { return !!d && typeof d === "object" && !Array.isArray(d); };
+    var manualAmountsOf = function (jDetail) {
+      var d = parseDetail(jDetail);
+      var values = {};
+      (isDetailObject(d) && Array.isArray(d.manualAmounts) ? d.manualAmounts : []).forEach(function (m) {
+        if (m && m.key !== undefined && m.key !== null) values[String(m.key)] = m.amount;
+      });
+      return values;
+    };
+    //claim payments keep their own jDetail (the claim detail): manual amounts only apply to requests without a claim
+    var manualAmountsApply = function (vals) { return !vals.claimId && !Array.isArray(parseDetail(vals.jDetail)); };
+    var roundAmount = function (v) { return Math.round((Number(v) + Number.EPSILON) * 100) / 100; };
+    var validManualAmount = function (v) {
+      if (v === undefined || v === null || v === "") return false;
+      var n = typeof v === "number" ? v : /^-?\d+(\.\d+)?$/.test(String(v).trim()) ? Number(String(v).trim()) : NaN;
+      return isFinite(n) && roundAmount(n) >= 0;
+    };
+    var manualAmountProblems = function (lines, values) {
+      var problems = [];
+      lines.forEach(function (l) {
+        if (l.bothSides) problems.push(t("Line") + " " + l.line + ": " + MANUAL_AMOUNT + " " + t("is on both debit and credit in") + " " + TREASURY_TABLE);
+        else if (!l.account) problems.push(t("Line") + " " + l.line + ": " + MANUAL_AMOUNT + " " + t("has no account in") + " " + TREASURY_TABLE);
+        else if (!validManualAmount(values[l.key])) problems.push(t("Line") + " " + l.line + " " + t("requires a manual amount for account") + " " + l.account + " (" + (l.side === "debit" ? t("Debit") : t("Credit")) + ")");
+      });
+      return problems;
+    };
+    //jDetail with the manual amounts of the current lines; anything else in a jDetail object is kept
+    var detailWithManualAmounts = function (jDetail, lines, values) {
+      var d = parseDetail(jDetail);
+      var base = isDetailObject(d) ? Object.assign({}, d) : {};
+      if (!lines.length) {
+        if (!isDetailObject(d) || !("manualAmounts" in d)) return jDetail === undefined ? null : jDetail;
+        delete base.manualAmounts;
+        return Object.keys(base).length ? JSON.stringify(base) : null;
+      }
+      base.manualAmounts = lines.map(function (l) {
+        return { key: l.key, line: Number(l.line) || l.line, side: l.side, amount: roundAmount(values[l.key]), account: l.account, description: l.description };
+      });
+      return JSON.stringify(base);
+    };
+    //DoManualPaymentRequest does not take jDetail: it is written on the new request with the command the edit window saves with
+    var saveManualDetail = function (id, jDetail) {
+      return exe("RepoClaimPayment", { operation: "GET", filter: "id=" + Number(id) }).then(function (g) {
+        var entity = g && g.ok && Array.isArray(g.outData) ? g.outData[0] : null;
+        if (!entity) return { ok: false, msg: (g && g.msg) || t("Request not found") };
+        entity.jDetail = jDetail;
+        return exe("RepoClaimPayment", { operation: "UPDATE", entity: entity });
+      });
+    };
     var ManualPaymentRequest = LegacyForm.create()(function (props) {
       var s1 = useState(false);
       var loading = s1[0];
@@ -3397,6 +3505,19 @@
       var preparingAccount = s11[0];
       var setPreparingAccount = s11[1];
       var contactRequest = useRef(0);
+      //MSN-000331: rows of cfgTransaccionesTesoreria (read on every opening; null until read) and the manual amounts typed
+      var s12 = useState(null);
+      var treasuryRows = s12[0];
+      var setTreasuryRows = s12[1];
+      var s13 = useState({});
+      var manualValues = s13[0];
+      var setManualValues = s13[1];
+      var s14 = useState(false);
+      var manualDetailVisible = s14[0];
+      var setManualDetailVisible = s14[1];
+      var s15 = useState({});
+      var manualAccountNames = s15[0];
+      var setManualAccountNames = s15[1];
   
       useEffect(function () {
         var open = ++openCount.current;
@@ -3411,7 +3532,31 @@
           if (props.visible) loadDefaultValues(open);
         }
         loadConcepts();
+        setManualValues(props.record ? manualAmountsOf(props.record.jDetail) : {});
+        if (props.visible) {
+          setTreasuryRows(null);
+          exe("GetFullTable", { table: TREASURY_TABLE }).then(function (r) {
+            if (open !== openCount.current) return;
+            if (r && r.ok) setTreasuryRows(tableRecords(r.outData));
+            else console.error("MSN-000331: " + TREASURY_TABLE + " could not be read", r && r.msg);
+          });
+        }
       }, [props.visible]);
+      //the manual lines are read again when the window was opened before the table answered (or it failed)
+      var withTreasuryRows = function (next) {
+        if (treasuryRows) return next(treasuryRows);
+        setLoading(true);
+        exe("GetFullTable", { table: TREASURY_TABLE }).then(function (r) {
+          setLoading(false);
+          if (!r || !r.ok) {
+            message.error(t("The accounting lines of the payment type could not be read") + ": " + ((r && r.msg) || ""));
+            return;
+          }
+          var rows = tableRecords(r.outData);
+          setTreasuryRows(rows);
+          next(rows);
+        });
+      };
       useEffect(function () {
         getConfigProfile().then(function (profile) {
           setReadOnlyBeneficiary(safeGet(["Payment", "readOnlyBeneficiary"], profile, false));
@@ -3439,18 +3584,37 @@
               return;
             }
           }
-          if (props.record) {
-            props.onOk(vals);
-          } else {
-            setLoading(true);
-            exe("DoManualPaymentRequest", vals).then(function (r) {
-              setLoading(false);
-              if (r.ok) {
-                message.success(r.msg);
-                if (props.onOk) props.onOk();
-              } else message.error(r.msg);
-            });
-          }
+          withTreasuryRows(function (rows) {
+            var lines = manualAmountsApply(vals) ? manualLinesFor(rows, vals.paymentType) : [];
+            var problems = manualAmountProblems(lines, manualValues);
+            if (problems.length) {
+              Modal.error({ title: t("Manual amounts"), content: <div>{problems.map(function (p, i) { return <div key={i}>{p}</div>; })}</div> });
+              return;
+            }
+            if (manualAmountsApply(vals)) vals.jDetail = detailWithManualAmounts(vals.jDetail, lines, manualValues);
+            if (props.record) {
+              props.onOk(vals);
+            } else {
+              setLoading(true);
+              exe("DoManualPaymentRequest", vals).then(function (r) {
+                if (!r.ok) {
+                  setLoading(false);
+                  message.error(r.msg);
+                  return;
+                }
+                var finish = function () {
+                  setLoading(false);
+                  message.success(r.msg);
+                  if (props.onOk) props.onOk();
+                };
+                if (!lines.length || !r.outData) return finish();
+                saveManualDetail(r.outData, vals.jDetail).then(function (u) {
+                  if (!u || !u.ok) message.error(t("Request") + " " + r.outData + ": " + t("the manual amounts could not be saved, edit the request and save them again") + ". " + ((u && u.msg) || ""));
+                  finish();
+                });
+              });
+            }
+          });
         });
       };
       var onReceiptTypeSelect = function (v) {
@@ -3564,6 +3728,69 @@
       var values = props.form.getFieldsValue();
       if (!props.visible) customFormVar.current = undefined;
       else if (!customFormVar.current) customFormVar.current = "customMoneyOutForm" + (++customFormSeq);
+      //MSN-000331: the MontoManual lines of the chosen payment type, with the description the accounting line would carry
+      var manualLines = manualAmountsApply(values) ? manualLinesFor(treasuryRows, values.paymentType) : [];
+      var manualAccountKey = manualLines.map(function (line) { return line.account; }).join("|");
+      useEffect(function () {
+        var accounts = [];
+        manualLines.forEach(function (line) {
+          if (line.account && accounts.indexOf(line.account) < 0) accounts.push(line.account);
+        });
+        if (!accounts.length) {
+          setManualAccountNames({});
+          return;
+        }
+        Promise.all(accounts.map(function (code) {
+          return exe("LoadEntity", {
+            entity: "CatalogAccount",
+            filter: "code='" + String(code).replace(/'/g, "''") + "'",
+            fields: "code,name"
+          }).then(function (response) {
+            var account = response && response.ok ? response.outData : null;
+            return { code: code, name: account && account.name ? String(account.name) : "" };
+          }).catch(function () {
+            return { code: code, name: "" };
+          });
+        })).then(function (items) {
+          var names = {};
+          items.forEach(function (item) { names[item.code] = item.name; });
+          setManualAccountNames(names);
+        });
+      }, [manualAccountKey]);
+      var describeManualLine = function (line) {
+        var known = { Concepto: values.concept, TipoPago: t(line.name), CodigoTipoPago: values.paymentType, Moneda: values.currency, NumeroSolicitud: values.id,
+          Beneficiario: selectedContact && selectedContact.FullName };
+        return line.description.replace(/\{(\w+)\}/g, function (mark, name) {
+          return known[name] !== undefined && known[name] !== null && known[name] !== "" ? String(known[name]) : mark;
+        });
+      };
+      var setManualValue = function (key, amount) {
+        setManualValues(function (current) {
+          var next = Object.assign({}, current);
+          next[key] = amount;
+          return next;
+        });
+      };
+      //one row per line, sized for the 520px window: line, concept, side and account; the resulting description; the amount
+      var manualLineRow = function (line) {
+        var amount = manualValues[line.key];
+        var side = line.bothSides ? t("Debit") + " + " + t("Credit") : line.side === "debit" ? t("Debit") : t("Credit");
+        return (
+          <Row key={line.key} gutter={8} className="pg-manual-line">
+            <Col span={15}>
+              <div><b>{t("Line") + " " + line.line}</b>{" · " + t(line.name) + " · " + side}</div>
+              <div style={{ fontSize: 12 }}>{t("Account") + ": " + (line.account || "-")}</div>
+              {line.account && manualAccountNames[line.account] ? <div style={{ fontSize: 12, color: "#526174" }}>{manualAccountNames[line.account]}</div> : null}
+              <div style={{ fontSize: 12, color: "#8c8c8c" }}>{describeManualLine(line)}</div>
+            </Col>
+            <Col span={9}>
+              <InputNumber className="pg-manual-amount" data-key={line.key} aria-label={t("Line") + " " + line.line} style={{ width: "100%" }} min={0} step={0.01} precision={2}
+                placeholder={t("Amount")} value={amount === undefined ? null : amount} status={amount === undefined || amount === null || validManualAmount(amount) ? undefined : "error"}
+                disabled={!!props.readOnly || line.bothSides} onChange={function (n) { setManualValue(line.key, n); }} />
+            </Col>
+          </Row>
+        );
+      };
       return (
         <div>
           {field("id")}
@@ -3589,6 +3816,7 @@
             visible={props.visible}
             title={t("Payment Request")}
             className="pg-std"
+            maskClosable={false}
             onOk={doRequest}
             onCancel={props.onCancel}
             okButtonProps={{ loading: loading, disabled: props.readOnly }}
@@ -3634,6 +3862,26 @@
                 </PaymentFormItem>
               </Col>
             </Row>
+            {manualLines.length > 0 && (
+              <div className="pg-manual-amounts" style={{ display: "flex", alignItems: "center", marginBottom: 12 }}>
+                <span style={{ fontWeight: 600 }}>{t("Manual amounts")}</span>
+                <Button type="link" icon={<Ico type="plus-circle" />} onClick={function () { setManualDetailVisible(true); }} disabled={!!props.readOnly}>
+                  {t("Add amounts")}
+                </Button>
+              </div>
+            )}
+            <Modal
+              className="pg-std pg-manual-modal"
+              title={t("Manual amounts")}
+              visible={manualDetailVisible}
+              width={720}
+              onCancel={function () { setManualDetailVisible(false); }}
+              onOk={function () { setManualDetailVisible(false); }}
+              okText={t("Close")}
+              cancelButtonProps={{ style: { display: "none" } }}
+            >
+              {manualLines.length ? manualLines.map(manualLineRow) : <div>{t("No manual amounts required")}</div>}
+            </Modal>
             <Row gutter={16}>
               <Col span={12}>
                 {field("lifePolicyId", { initialValue: props.policyId })}

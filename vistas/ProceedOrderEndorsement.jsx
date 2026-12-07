@@ -3,11 +3,13 @@
  * @email michael.delgado@axxis-systems.com
  * @created 2026/09/07
  * @name ProceedOrderEndorsement
- * @version 1.1
+ * @version 1.2
  * @purpose: Manage proceed-order endorsements by calculating coverage validity changes,
  * executing the ChangeCoverage endorsement, and synchronizing insured-object data.
  * AXX-1978 / GLOBUAT-261: coverage durations come from the insured-object tariff grid
  * (hiddenCobtar "Duración Días"); the endorsement shows no premium information.
+ * MSN-000184: pending installments are dated by the command cmdEndorsementPayPlanByPolicy,
+ * one period of the policy's periodicity apart.
  */
 () => {
   const { Card, Row, Col, Form, DatePicker, Input, InputNumber, Button, Table, Descriptions, Alert, Tag, Skeleton, Space, Divider, Popconfirm, Spin, Tabs, Empty, Select, message } = A;
@@ -125,14 +127,6 @@
     if (originalMonth === 1 && originalDay === 29 && result.getMonth() !== 1) {
       result.setMonth(1, 28);
     }
-    return result;
-  };
-  const addMonths = (date, months) => {
-    if (!date || !Number.isFinite(months)) return null;
-    const result = new Date(date.getFullYear(), date.getMonth(), 1);
-    result.setMonth(result.getMonth() + months);
-    const lastDay = new Date(result.getFullYear(), result.getMonth() + 1, 0).getDate();
-    result.setDate(Math.min(date.getDate(), lastDay));
     return result;
   };
   const txt = (v) => String(v == null ? '' : v).trim();
@@ -929,51 +923,24 @@
     return Array.isArray(response.outData) ? response.outData : [];
   };
 
-  const getPayPlanFrequencyMonths = function () {
-    const value = txt(
-      policy && (policy.periodicity || policy.frequency || policy.paymentFrequency || policy.frecuencia)
-    ).toLowerCase();
-    if (['y', 'year', 'yearly', 'annual', 'anual', '12'].includes(value)) return 12;
-    if (['s', 'semiannual', 'semi-annual', 'semestral', 'semestrally', '6'].includes(value)) return 6;
-    if (['t', 'quarter', 'quarterly', 'trimestral', 'trimestralmente', '3'].includes(value)) return 3;
-    if (['b', 'bimonthly', 'bi-monthly', 'bimensual', 'bimestral', '2'].includes(value)) return 2;
-    return 1;
-  };
-
-  const recalculateAdjustablePayPlanDates = function (payPlan, firstDueDate, frequencyMonths) {
-    const rows = Array.isArray(payPlan) ? payPlan : [];
-    let pendingIndex = 0;
-    return rows.map((installment) => {
-      const row = { ...installment };
-      const concept = txt(row.concept || row.Concept).toUpperCase();
-      const dueDateKey = row.dueDate !== undefined ? 'dueDate' : (row.DueDate !== undefined ? 'DueDate' : null);
-      const normalDueDateKey = row.normalDueDate !== undefined ? 'normalDueDate' : (row.NormalDueDate !== undefined ? 'NormalDueDate' : null);
-      const paidValue = row.payed !== undefined
-        ? Number(row.payed)
-        : (row.paid !== undefined ? Number(row.paid) : 0);
-      const installmentAmount = row.minimum !== undefined
-        ? Number(row.minimum)
-        : Number(row.expected);
-      const isFullyPaid = Number.isFinite(paidValue)
-        && Number.isFinite(installmentAmount)
-        && paidValue >= installmentAmount - 0.005;
-      const isCancellation = concept === 'CANCELLATION' || row.cancellationDate;
-
-      // Only fully paid installments remain locked. Pending and partially paid
-      // installments are rebuilt from the endorsement date; cancellation rows
-      // keep their original dates.
-      if (!dueDateKey || isFullyPaid || isCancellation || !firstDueDate || !Number.isFinite(frequencyMonths)) {
-        return row;
-      }
-
-      const nextDueDate = addMonths(firstDueDate, pendingIndex * frequencyMonths);
-      pendingIndex += 1;
-      row[dueDateKey] = fmtAtNoon(nextDueDate);
-      if (normalDueDateKey) {
-        row[normalDueDateKey] = fmtAtNoon(nextDueDate);
-      }
-      return row;
+  // MSN-000184: the policy's periodicity decides how far apart the pending installments fall.
+  const calculatePolicyPayPlan = async function (payPlan, firstDueDate) {
+    const response = await exe('ExeChain', {
+      chain: 'cmdEndorsementPayPlanByPolicy',
+      context: JSON.stringify({
+        mode: 'REDATE',
+        policyId: Number(policyId),
+        effectiveDate: firstDueDate,
+        payPlan: Array.isArray(payPlan) ? payPlan : []
+      })
     });
+    let data = response && response.outData;
+    if (typeof data === 'string') data = parseJson(data, null);
+    if (Array.isArray(data) && data.length === 1) data = data[0];
+    if (!response || response.ok === false || !data || data.ok === false || !Array.isArray(data.plan)) {
+      throw new Error(translatedMessage((data && data.msg) || (response && response.msg), 'The installment dates could not be calculated.'));
+    }
+    return data.plan;
   };
 
   const getCoverageChangePayload = function (effectiveDateValue, oldPayPlan, newPayPlan) {
@@ -2276,11 +2243,7 @@
     try {
       const eff = fmt(toLocalDate(effectiveDate));
       const oldPayPlan = await loadPayPlanSnapshot();
-      const newPayPlan = recalculateAdjustablePayPlanDates(
-        oldPayPlan,
-        toLocalDate(eff),
-        getPayPlanFrequencyMonths()
-      );
+      const newPayPlan = await calculatePolicyPayPlan(oldPayPlan, eff);
       const coverageChangePayload = getCoverageChangePayload(eff, oldPayPlan, newPayPlan);
       const quote = await exe('ChangeCoverage', coverageChangePayload);
 

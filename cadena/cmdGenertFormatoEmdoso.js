@@ -12,6 +12,7 @@
  * @changes MSN-000190 - fianzas (ramos 81-84): en el endoso de inclusión, «Límites de Responsabilidad» muestra el límite de la cobertura incluida (antes 0.00). Los demás ramos no cambian.
  * @changes MSN-000206 - ramo 6: Descripciones Extras línea por línea (Riesgo.ComentariosExtrasLineas), nombres con un solo espacio entre palabras y suma asegurada 0.00 cuando el vehículo no la tiene, como en la póliza. Los demás ramos no cambian.
  * @changes MSN-000233 - ramo 6: el recuadro «Asegurado» de los endosos toma la dirección, el país, la provincia y la ciudad de la primera dirección del asegurado, como la oferta y la póliza (MSN-000231); antes, del tomador. Las partes iguales de la dirección no se repiten aunque cambien mayúsculas. Los demás ramos no cambian.
+ * @changes MSN-000333 - ramo 96, producto CAR: la extensión de vigencia (CHANGE_COVERAGE_SURETY que alarga una cobertura) usa la plantilla EndosoExtensionVigenciaCAR: recuadro Vigencia y texto con el período añadido, días en letras, período de mantenimiento (cobertura 23) cuando la póliza lo tiene, proyecto y fecha de firma. Los demás endosos, productos y ramos no cambian.
 */
 
 const changeId = context.changeId;
@@ -59,7 +60,8 @@ const reportesEndoso = {
   },
   ramoTecnico: {
     conPrima: 'FormatoEndososRT.docx',
-    sinPrima: 'FormatoEndososSinCoberturaRT.docx'
+    sinPrima: 'FormatoEndososSinCoberturaRT.docx',
+    extensionVigenciaCAR: 'EndosoExtensionVigenciaCAR.docx'
   },
   ramoDiverso: {
     conPrima: 'FormatoEndososRD.docx',
@@ -677,6 +679,8 @@ function seleccionarReporteEndoso(policy, change, billDiff, reportes) {
   }
 
   if (isTechnicalPolicy(policy)) {
+    // MSN-000333: la extensión de vigencia del CAR tiene su propio formato.
+    if (extensionVigenciaCAR(policy, change)) return reportes.ramoTecnico.extensionVigenciaCAR;
     return esCambioCoberturaActual || hasEndorsementPremium(billDiff, change)
       ? reportes.ramoTecnico.conPrima
       : reportes.ramoTecnico.sinPrima;
@@ -1923,6 +1927,10 @@ function buildCustomForTemplate({ policy, row, change, coverages, primas, billDi
     };
   }
 
+  // MSN-000333: extensión de vigencia del CAR.
+  const extensionCAR = extensionVigenciaCAR(policy, change);
+  if (extensionCAR) aplicarExtensionVigenciaCAR(custom, extensionCAR, insuredData, billDiff);
+
   return custom;
 }
 
@@ -1930,6 +1938,92 @@ function buildCustomForTemplate({ policy, row, change, coverages, primas, billDi
 function lineasTexto(valor) {
   const texto = String(valor ?? '').replace(/\r\n?/g, '\n').replace(/^(?:[ \t]*\n)+/, '').replace(/\s+$/, '');
   return texto ? texto.split('\n').map(linea => linea.replace(/\s+$/, '')) : [];
+}
+
+// MSN-000333: extensión de vigencia del CAR (ramo 96). Devuelve el período que el endoso añade a la cobertura que
+// alarga y el período de mantenimiento (cobertura 23); null si el endoso no es una extensión de vigencia del CAR.
+// Las fechas salen de jAdditional.coverageTerms, que la pantalla del endoso manda en ChangeCoverage ADD: el documento
+// se genera dentro de ese ADD (paso del workflow), cuando las coberturas aún tienen las fechas anteriores y el Change
+// guarda jNewCoverages con esas mismas fechas. Un endoso anterior sin coverageTerms
+// toma las fechas nuevas de la póliza si ya se ejecutó y ningún cambio de vigencia posterior las movió; si no,
+// sigue con la plantilla general.
+function extensionVigenciaCAR(policy, change) {
+  const texto = valor => (valor === null || valor === undefined ? '' : String(valor).trim());
+  const dia = valor => {
+    const fecha = texto(valor).slice(0, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(fecha) ? fecha : '';
+  };
+  if (!policy || !change || texto(policy.lob) !== '96' || texto(policy.productCode).toUpperCase() !== 'CAR') return null;
+  if (tipoCambioCobertura(change).endorsementType !== 'CHANGE_COVERAGE_SURETY') return null;
+  const detalle = safeJson(change.jAdditional, {}) || {};
+  const anteriores = safeJson(change.jOldCoverages, []);
+  const terminos = {};
+  (Array.isArray(anteriores) ? anteriores : []).forEach(cobertura => {
+    const code = texto(cobertura && cobertura.code);
+    if (code) terminos[code] = { oldStart: dia(cobertura.start), oldEnd: dia(cobertura.end), newStart: dia(cobertura.start), newEnd: dia(cobertura.end) };
+  });
+  if (Array.isArray(detalle.coverageTerms)) {
+    detalle.coverageTerms.forEach(termino => {
+      const code = texto(termino && termino.code);
+      if (!code) return;
+      const anterior = terminos[code] || {};
+      terminos[code] = {
+        oldStart: dia(termino.oldStart) || anterior.oldStart || '',
+        oldEnd: dia(termino.oldEnd) || anterior.oldEnd || '',
+        newStart: dia(termino.newStart),
+        newEnd: dia(termino.newEnd)
+      };
+    });
+  } else {
+    if (Number(change.status) !== 1) return null;
+    doCmd({ cmd: 'LoadEntities', data: { entity: 'Change', filter: `lifePolicyId=${Number(change.lifePolicyId)} and id>${Number(change.id)}`, fields: 'id,jAdditional' } });
+    const posteriores = Array.isArray(LoadEntities.outData) ? LoadEntities.outData : [];
+    if (posteriores.some(item => texto(item && item.jAdditional).indexOf('CHANGE_COVERAGE_SURETY') >= 0)) return null;
+    (Array.isArray(policy.Coverages) ? policy.Coverages : []).forEach(cobertura => {
+      const code = texto(cobertura && cobertura.code);
+      if (code && terminos[code]) {
+        terminos[code].newStart = dia(cobertura.start);
+        terminos[code].newEnd = dia(cobertura.end);
+      }
+    });
+  }
+  const alarga = code => !!(terminos[code] && terminos[code].oldEnd && terminos[code].newEnd && terminos[code].newEnd > terminos[code].oldEnd);
+  const elegida = texto(detalle.selectedCoverage);
+  const seleccion = alarga(elegida) ? elegida : (alarga('20') ? '20' : (alarga('23') ? '23' : ''));
+  if (!seleccion) return null;
+  const termino = terminos[seleccion];
+  const dias = Math.round((Date.parse(`${termino.newEnd}T00:00:00Z`) - Date.parse(`${termino.oldEnd}T00:00:00Z`)) / 86400000);
+  return { cobertura: seleccion, dias, desde: termino.oldEnd, hasta: termino.newEnd, mantenimiento: terminos['23'] || null };
+}
+
+// MSN-000333: datos de la plantilla EndosoExtensionVigenciaCAR (modelo del cliente). El recuadro Vigencia y el texto
+// del endoso muestran el mismo período añadido; el mantenimiento, sus fechas nuevas; el proyecto, la descripción
+// del riesgo sin la línea «PERIODO DE EJECUCION», que el endoso cambia.
+function aplicarExtensionVigenciaCAR(custom, extension, insuredData, billDiff) {
+  const meses = ['ENERO', 'FEBRERO', 'MARZO', 'ABRIL', 'MAYO', 'JUNIO', 'JULIO', 'AGOSTO', 'SEPTIEMBRE', 'OCTUBRE', 'NOVIEMBRE', 'DICIEMBRE'];
+  const corta = dia => (dia ? `${dia.slice(8, 10)}/${dia.slice(5, 7)}/${dia.slice(0, 4)}` : '');
+  const larga = dia => (dia ? `${dia.slice(8, 10)} DE ${meses[Number(dia.slice(5, 7)) - 1]} DE ${dia.slice(0, 4)}` : '');
+  const datos = insuredData || {};
+  const diferencia = billDiff || {};
+  custom.FechaInicioVigencia = corta(extension.desde);
+  custom.FechaFinVigencia = corta(extension.hasta);
+  const enLetras = suretyNumberToWords(extension.dias).replace(/ CON \d{2}\/100$/, '').toUpperCase()
+    .replace(/VEINTIUNO$/, 'VEINTIÚN').replace(/UNO$/, 'UN');
+  custom.ExtensionDiasTexto = `${enLetras} (${extension.dias}) ${extension.dias === 1 ? 'DIA' : 'DIAS'}`;
+  custom.ExtensionDesde = larga(extension.desde);
+  custom.ExtensionHasta = larga(extension.hasta);
+  const mantenimiento = extension.mantenimiento;
+  custom.MantenimientoVigencia = mantenimiento && mantenimiento.newStart && mantenimiento.newEnd
+    ? [{ Desde: larga(mantenimiento.newStart), Hasta: larga(mantenimiento.newEnd) }]
+    : [];
+  const proyecto = lineasTexto(datos.txtDescripcion || datos.txtProyecto)
+    .filter(linea => !/^\s*PER[IÍ]ODO\s+DE\s+EJECUCI[OÓ]N\b/i.test(linea));
+  custom.ProyectoLineas = proyecto.map((Linea, indice) => ({ Linea, Salto: indice < proyecto.length - 1 }));
+  const prima = numericValue(diferencia.annualPremium);
+  const tasa = prima ? Math.round(numericValue(diferencia.tax) / prima * 1000) / 10 : 0;
+  custom.EtiquetaImpuestoExtension = tasa > 0 ? `Impuesto ${tasa}%` : 'Impuesto';
+  const firma = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(String(custom.FechaImpresion || ''));
+  custom.FechaFirmaTexto = firma ? `${firma[1]} de ${meses[Number(firma[2]) - 1].toLowerCase()} de ${firma[3]}` : '';
 }
 
 function getNombreCompleto(row){
