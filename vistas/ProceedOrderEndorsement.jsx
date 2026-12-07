@@ -3,13 +3,17 @@
  * @email michael.delgado@axxis-systems.com
  * @created 2026/09/07
  * @name ProceedOrderEndorsement
- * @version 1.2
+ * @version 1.4
  * @purpose: Manage proceed-order endorsements by calculating coverage validity changes,
  * executing the ChangeCoverage endorsement, and synchronizing insured-object data.
  * AXX-1978 / GLOBUAT-261: coverage durations come from the insured-object tariff grid
  * (hiddenCobtar "Duración Días"); the endorsement shows no premium information.
  * MSN-000184: pending installments are dated by the command cmdEndorsementPayPlanByPolicy,
  * one period of the policy's periodicity apart.
+ * MSN-000332: the installment is not part of the billing check, and the policy keeps its own
+ * installment after execution (custom installments: annual total ÷ Payment duration).
+ * MSN-000334: jAdditional.proceedOrder carries the previous and the new validity of the coverages,
+ * because the endorsement document is printed while the endorsement is registered (ChangeCoverage ADD).
  */
 () => {
   const { Card, Row, Col, Form, DatePicker, Input, InputNumber, Button, Table, Descriptions, Alert, Tag, Skeleton, Space, Divider, Popconfirm, Spin, Tabs, Empty, Select, message } = A;
@@ -194,6 +198,10 @@
       return normalized === '1' || normalized === 'true' || normalized === 'si' || normalized === 'sí';
     });
   };
+  // MSN-000332: the installment is not compared. It is the annual total divided by the number of
+  // installments: a policy with custom installments (Payment duration, cmdCuotasPersonalizadasFechas)
+  // stores total ÷ N, while the quote returns total ÷ periodicity. Any change of amounts still shows
+  // in coverages, annual premium, tax, annual total and fee.
   const billingFields = [
     { label: 'Coverages', keys: ['coverages'] },
     { label: 'Surcharges', keys: ['surcharges'] },
@@ -201,7 +209,6 @@
     { label: 'Annual premium', keys: ['anualPremium', 'annualPremium'] },
     { label: 'Tax', keys: ['tax'] },
     { label: 'Annual total', keys: ['anualTotal', 'annualTotal'] },
-    { label: 'Installment', keys: ['installment'] },
     { label: 'Fee', keys: ['fee'] },
   ];
   const getBillAmount = (bill, keys) => {
@@ -943,6 +950,18 @@
     return data.plan;
   };
 
+  // MSN-000334: the endorsement document is printed inside ChangeCoverage ADD, before the new dates
+  // reach the policy, so the previous and the new validity of the coverages travel in jAdditional.
+  const proceedOrderTerms = function () {
+    if (!model || model.error || !model.rows) return null;
+    return {
+      oldStart: fmt(model.curBondStart),
+      oldEnd: fmt(model.curBondEnd),
+      newStart: fmt(model.newBondStart),
+      newEnd: fmt(model.newBondEnd)
+    };
+  };
+
   const getCoverageChangePayload = function (effectiveDateValue, oldPayPlan, newPayPlan) {
     const oldCoverages = coverages.map((coverage) => ({ ...coverage }));
     const newCoverages = coverages.map((coverage) => {
@@ -968,7 +987,8 @@
       jAdditional: JSON.stringify({
         endorsementType: 'PROCEEDORDER',
         // Orden de proceder no debe volver a aplicar la distribucion del movimiento.
-        preserveActiveReinsurance: true
+        preserveActiveReinsurance: true,
+        proceedOrder: proceedOrderTerms()
       })
     };
   };
@@ -1026,7 +1046,8 @@
       endorsementType: 'PROCEEDORDER',
       // El comando debe versionar la distribucion vigente sin sumarle el movimiento.
       preserveActiveReinsurance: true,
-      reinsuranceSnapshot: snapshot
+      reinsuranceSnapshot: snapshot,
+      proceedOrder: proceedOrderTerms()
     }).replace(/'/g, "''");
     const response = await exe('SetField', {
       entity: 'Change',
@@ -2436,7 +2457,8 @@
         endorsementType: 'PROCEEDORDER',
         // La orden de proceder conserva el reaseguro vigente; no se suma otra vez el movimiento.
         preserveActiveReinsurance: true,
-        reinsuranceSnapshot: reinsuranceSnapshot
+        reinsuranceSnapshot: reinsuranceSnapshot,
+        proceedOrder: proceedOrderTerms()
       });
       Object.keys(calculation.quote).forEach((k) => { if (addPayload[k] === undefined) addPayload[k] = calculation.quote[k]; });
       addPayload.operation = 'ADD';
@@ -2590,10 +2612,16 @@
         return;
       }
 
+      // MSN-000332: the execution stores the quote's installment (annual total ÷ periodicity).
+      // The total does not change, so the policy keeps the installment it had (custom installments).
+      const keptInstallment = policy && policy.installment !== null && policy.installment !== undefined
+        ? Number(policy.installment)
+        : NaN;
       const policyUpdate = await exe('SetField', {
         entity: 'LifePolicy',
         entityId: policyId,
-        fieldValue: "[start]='" + fmtAtNoon(policyStart) + "', [end]='" + fmtAtNoon(policyEnd) + "'",
+        fieldValue: "[start]='" + fmtAtNoon(policyStart) + "', [end]='" + fmtAtNoon(policyEnd) + "'"
+          + (Number.isFinite(keptInstallment) ? ', [installment]=' + keptInstallment.toFixed(2) : ''),
         raw: true
       });
       if (!policyUpdate || !policyUpdate.ok) {

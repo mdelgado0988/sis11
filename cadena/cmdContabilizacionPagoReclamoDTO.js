@@ -6,7 +6,7 @@
  * @email michael.delgado@axxis-systems.com
  * @created 2026-01-13
  * @name cmdContabilizacionPagoReclamoDTO
- * @version 1.3
+ * @version 1.4
  * @purpose Builds the accounting DTO for a claim payment for any line of business.
  * @param context.id ClaimPayment identifier.
  * @test: { id: 18 }
@@ -17,6 +17,11 @@
  *   account comes first (table CuentasReservaReclamo, row Pago, column '<line>-<product>', e.g. '52-FRAUDE'); an empty
  *   cell or a missing column falls back to the line's account as before (table CuentasEmisionGeneral, row PagoReclamo
  *   or GastoReclamo, column of the line). Template PagoReclamo reads _cuentaPago.
+ * @history 1.4 2026-12-07 MSN-000336 (AXX-14079): returns retencion (the request's retentions; a merged request adds its
+ *   child requests), montoDebe (monto + retencion, the debit of the payment line) and cuentaRetencion (table
+ *   CuentasReservaReclamo, row Retencion, column '<line>-<product>' first, then the line's column; resolved and checked
+ *   against the chart of accounts only when retencion != 0). Template PagoReclamo credits _retencion to
+ *   _cuentaRetencion only when it is not 0; a request without retention posts as before.
  */
 
 try {
@@ -26,7 +31,7 @@ try {
   const payment = loadEntity(
     'ClaimPayment',
     `id=${paymentId}`,
-    'claimId,total,grossAmount,payoutId,sourceAccountId,producer,parentId'
+    'claimId,total,grossAmount,retentions,payoutId,sourceAccountId,producer,parentId'
   );
   const isMergedPayment = getTrimmedString(payment && payment.producer).toUpperCase() === 'MERGED';
   // A regular payment keeps the existing single-reserve calculation.
@@ -101,6 +106,11 @@ try {
     ? 'GastosSiniestros'
     : 'PagosSiniestros';
   const cuentaPago = getCuentaPago(policy, tipoPago);
+  const monto = Math.abs(toNumber(paymentTotal));
+  // MSN-000336: the retention withheld from the payee; the payment line debits net + retention.
+  const retencion = Math.abs(toDecimal(paymentItems.reduce((total, item) => total + toNumber(item && item.retentions), 0)));
+  const montoDebe = toDecimal(monto + retencion);
+  const cuentaRetencion = retencion !== 0 ? getCuentaRetencion(policy) : '';
   const mergedPaymentDetail = isMergedPayment
     ? ` Solicitudes fusionadas: ${paymentItems.map(item => {
       return `#${getPositiveInteger(item && item.id)} (${toNumber(item && item.total).toFixed(2)})`;
@@ -108,7 +118,10 @@ try {
     : '';
 
   return [{
-    monto: Math.abs(toNumber(paymentTotal)),
+    monto: monto,
+    montoDebe: montoDebe,
+    retencion: retencion,
+    cuentaRetencion: cuentaRetencion,
     reaseguroCedido: reinsuranceAmount,
     aceptantes: acceptants,
     cuentaBancaria: getTrimmedString(account.catalogAccountCode),
@@ -173,7 +186,7 @@ function loadMergedPayments(parentId) {
   const payments = loadEntities(
     'ClaimPayment',
     `parentId=${getPositiveInteger(parentId)}`,
-    'id,claimId,total,grossAmount,payoutId,sourceAccountId,producer,parentId'
+    'id,claimId,total,grossAmount,retentions,payoutId,sourceAccountId,producer,parentId'
   );
 
   if (payments.length === 0) {
@@ -470,6 +483,32 @@ function getCuentaPago(policy, tipoPago) {
   }
 
   return getAccountTableCell(loadAccountTable('CuentasEmisionGeneral'), tipoPago, lob);
+}
+
+/**
+ * MSN-000336: the account of the retention line. CuentasReservaReclamo, row Retencion: the product's column
+ * '<line>-<product>' when its cell has a value, otherwise the line's column. It must be a posting account of the chart.
+ */
+function getCuentaRetencion(policy) {
+  const lob = getTrimmedString(policy && policy.lob);
+  const product = getTrimmedString(policy && policy.productCode);
+  const rows = loadAccountTable('CuentasReservaReclamo');
+  const account = (lob && product ? getAccountTableCell(rows, 'Retencion', `${lob}-${product}`) : '')
+    || getAccountTableCell(rows, 'Retencion', lob);
+  if (!account) {
+    throw new Error(`No hay cuenta de retención para el ramo ${lob} / producto ${product}: configure la fila Retencion de la tabla CuentasReservaReclamo`);
+  }
+
+  const catalogAccount = loadEntity(
+    'CatalogAccount',
+    `code='${escapeSqlString(account)}'`,
+    'code,isDetail'
+  );
+  if (!catalogAccount || catalogAccount.isDetail !== true) {
+    throw new Error(`La cuenta de retención ${account} (tabla CuentasReservaReclamo, fila Retencion) no existe o no es de movimiento en el catálogo contable`);
+  }
+
+  return account;
 }
 
 function loadAccountTable(tableName) {

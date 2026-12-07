@@ -2562,6 +2562,9 @@
     var s18 = useState(null), accountsTableId = s18[0], setAccountsTableId = s18[1];
     var s19 = useState(null), selectedTransactionKey = s19[0], setSelectedTransactionKey = s19[1];
     var s20 = useState(""), variableFilter = s20[0], setVariableFilter = s20[1];
+    var s21 = useState(false), newTransactionVisible = s21[0], setNewTransactionVisible = s21[1];
+    var s22 = useState(), newTransactionCode = s22[0], setNewTransactionCode = s22[1];
+    var s23 = useState(), newTransactionName = s23[0], setNewTransactionName = s23[1];
     var savedConfig = useRef(null);
     var checkCtx = useRef({ accounts: {}, auxTypes: null, costCenters: null });
 
@@ -2954,6 +2957,16 @@
         transactionOptions.push({ value: key, label: name || (id ? "Transacción " + id : "Transacción") , search: (id + " " + name).toLowerCase() });
       });
     }
+    var nextTransactionCode = (function () {
+      var highest = 0;
+      if (accountsTable && transactionIdIndex >= 0) {
+        accountsTable.slice(1).forEach(function (row) {
+          var code = Number(cellText(row[transactionIdIndex]));
+          if (isFinite(code) && code > highest) highest = code;
+        });
+      }
+      return String(highest + 1);
+    })();
     useEffect(function () {
       var exists = transactionOptions.some(function (item) { return item.value === selectedTransactionKey; });
       if (!exists && selectedTransactionKey !== null) setSelectedTransactionKey(null);
@@ -2979,6 +2992,69 @@
         });
         return current.slice(0, lastIndex + 1).concat([newRow], current.slice(lastIndex + 1));
       });
+    };
+    var addNewTransaction = function () {
+      var code = cellText(newTransactionCode);
+      var name = cellText(newTransactionName);
+      code = cellText(newTransactionCode) || nextTransactionCode;
+      if (!code || !name) {
+        message.warning("Seleccioná una transacción del catálogo");
+        return;
+      }
+      var key = code + "::" + name;
+      if (transactionOptions.some(function (item) { return item.value.indexOf(code + "::") === 0; })) {
+        message.warning("La transacción ya existe en la tabla");
+        return;
+      }
+      if (!accountsTable || !accountsTable.length || accountsTableId === null || accountsTableId === undefined) {
+        message.error("La tabla de cuentas no está disponible");
+        return;
+      }
+      var headers = accountsTable[0];
+      var idIndex = headers.map(cellText).map(function (value) { return value.toLowerCase(); }).indexOf("idtransaccion");
+      var nameIndex = headers.map(cellText).map(function (value) { return value.toLowerCase(); }).indexOf("nombretransaccion");
+      if (idIndex < 0 || nameIndex < 0) {
+        message.error("La tabla no tiene las columnas IdTransaccion y NombreTransaccion");
+        return;
+      }
+      var newRow = headers.map(function () { return ""; });
+      newRow[idIndex] = code;
+      newRow[nameIndex] = name;
+      var previousTable = accountsTable.map(function (row) { return row.slice(); });
+      var nextTable = previousTable.concat([newRow]);
+      var rollbackTable = function (detail) {
+        return exe("AddOrUpdateTable", { id: accountsTableId, name: accountTableName, data: JSON.stringify(previousTable) })
+          .then(function (rollbackResult) {
+            if (!rollbackResult || !rollbackResult.ok) detail += ". Tampoco se pudo revertir la tabla: " + (rollbackResult && rollbackResult.msg ? rollbackResult.msg : "sin respuesta");
+            throw new Error(detail);
+          }, function (rollbackError) {
+            throw new Error(detail + ". Tampoco se pudo revertir la tabla: " + (rollbackError && rollbackError.message ? rollbackError.message : "sin respuesta"));
+          });
+      };
+      setAccountsSaving(true);
+      exe("AddOrUpdateTable", { id: accountsTableId, name: accountTableName, data: JSON.stringify(nextTable) }).then(function (tableResult) {
+        if (!tableResult || !tableResult.ok) throw new Error(tableResult && tableResult.msg ? tableResult.msg : "No se pudo guardar cfgTransaccionesTesoreria");
+        return exe("RepoPaymentTypeCatalog", {
+          operation: "ADD",
+          entity: { code: code, name: name, showCostCenters: false }
+        }).then(function (catalogResult) {
+          if (!catalogResult || !catalogResult.ok) {
+            return rollbackTable(catalogResult && catalogResult.msg ? catalogResult.msg : "No se pudo crear el tipo de pago");
+          }
+          return catalogResult;
+        }, function (catalogError) {
+          return rollbackTable(catalogError && catalogError.message ? catalogError.message : "No se pudo crear el tipo de pago");
+        });
+      }).then(function () {
+        setAccountsTable(nextTable);
+        setSelectedTransactionKey(key);
+        setNewTransactionCode(undefined);
+        setNewTransactionName(undefined);
+        setNewTransactionVisible(false);
+        message.success("Transacción creada en el catálogo y en la tabla de cuentas");
+      }).catch(function (error) {
+        message.error(error && error.message ? error.message : "No se pudo crear la transacción");
+      }).then(function () { setAccountsSaving(false); });
     };
     var deleteAccountRow = function (rowIndex) {
       setAccountsTable(function (current) {
@@ -3124,7 +3200,10 @@
           <Tabs defaultActiveKey="accounts" className="tpl-account-tabs">
             <Tabs.TabPane tab={t("Accounts")} key="accounts">
               <div className="tpl-account-actions">
-                <Button className="tx-action" icon={<Ico type="file" />} onClick={addAccountRow} disabled={!selectedTransactionKey}>
+                {accountTableName === "cfgTransaccionesTesoreria" ? <Button className="tx-action" icon={<Ico type="plus-circle" />} onClick={function () { setNewTransactionCode(nextTransactionCode); setNewTransactionName(undefined); setNewTransactionVisible(true); }}>
+                  {"Nueva transacci\u00f3n"}
+                </Button> : null}
+                <Button className="tx-action" icon={<Ico type="plus-circle" />} onClick={addAccountRow} disabled={!selectedTransactionKey}>
                   {"Agregar l\u00ednea"}
                 </Button>
                 <Button type="primary" className="tx-action" icon={<Ico type="save" />} onClick={saveAccountsTable} loading={accountsSaving}>
@@ -3164,6 +3243,33 @@
               </div>
             </Tabs.TabPane>
           </Tabs>
+          <Modal
+            visible={newTransactionVisible}
+            title={"Nueva transacci\u00f3n"}
+            width={520}
+            onCancel={function () { setNewTransactionVisible(false); }}
+            onOk={addNewTransaction}
+            okText={"Agregar"}
+            cancelText={t("Cancel")}
+            confirmLoading={accountsSaving}
+            maskClosable={false}
+          >
+            <div className="tpl-account-hint">{"El c\u00f3digo se calcula autom\u00e1ticamente como el mayor IdTransaccion existente m\u00e1s 1."}</div>
+            <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+              <Input
+                value={newTransactionCode || ""}
+                placeholder={"Código"}
+                style={{ flex: 1 }}
+                readOnly
+              />
+              <Input
+                value={newTransactionName || ""}
+                placeholder={"Nombre"}
+                style={{ flex: 2 }}
+                onChange={function (e) { setNewTransactionName(e.target.value); }}
+              />
+            </div>
+          </Modal>
         </Modal>
 
         {editorMode === "basic" ? (

@@ -1,17 +1,17 @@
 scanCommand:
   cmd: ExeChain
   data:
-    chain: cmdContabilizaPagoTesoreriaDTO
-    context: "{ id: _id }"
+    chain: cmdPlantillaScanSinCeros
+    context: '{templateCode:''PagoTesoreria'',chain:''cmdContabilizaPagoTesoreriaDTO'',context:"{ id: _id }"}'
 uniqueKey: _unique
 reference: _referencia
 status: 1
 code: _code
 description: _description
-entity: "ClaimPayment"
+entity: ClaimPayment
 entityId: _id
 Lines:
-#Lineas de la tabla cfgTransaccionesTesoreria del tipo de pago, resueltas por cmdContabilizaPagoTesoreriaDTO (MSN-000285)
+  #Lineas de la tabla cfgTransaccionesTesoreria del tipo de pago, resueltas por cmdContabilizaPagoTesoreriaDTO (MSN-000285)
   - account: _item.cuenta
     debit: _item.debe
     credit: _item.haber

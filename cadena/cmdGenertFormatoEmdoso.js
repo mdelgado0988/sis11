@@ -13,6 +13,7 @@
  * @changes MSN-000206 - ramo 6: Descripciones Extras línea por línea (Riesgo.ComentariosExtrasLineas), nombres con un solo espacio entre palabras y suma asegurada 0.00 cuando el vehículo no la tiene, como en la póliza. Los demás ramos no cambian.
  * @changes MSN-000233 - ramo 6: el recuadro «Asegurado» de los endosos toma la dirección, el país, la provincia y la ciudad de la primera dirección del asegurado, como la oferta y la póliza (MSN-000231); antes, del tomador. Las partes iguales de la dirección no se repiten aunque cambien mayúsculas. Los demás ramos no cambian.
  * @changes MSN-000333 - ramo 96, producto CAR: la extensión de vigencia (CHANGE_COVERAGE_SURETY que alarga una cobertura) usa la plantilla EndosoExtensionVigenciaCAR: recuadro Vigencia y texto con el período añadido, días en letras, período de mantenimiento (cobertura 23) cuando la póliza lo tiene, proyecto y fecha de firma. Los demás endosos, productos y ramos no cambian.
+ * @changes MSN-000334 - ramo 96, producto CAR: la orden de proceder (PROCEEDORDER) imprime la descripción del bien asegurado línea por línea, como se registró en el objeto asegurado (Riesgo.DescripcionLineas), y la descripción del endoso con la observación, la vigencia anterior y la nueva (Endoso.DetalleLineas, de jAdditional.proceedOrder que manda la vista 42). Los demás endosos, productos y ramos no cambian.
 */
 
 const changeId = context.changeId;
@@ -1931,6 +1932,10 @@ function buildCustomForTemplate({ policy, row, change, coverages, primas, billDi
   const extensionCAR = extensionVigenciaCAR(policy, change);
   if (extensionCAR) aplicarExtensionVigenciaCAR(custom, extensionCAR, insuredData, billDiff);
 
+  // MSN-000334: orden de proceder del CAR.
+  const ordenProcederCAR = vigenciaOrdenProcederCAR(policy, change);
+  if (ordenProcederCAR) aplicarOrdenProcederCAR(custom, ordenProcederCAR, insuredData, change);
+
   return custom;
 }
 
@@ -2024,6 +2029,57 @@ function aplicarExtensionVigenciaCAR(custom, extension, insuredData, billDiff) {
   custom.EtiquetaImpuestoExtension = tasa > 0 ? `Impuesto ${tasa}%` : 'Impuesto';
   const firma = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(String(custom.FechaImpresion || ''));
   custom.FechaFirmaTexto = firma ? `${firma[1]} de ${meses[Number(firma[2]) - 1].toLowerCase()} de ${firma[3]}` : '';
+}
+
+// MSN-000334: orden de proceder del CAR (ramo 96, endorsementType PROCEEDORDER). Devuelve la vigencia anterior y la
+// nueva de las coberturas (inicio más temprano, fin más tardío); null si el endoso no es una orden de proceder del CAR.
+// Las fechas salen de jAdditional.proceedOrder, que la vista 42 manda en ChangeCoverage ADD: el documento se genera
+// dentro de ese ADD, antes de que las fechas nuevas lleguen a las coberturas. Un endoso anterior sin proceedOrder toma
+// la vigencia anterior de jOldCoverages y la nueva de las coberturas de la póliza si ya se ejecutó y es el último
+// cambio de la póliza; sin las cuatro fechas el texto del endoso queda con la observación sola.
+function vigenciaOrdenProcederCAR(policy, change) {
+  const texto = valor => (valor === null || valor === undefined ? '' : String(valor).trim());
+  const dia = valor => {
+    const fecha = texto(valor).slice(0, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(fecha) ? fecha : '';
+  };
+  if (!policy || !change || texto(policy.lob) !== '96' || texto(policy.productCode).toUpperCase() !== 'CAR') return null;
+  if (tipoCambioCobertura(change).endorsementType !== 'PROCEEDORDER') return null;
+  const orden = (safeJson(change.jAdditional, {}) || {}).proceedOrder || {};
+  const vigencia = { oldStart: dia(orden.oldStart), oldEnd: dia(orden.oldEnd), newStart: dia(orden.newStart), newEnd: dia(orden.newEnd) };
+  if (vigencia.oldStart && vigencia.oldEnd && vigencia.newStart && vigencia.newEnd) return vigencia;
+  const extremos = lista => {
+    const inicios = lista.map(cobertura => dia(cobertura && cobertura.start)).filter(Boolean).sort();
+    const fines = lista.map(cobertura => dia(cobertura && cobertura.end)).filter(Boolean).sort();
+    return { start: inicios[0] || '', end: fines[fines.length - 1] || '' };
+  };
+  const anteriores = safeJson(change.jOldCoverages, []);
+  const anterior = extremos(Array.isArray(anteriores) ? anteriores : []);
+  let nueva = { start: '', end: '' };
+  if (Number(change.status) === 1) {
+    doCmd({ cmd: 'LoadEntities', data: { entity: 'Change', filter: `lifePolicyId=${Number(change.lifePolicyId)} and id>${Number(change.id)}`, fields: 'id' } });
+    const posteriores = Array.isArray(LoadEntities.outData) ? LoadEntities.outData : [];
+    if (!posteriores.length) nueva = extremos(Array.isArray(policy.Coverages) ? policy.Coverages : []);
+  }
+  return { oldStart: anterior.start, oldEnd: anterior.end, newStart: nueva.start, newEnd: nueva.end };
+}
+
+// MSN-000334: datos de la orden de proceder del CAR para FormatoEndososSinCoberturaRT y FormatoEndososRT: la
+// descripción del bien asegurado línea por línea, con los mismos saltos con que se registró en el objeto asegurado,
+// y la descripción del endoso con la observación, la vigencia anterior y la nueva. Las plantillas imprimen
+// Riesgo.txtDescripcion y Endoso.DetalleEndoso, como antes, cuando estas listas no vienen.
+function aplicarOrdenProcederCAR(custom, vigencia, insuredData, change) {
+  const corta = dia => `${dia.slice(8, 10)}/${dia.slice(5, 7)}/${dia.slice(0, 4)}`;
+  const conSalto = lineas => lineas.map((Linea, indice) => ({ Linea, Salto: indice < lineas.length - 1 }));
+  const descripcion = lineasTexto(suretyValue(insuredData || {}, ['txtDescripcion']));
+  if (descripcion.length && custom.Riesgo) custom.Riesgo.DescripcionLineas = conSalto(descripcion);
+  const detalle = lineasTexto(change && change.note);
+  if (!detalle.length) detalle.push('Sin Detalles');
+  if (vigencia.oldStart && vigencia.oldEnd && vigencia.newStart && vigencia.newEnd) {
+    detalle.push(`VIGENCIA ANTERIOR: DESDE ${corta(vigencia.oldStart)} HASTA ${corta(vigencia.oldEnd)}`);
+    detalle.push(`NUEVA VIGENCIA: DESDE ${corta(vigencia.newStart)} HASTA ${corta(vigencia.newEnd)}`);
+  }
+  custom.Endoso.DetalleLineas = conSalto(detalle);
 }
 
 function getNombreCompleto(row){
