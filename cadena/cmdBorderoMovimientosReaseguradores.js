@@ -1,11 +1,15 @@
 //block
 //noreplace
-/*
+/**
  * Name: cmdBorderoMovimientosReaseguradores
- * Borderó de movimientos de reaseguro por aceptante. Mantiene el período y la
- * lógica de diferencias del borderó principal, pero la partición incluye el
- * reasegurador y corredor de CessionPart.
+ * Purpose: Borderó de movimientos de reaseguro por aceptante. Mantiene el período y la lógica de diferencias del borderó principal, pero la partición incluye el reasegurador y el corredor de cada participación. Para la vista 45 también arma el plan de lotes de pólizas del período y resuelve un lote, para cargar y exportar por lotes con avance.
+ * Author: Borderó de reaseguro; MSN-000002 (AIDEN Missions, rendimiento y lotes)
+ */
+/*
  * context: { fdesde:'YYYY-MM-DD', fhasta:'YYYY-MM-DD', ramos:['1'], poliza:'', page:1, size:50 }
+ *   plan:true [polizasPorLote:1500] -> { plan, polizas, polizasPorLote, lotes:[[lifePolicyId]], criterio }
+ *   ids:[lifePolicyId] (maximo 5000) -> solo esas polizas; el id de fila se numera dentro del lote
+ *   exportar:true -> todas las filas
  */
 var ctx = context || {};
 var fdesde = ctx.fdesde ? String(ctx.fdesde).substring(0, 10) : '';
@@ -30,6 +34,22 @@ var orderSql = sortColumns[sortField]
   ? sortColumns[sortField] + ' ' + sortDirection + ', id ASC'
   : 'poliza ASC, fechaEmision ASC, id ASC';
 var exportar = ctx.exportar === true || String(ctx.exportar) === 'true';
+/* MSN-000002 - modos por lotes, iguales a los de cmdBorderoMovimientos: plan:true devuelve las polizas del
+   alcance agrupadas en lotes en orden de poliza; ids:[...] calcula solo esas polizas con los mismos filtros. */
+var modoPlan = ctx.plan === true || String(ctx.plan) === 'true';
+var idsLote = null;
+if (ctx.ids !== undefined && ctx.ids !== null) {
+  if (!Array.isArray(ctx.ids) || ctx.ids.length < 1 || ctx.ids.length > 5000) throw 'El lote de pólizas es inválido.';
+  idsLote = [];
+  for (var il = 0; il < ctx.ids.length; il++) {
+    var idLote = String(ctx.ids[il]);
+    if (!/^[0-9]{1,10}$/.test(idLote)) throw 'El lote de pólizas es inválido.';
+    idsLote.push(idLote);
+  }
+}
+var polizasPorLote = parseInt(ctx.polizasPorLote, 10);
+if (!(polizasPorLote >= 100)) polizasPorLote = 1500;
+if (polizasPorLote > 5000) polizasPorLote = 5000;
 
 // La suma asegurada del bordero debe seguir la misma regla del bordero
 // principal: las coberturas dependientes pueden repetir la suma tecnica de la
@@ -53,11 +73,63 @@ var fromTo = "'" + quote(fdesde) + "' AND '" + quote(fhasta) + "'";
 function fechaPanamaSql(campo) {
   return "CAST(CAST(" + campo + " AS datetime2) AT TIME ZONE 'UTC' AT TIME ZONE 'SA Pacific Standard Time' AS date)";
 }
-var movementPeriodSql = "((c.changeId IS NOT NULL AND EXISTS (SELECT 1 FROM Change ch0 WHERE ch0.id=c.changeId AND ch0.status=1 AND " + fechaPanamaSql('ch0.executionDate') + " BETWEEN " + fromTo + "))\n"
-  + "     OR (c.anniversaryId IS NOT NULL AND EXISTS (SELECT 1 FROM Anniversary an0 WHERE an0.id=c.anniversaryId AND " + fechaPanamaSql('an0.executionDate') + " BETWEEN " + fromTo + "))\n"
-  + "     OR (c.premiumType='ANNIVERSARY' AND c.anniversaryId IS NULL AND " + fechaPanamaSql('lp.activeDate') + " BETWEEN " + fromTo + ")\n"
-  + "     OR (c.premiumType='NEW' AND " + fechaPanamaSql('ISNULL(lp.activeDate, lp.created)') + " BETWEEN " + fromTo + ")\n"
-  + "     OR (c.changeId IS NULL AND c.premiumType='CANCELLATION' AND EXISTS (SELECT 1 FROM Change chCancel WHERE chCancel.lifePolicyId=c.lifePolicyId AND chCancel.status=1 AND chCancel.Discriminator='CancellationChange' AND " + fechaPanamaSql('chCancel.executionDate') + " BETWEEN " + fromTo + ")) )";
+/* MSN-000002 - los eventos del periodo (endosos ejecutados, aniversarios, emisiones y cancelaciones con fecha
+   Panama en el rango) se leen una vez a tablas temporales; el alcance y la marca inPeriod los consultan en vez
+   de evaluar EXISTS con conversion de zona horaria por cada cesion. Mismos predicados. La conversion solo se
+   evalua dentro de una cota de fechas con un dia de margen (Panama es UTC-5 fijo). En un lote, los eventos se
+   limitan a las polizas del lote: inPeriod solo mira cesiones de esas polizas. */
+function sumaDias(fecha, dias) {
+  var d = new Date(Date.UTC(parseInt(fecha.substring(0, 4), 10), parseInt(fecha.substring(5, 7), 10) - 1, parseInt(fecha.substring(8, 10), 10)));
+  d.setUTCDate(d.getUTCDate() + dias);
+  return d.toISOString().substring(0, 10);
+}
+function enPeriodoSql(campo) {
+  return "(CASE WHEN " + campo + " >= '" + sumaDias(fdesde, -1) + "' AND " + campo + " < '" + sumaDias(fhasta, 2) + "' THEN "
+    + fechaPanamaSql(campo) + " END) BETWEEN " + fromTo;
+}
+var idsSql = idsLote ? idsLote.join(',') : '';
+var eventosSql = 'SELECT ch.id, ch.lifePolicyId, ch.status, ch.Discriminator INTO #chPeriodo FROM Change ch WHERE '
+    + (idsLote ? '(ch.id IN (SELECT cl.changeId FROM Cession cl WHERE cl.lifePolicyId IN (' + idsSql + ')) OR ch.lifePolicyId IN (' + idsSql + ')) AND ' : '')
+    + enPeriodoSql('ch.executionDate') + ';\n'
+  + 'SELECT an.id INTO #anPeriodo FROM Anniversary an WHERE '
+    + (idsLote ? 'an.id IN (SELECT cl.anniversaryId FROM Cession cl WHERE cl.lifePolicyId IN (' + idsSql + ')) AND ' : '')
+    + enPeriodoSql('an.executionDate') + ';\n'
+  + 'SELECT lp.id, CASE WHEN ' + enPeriodoSql('lp.activeDate') + ' THEN 1 ELSE 0 END AS activa INTO #lpPeriodo FROM LifePolicy lp WHERE '
+    + (idsLote ? 'lp.id IN (' + idsSql + ') AND ' : '')
+    + '(' + enPeriodoSql('lp.activeDate') + ' OR (lp.activeDate IS NULL AND ' + enPeriodoSql('lp.created') + '));\n'
+  + 'CREATE UNIQUE CLUSTERED INDEX IX_chPeriodo ON #chPeriodo (id);\n'
+  + 'CREATE UNIQUE CLUSTERED INDEX IX_anPeriodo ON #anPeriodo (id);\n'
+  + 'CREATE UNIQUE CLUSTERED INDEX IX_lpPeriodo ON #lpPeriodo (id);\n'
+  + "SELECT DISTINCT pc.lifePolicyId INTO #cancPeriodo FROM #chPeriodo pc WHERE pc.status=1 AND pc.Discriminator='CancellationChange' AND pc.lifePolicyId IS NOT NULL;\n";
+/* La marca inPeriod de cada cesion sale de cruces por clave contra esas tablas (a lo sumo una fila cada uno). */
+var joinsPeriodoSql = " LEFT JOIN #chPeriodo pch ON pch.id = c.changeId AND pch.status = 1\n"
+  + " LEFT JOIN #anPeriodo pan ON pan.id = c.anniversaryId\n"
+  + " LEFT JOIN #lpPeriodo plp ON plp.id = c.lifePolicyId\n"
+  + " LEFT JOIN #cancPeriodo pcc ON pcc.lifePolicyId = c.lifePolicyId\n";
+var inPeriodSql = "((c.changeId IS NOT NULL AND pch.id IS NOT NULL)"
+  + " OR (c.anniversaryId IS NOT NULL AND pan.id IS NOT NULL)"
+  + " OR (c.premiumType='ANNIVERSARY' AND c.anniversaryId IS NULL AND plp.activa=1)"
+  + " OR (c.premiumType='NEW' AND plp.id IS NOT NULL)"
+  + " OR (c.changeId IS NULL AND c.premiumType='CANCELLATION' AND pcc.lifePolicyId IS NOT NULL))";
+var deCesiones = 'SELECT c.lifePolicyId FROM Cession c INNER JOIN LifePolicy lp ON lp.id=c.lifePolicyId WHERE lp.activeDate IS NOT NULL' + lobFilter + policyFilter
+  + (idsLote ? ' AND c.lifePolicyId IN (' + idsSql + ')' : '') + ' AND ';
+var scopeSql = 'INSERT INTO @scope (lifePolicyId)\n'
+  + deCesiones + 'c.changeId IN (SELECT pc.id FROM #chPeriodo pc WHERE pc.status=1)\n'
+  + 'UNION ' + deCesiones + 'c.anniversaryId IN (SELECT pa.id FROM #anPeriodo pa)\n'
+  + 'UNION ' + deCesiones + "c.premiumType='ANNIVERSARY' AND c.anniversaryId IS NULL AND c.lifePolicyId IN (SELECT pl.id FROM #lpPeriodo pl WHERE pl.activa=1)\n"
+  + 'UNION ' + deCesiones + "c.premiumType='NEW' AND c.lifePolicyId IN (SELECT pl.id FROM #lpPeriodo pl)\n"
+  + 'UNION ' + deCesiones + "c.changeId IS NULL AND c.premiumType='CANCELLATION' AND c.lifePolicyId IN (SELECT pc.lifePolicyId FROM #chPeriodo pc WHERE pc.status=1 AND pc.Discriminator='CancellationChange');\n";
+/* Las cancelaciones legacy se enlazan al primer endoso de cancelacion ejecutado despues de la ultima cesion
+   vinculada de la poliza. Se resuelve solo para las cesiones de cancelacion sin endoso del alcance: como
+   OUTER APPLY dentro de src, el MAX interno se evaluaba para cada cesion. */
+var huerfanasSql = 'SELECT c.id AS cessionId, oc.changeId INTO #orphan FROM Cession c INNER JOIN @scope so ON so.lifePolicyId = c.lifePolicyId\n'
+  + ' CROSS APPLY (SELECT TOP 1 chCancel.id AS changeId FROM Change chCancel'
+  + " WHERE chCancel.lifePolicyId=c.lifePolicyId AND chCancel.status=1 AND chCancel.Discriminator='CancellationChange'"
+  + ' AND chCancel.executionDate >= ISNULL((SELECT MAX(chPrev.executionDate) FROM Cession cPrev INNER JOIN Change chPrev ON chPrev.id=cPrev.changeId'
+  + ' WHERE cPrev.lifePolicyId=c.lifePolicyId AND cPrev.id<c.id AND cPrev.changeId IS NOT NULL AND chPrev.status=1),CONVERT(datetime2,\'19000101\'))'
+  + ' ORDER BY chCancel.executionDate,chCancel.id) oc\n'
+  + " WHERE c.changeId IS NULL AND c.premiumType='CANCELLATION';\n"
+  + 'CREATE UNIQUE CLUSTERED INDEX IX_orphan ON #orphan (cessionId);\n';
 
 /* El orden se conserva por la generación de cesión. Al particionar por aceptante
    se obtiene la diferencia real de cada reasegurador, no un saldo repetido. */
@@ -71,11 +143,7 @@ var sql = "\nWITH CoverageConfig AS (\n"
   + " WHERE cfg.[name] IN (" + cfgSqlNames + ")" + cfgLobFilter + "\n"
   + "   AND UPPER(LTRIM(RTRIM(ISNULL(cfgRow.isCoverage,''))))='SI'\n"
   + "), scope AS (\n"
-  + " SELECT DISTINCT c.lifePolicyId\n"
-  + " FROM Cession c\n"
-  + " INNER JOIN LifePolicy lp ON lp.id=c.lifePolicyId\n"
-  + " WHERE lp.activeDate IS NOT NULL" + lobFilter + policyFilter + "\n"
-  + "   AND " + movementPeriodSql + "\n"
+  + " SELECT lifePolicyId FROM @scope\n"
   + "), src AS (\n"
   + " SELECT c.id AS cessionId, c.lifePolicyId, c.contractId, c.coverageId, c.lineId, c.LoB,\n"
   + "        COALESCE(c.changeId,orphanCancellation.changeId) AS changeId, c.anniversaryId, c.premiumType, c.[start] AS cessionStart, c.[end] AS cessionEnd,\n"
@@ -84,30 +152,16 @@ var sql = "\nWITH CoverageConfig AS (\n"
   + "        p.id AS partId, p.contactId AS reinsurerId, p.brokerId, p.name AS participantName, p.split,\n"
   + "        ISNULL(p.sumInsured, 0) AS sumInsured, ISNULL(p.premium, 0) AS premium,\n"
   + "        ISNULL(p.commission, 0) AS commission, ISNULL(p.tax, 0) AS tax,\n"
-  + "        CASE WHEN " + movementPeriodSql + " THEN 1 ELSE 0 END AS inPeriod\n"
+  + "        CASE WHEN " + inPeriodSql + " THEN 1 ELSE 0 END AS inPeriod\n"
   + " FROM Cession c\n"
   + " INNER JOIN CessionPart p ON p.cessionId = c.id\n"
   + " INNER JOIN LifePolicy lp ON lp.id = c.lifePolicyId\n"
   + " LEFT JOIN CoverageConfig cfg ON cfg.lobCode=UPPER(LTRIM(RTRIM(ISNULL(c.LoB,''))))\n"
   + "   AND cfg.productCode=UPPER(LTRIM(RTRIM(ISNULL(lp.productCode,''))))\n"
   + "   AND cfg.coverageCode=UPPER(LTRIM(RTRIM(ISNULL(c.coverageCode,''))))\n"
-  + " OUTER APPLY (\n"
-  + "   /* Las cancelaciones legacy se enlazan al primer endoso de cancelacion\n"
-  + "      ejecutado despues de la ultima cesion vinculada de la poliza. */\n"
-  + "   SELECT TOP 1 chCancel.id AS changeId\n"
-  + "   FROM Change chCancel\n"
-  + "   WHERE c.changeId IS NULL AND c.premiumType='CANCELLATION'\n"
-  + "     AND chCancel.lifePolicyId=c.lifePolicyId\n"
-  + "     AND chCancel.status=1 AND chCancel.Discriminator='CancellationChange'\n"
-  + "     AND chCancel.executionDate >= ISNULL((\n"
-  + "       SELECT MAX(chPrev.executionDate)\n"
-  + "       FROM Cession cPrev INNER JOIN Change chPrev ON chPrev.id=cPrev.changeId\n"
-  + "       WHERE cPrev.lifePolicyId=c.lifePolicyId AND cPrev.id<c.id\n"
-  + "         AND cPrev.changeId IS NOT NULL AND chPrev.status=1\n"
-  + "     ),CONVERT(datetime2,'19000101'))\n"
-  + "   ORDER BY chCancel.executionDate,chCancel.id\n"
-  + " ) orphanCancellation\n"
+  + " LEFT JOIN #orphan orphanCancellation ON orphanCancellation.cessionId = c.id\n"
   + " INNER JOIN scope sc ON sc.lifePolicyId=c.lifePolicyId\n"
+  + joinsPeriodoSql
   + " WHERE lp.activeDate IS NOT NULL" + lobFilter + policyFilter + "\n"
   + "), ord AS (\n"
   + " SELECT s.*,\n"
@@ -176,7 +230,36 @@ var sql = "\nWITH CoverageConfig AS (\n"
 var toma = exportar ? 50000 : size;
 if (exportar) page = 1;
 var skip = (page - 1) * toma;
-var loteSql = sql
+var cabeceraSql = 'DECLARE @scope TABLE (lifePolicyId int NOT NULL PRIMARY KEY);\n'
+  + eventosSql + scopeSql;
+if (modoPlan) {
+  doCmd({ cmd:'DoQuery', data:{ sql: cabeceraSql
+    + 'SELECT (SELECT s.lifePolicyId AS i, lp.code AS c FROM @scope s INNER JOIN LifePolicy lp ON lp.id = s.lifePolicyId'
+    + ' ORDER BY lp.code, s.lifePolicyId FOR JSON PATH) AS planJson;', timeout:300 } });
+  if (!DoQuery || !DoQuery.ok) throw 'No fue posible preparar los lotes del borderó por reasegurador: ' + (DoQuery && DoQuery.msg ? DoQuery.msg : 'sin detalle');
+  var planFila = DoQuery.outData && DoQuery.outData[0] || {};
+  var planPolizas;
+  try { planPolizas = planFila.planJson ? JSON.parse(planFila.planJson) : []; } catch (error) { planPolizas = []; }
+  /* Un lote nunca separa polizas con el mismo codigo: la exportacion conserva el orden de la grilla. */
+  var lotes = [], loteActual = [], codigoPrevio = null;
+  for (var pp = 0; pp < planPolizas.length; pp++) {
+    var codigoPoliza = planPolizas[pp].c === undefined ? null : planPolizas[pp].c;
+    if (loteActual.length >= polizasPorLote && codigoPoliza !== codigoPrevio) { lotes.push(loteActual); loteActual = []; }
+    loteActual.push(planPolizas[pp].i);
+    codigoPrevio = codigoPoliza;
+  }
+  if (loteActual.length > 0) lotes.push(loteActual);
+  return { plan:true, polizas:planPolizas.length, polizasPorLote:polizasPorLote, lotes:lotes, criterio:{ fdesde:fdesde, fhasta:fhasta, ramos:ramos, poliza:poliza } };
+}
+/* MSN-000002 - la configuracion de coberturas y las cesiones del alcance (src) se materializan una vez antes
+   de las ventanas y agrupaciones: como CTE, la lectura de la configuracion se repetia por cada cesion. */
+var cfgFinAt = sql.indexOf('), scope AS (\n');
+var ordAt = sql.indexOf('), ord AS (\n');
+if (cfgFinAt < 0 || ordAt < cfgFinAt) throw 'No fue posible preparar el borderó por reasegurador.';
+var loteSql = cabeceraSql + huerfanasSql + sql.substring(0, cfgFinAt + 1) + '\nSELECT * INTO #cfgCob FROM CoverageConfig;\n'
+  + 'CREATE CLUSTERED INDEX IX_cfgCob ON #cfgCob (lobCode, productCode, coverageCode);\n'
+  + 'WITH CoverageConfig AS (SELECT * FROM #cfgCob)' + sql.substring(cfgFinAt + 1, ordAt + 1) + '\nSELECT * INTO #src FROM src;\n'
+  + 'WITH src AS (SELECT * FROM #src)' + sql.substring(ordAt + 1)
   + 'SELECT * INTO #result FROM result;\n'
   + 'CREATE CLUSTERED INDEX IX_result_id ON #result(id);\n'
   + 'DECLARE @total int, @polizas int, @filasJson nvarchar(max);\n'
@@ -191,4 +274,4 @@ var total = Number(lote.total || 0);
 if (exportar) size = Math.min(Math.max(total, 1), 50000);
 var filas;
 try { filas = lote.filasJson ? JSON.parse(lote.filasJson) : []; } catch (error) { filas = []; }
-return { filas:filas,total:total,polizas:Number(lote.polizas || 0),page:page,size:size,paginas:size ? Math.ceil(total/size) : 0,exportacion:exportar };
+return { filas:filas,total:total,polizas:Number(lote.polizas || 0),page:page,size:size,paginas:size ? Math.ceil(total/size) : 0,exportacion:exportar,lote:idsLote ? idsLote.length : null };

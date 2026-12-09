@@ -1,11 +1,15 @@
 //block
 //noreplace
-/*
+/**
  * Name: cmdBorderoMovimientos
- * AXX-252 - Bordero (Nuevo). Movimientos de reaseguro por emision/endoso.
- * Cada fila expone la VARIACION que causo ese movimiento (posterior - anterior),
- * nunca el saldo vigente repetido. Filtro, agregacion y paginacion en servidor.
+ * Purpose: Bordero (Nuevo) de movimientos de reaseguro por emision y endoso. Cada fila expone la VARIACION que causo el movimiento (posterior - anterior), nunca el saldo vigente repetido; filtro por periodo, ramo y poliza, orden y paginacion en servidor. Para la vista 45 tambien arma el plan de lotes de polizas del periodo y resuelve un lote, para cargar y exportar por lotes con avance.
+ * Author: AXX-252, AXX-300; MSN-000002 (AIDEN Missions, rendimiento y lotes)
+ */
+/*
  * context: { fdesde:'YYYY-MM-DD', fhasta:'YYYY-MM-DD', ramos:['1','81'], poliza:'FC-', page:1, size:50 }
+ *   plan:true [polizasPorLote:1500] -> { plan, polizas, polizasPorLote, lotes:[[lifePolicyId]], criterio }
+ *   ids:[lifePolicyId] (maximo 5000) -> solo esas polizas del alcance; exportar:true -> todas las filas
+ *   conciliacion:true -> agrega conciliacion, controles y descuadres (desde MSN-000002 ya no viajan por defecto)
  *
  * AXX-300 - la consulta solo devuelve movimientos VIGENTES y EJECUTADOS:
  *   poliza emitida  -> LifePolicy.activeDate IS NOT NULL
@@ -39,6 +43,25 @@ var orderSql = sortExpression
    pide el conjunto COMPLETO de la busqueda, con los mismos filtros y el mismo orden,
    resuelto en servidor. El tamano NO lo elige el cliente: se fija al total contado. */
 var exportar = (ctx.exportar === true || String(ctx.exportar) === 'true');
+var sinConteo = (ctx.sinConteo === true || String(ctx.sinConteo) === 'true');
+/* MSN-000002 - modos por lotes. plan:true devuelve las polizas del alcance agrupadas en lotes, en orden
+   de poliza, sin calcular movimientos; ids:[...] calcula solo esas polizas (un lote) con los mismos filtros.
+   La conciliacion (controles y detalle por poliza) ya no viaja en cada pagina: se pide con conciliacion:true. */
+var modoPlan = (ctx.plan === true || String(ctx.plan) === 'true');
+var conConciliacion = (ctx.conciliacion === true || String(ctx.conciliacion) === 'true');
+var idsLote = null;
+if (ctx.ids !== undefined && ctx.ids !== null) {
+  if (!Array.isArray(ctx.ids) || ctx.ids.length < 1 || ctx.ids.length > 5000) { throw 'El lote de pólizas es inválido.'; }
+  idsLote = [];
+  for (var il = 0; il < ctx.ids.length; il++) {
+    var idLote = String(ctx.ids[il]);
+    if (!/^[0-9]{1,10}$/.test(idLote)) { throw 'El lote de pólizas es inválido.'; }
+    idsLote.push(idLote);
+  }
+}
+var polizasPorLote = parseInt(ctx.polizasPorLote, 10);
+if (!(polizasPorLote >= 100)) { polizasPorLote = 1500; }
+if (polizasPorLote > 5000) { polizasPorLote = 5000; }
 
 function esFecha(s) {
   if (!s || s.length !== 10) { return false; }
@@ -387,6 +410,39 @@ if (!poliza) {
     + ")";
 }
 
+/* MSN-000002 - el alcance del periodo se arma desde los eventos del periodo (endosos, aniversarios, emisiones
+   y cancelaciones con fecha Panama en el rango) y no con un OR de EXISTS evaluado para cada cesion del ramo.
+   Mismos predicados y mismo conjunto de polizas. La conversion de zona horaria solo se evalua dentro de una
+   cota de fechas con un dia de margen (Panama es UTC-5 fijo); fuera de la cota el predicado ya es falso. */
+function sumaDias(fecha, dias) {
+  var d = new Date(Date.UTC(parseInt(fecha.substring(0, 4), 10), parseInt(fecha.substring(5, 7), 10) - 1, parseInt(fecha.substring(8, 10), 10)));
+  d.setUTCDate(d.getUTCDate() + dias);
+  return d.toISOString().substring(0, 10);
+}
+function enPeriodoSql(campo) {
+  return "(CASE WHEN " + campo + " >= '" + sumaDias(fdesde, -1) + "' AND " + campo + " < '" + sumaDias(fhasta, 2) + "' THEN "
+    + fechaPanamaSql(campo) + " END) BETWEEN '" + fdesde + "' AND '" + fhasta + "'";
+}
+var scopeSql;
+if (idsLote) {
+  scopeSql = 'INSERT INTO @scope (lifePolicyId) SELECT DISTINCT c.lifePolicyId FROM Cession c WHERE ' + lobPred + ' AND ' + polizaPred
+    + ' AND c.lifePolicyId IN (' + idsLote.join(',') + ');\n';
+} else if (poliza) {
+  scopeSql = 'INSERT INTO @scope (lifePolicyId) SELECT DISTINCT c.lifePolicyId FROM Cession c WHERE ' + scope + ';\n';
+} else {
+  var deCesiones = 'SELECT c.lifePolicyId FROM Cession c WHERE ' + lobPred + ' AND ';
+  scopeSql = 'SELECT ch.id, ch.lifePolicyId, ch.status, ch.Discriminator INTO #chPeriodo FROM Change ch WHERE ' + enPeriodoSql('ch.executionDate') + ';\n'
+    + 'SELECT an.id INTO #anPeriodo FROM Anniversary an WHERE ' + enPeriodoSql('an.executionDate') + ';\n'
+    + 'SELECT lp.id, CASE WHEN ' + enPeriodoSql('lp.activeDate') + ' THEN 1 ELSE 0 END AS activa INTO #lpPeriodo FROM LifePolicy lp WHERE '
+    + enPeriodoSql('lp.activeDate') + ' OR (lp.activeDate IS NULL AND ' + enPeriodoSql('lp.created') + ');\n'
+    + 'INSERT INTO @scope (lifePolicyId)\n'
+    + deCesiones + 'c.changeId IN (SELECT id FROM #chPeriodo)\n'
+    + 'UNION ' + deCesiones + 'c.anniversaryId IN (SELECT id FROM #anPeriodo)\n'
+    + 'UNION ' + deCesiones + "c.premiumType = 'ANNIVERSARY' AND c.anniversaryId IS NULL AND c.lifePolicyId IN (SELECT id FROM #lpPeriodo WHERE activa = 1)\n"
+    + 'UNION ' + deCesiones + "c.premiumType = 'NEW' AND c.lifePolicyId IN (SELECT id FROM #lpPeriodo)\n"
+    + 'UNION ' + deCesiones + "c.changeId IS NULL AND c.premiumType = 'CANCELLATION' AND c.lifePolicyId IN (SELECT lifePolicyId FROM #chPeriodo WHERE status = 1 AND Discriminator = 'CancellationChange');\n";
+}
+
 function omitePeriodoPorPoliza(s) {
   if (!poliza) { return s; }
   var periodoResuelto = fechaPanamaSql('r.fechaEmision') + " BETWEEN '" + fdesde + "' AND '" + fhasta + "'";
@@ -421,16 +477,35 @@ var baseConScope = base.replace(
 );
 pmodeAt = baseConScope.indexOf(pmodeMarker);
 mvAt = baseConScope.indexOf(mvMarker);
-var cargaOrd = baseConScope.substring(0, pmodeAt) + ')\nSELECT * INTO #ord FROM ord;\n';
+var cargaOrdCompleta = baseConScope.substring(0, pmodeAt) + ')\nSELECT * INTO #ord FROM ord;\n';
+/* MSN-000002 - raw y chgseq se materializan una vez: como CTE se recalculaban en cada referencia. */
+var rawFinAt = cargaOrdCompleta.indexOf('),\n/* Cambios EJECUTADOS');
+var chgseqAt = cargaOrdCompleta.indexOf('\nchgseq AS (');
+var partwdAt = cargaOrdCompleta.indexOf('),\n/* Particiones RETIRADAS');
+if (rawFinAt < 0 || chgseqAt < rawFinAt || partwdAt < chgseqAt) { throw 'No se pudo preparar el ledger materializado del borderó.'; }
+var cargaOrd = cargaOrdCompleta.substring(0, rawFinAt) + ')\nSELECT * INTO #raw FROM raw;\n'
+  + 'CREATE CLUSTERED INDEX IX_raw ON #raw (lifePolicyId, contractId, coverageId, id);\n'
+  + 'WITH scope AS (SELECT lifePolicyId FROM @scope),\n' + cargaOrdCompleta.substring(chgseqAt + 1, partwdAt + 1)
+  + '\nSELECT * INTO #chgseq FROM chgseq;\n'
+  + 'CREATE CLUSTERED INDEX IX_chgseq ON #chgseq (lifePolicyId, seq);\nCREATE INDEX IX_chgseq_id ON #chgseq (id);\n'
+  + 'WITH scope AS (SELECT lifePolicyId FROM @scope), raw AS (SELECT * FROM #raw), chgseq AS (SELECT * FROM #chgseq)'
+  + cargaOrdCompleta.substring(partwdAt + 1);
 var tramoPmodeDeltas = baseConScope.substring(pmodeAt + 3, mvAt)
   .replace(/INNER JOIN scope sc/g, 'INNER JOIN @scope sc')
   .replace(/,\s*$/, '');
 var cargaDeltas = 'WITH ord AS (SELECT * FROM #ord),\n'
   + tramoPmodeDeltas
   + '\nSELECT * INTO #dlt FROM dlt;\n';
-var cargaResultados = 'WITH dlt AS (SELECT * FROM #dlt),\n'
+var cargaResultadosCompleta = 'WITH dlt AS (SELECT * FROM #dlt),\n'
   + baseConScope.substring(mvAt)
   + '\nSELECT * INTO #res FROM res;\n';
+/* MSN-000002 - los movimientos de coaseguro se materializan antes del cruce con el resultado. */
+var coRawAt = cargaResultadosCompleta.indexOf('coRaw AS (');
+var resCteAt = cargaResultadosCompleta.indexOf(',\nres AS (');
+if (coRawAt < 0 || resCteAt < coRawAt) { throw 'No se pudo preparar el ledger materializado del borderó.'; }
+var cargaResultados = 'WITH dlt AS (SELECT * FROM #dlt),\n' + cargaResultadosCompleta.substring(coRawAt, resCteAt)
+  + '\nSELECT * INTO #coMovim FROM coMovim;\n'
+  + cargaResultadosCompleta.substring(0, coRawAt) + 'coMovim AS (SELECT * FROM #coMovim)' + cargaResultadosCompleta.substring(resCteAt);
 
 function armaMaterializada(tpl, skip, take) {
   var s = tpl.replace('FROM res r', 'FROM #res r');
@@ -461,16 +536,41 @@ var reconBase = 'WITH dlt AS (SELECT * FROM #dlt), ord AS (SELECT * FROM #ord)'
 var recSumBase = 'WITH dlt AS (SELECT * FROM #dlt), ord AS (SELECT * FROM #ord)'
   + tRecSum.replace(/INNER JOIN scope sc/g, 'INNER JOIN @scope sc');
 
+if (modoPlan) {
+  doCmd({ cmd: 'DoQuery', data: { sql: 'DECLARE @scope TABLE (lifePolicyId int NOT NULL);\n' + scopeSql
+    + 'SELECT (SELECT s.lifePolicyId AS i, lp.code AS c FROM (SELECT DISTINCT lifePolicyId FROM @scope) s'
+    + ' INNER JOIN LifePolicy lp ON lp.id = s.lifePolicyId ORDER BY lp.code, s.lifePolicyId FOR JSON PATH) AS planJson;', timeout: 300 } });
+  if (!DoQuery.ok) { throw 'Error al preparar los lotes del borderó: ' + DoQuery.msg; }
+  var planFila = DoQuery.outData && DoQuery.outData.length > 0 ? DoQuery.outData[0] : {};
+  var planPolizas = [];
+  try { planPolizas = planFila.planJson ? JSON.parse(planFila.planJson) : []; } catch (e) { planPolizas = []; }
+  /* Un lote nunca separa polizas con el mismo codigo: la exportacion conserva el orden de la grilla. */
+  var lotes = [], loteActual = [], codigoPrevio = null;
+  for (var pp = 0; pp < planPolizas.length; pp++) {
+    var codigoPoliza = planPolizas[pp].c === undefined ? null : planPolizas[pp].c;
+    if (loteActual.length >= polizasPorLote && codigoPoliza !== codigoPrevio) { lotes.push(loteActual); loteActual = []; }
+    loteActual.push(planPolizas[pp].i);
+    codigoPrevio = codigoPoliza;
+  }
+  if (loteActual.length > 0) { lotes.push(loteActual); }
+  return { plan: true, polizas: planPolizas.length, polizasPorLote: polizasPorLote, lotes: lotes,
+    criterio: { fdesde: fdesde, fhasta: fhasta, ramos: ramos, poliza: poliza } };
+}
+
 var loteSql = 'DECLARE @scope TABLE (lifePolicyId int NOT NULL);\n'
-  + 'INSERT INTO @scope (lifePolicyId) SELECT DISTINCT c.lifePolicyId FROM Cession c WHERE ' + scope + ';\n'
+  + scopeSql
   + 'DECLARE @filasJson nvarchar(max), @cabeceraJson nvarchar(max), @conciliacionJson nvarchar(max), @controlesJson nvarchar(max);\n'
   + cargaOrd
   + cargaDeltas
   + cargaResultados
   + 'SELECT @filasJson = (' + pageSql + ' FOR JSON PATH);\n'
-  + 'SELECT @cabeceraJson = (' + countSql + ' FOR JSON PATH, WITHOUT_ARRAY_WRAPPER);\n'
-  + asignaJsonDesdeCte(recSumBase, 'SELECT COUNT(*) AS polizas,', '@controlesJson', true)
-  + asignaJsonDesdeCte(reconBase, 'SELECT e.lifePolicyId,', '@conciliacionJson', false)
+  + (sinConteo
+    ? 'SET @cabeceraJson = NULL;\n'
+    : 'SELECT @cabeceraJson = (' + countSql + ' FOR JSON PATH, WITHOUT_ARRAY_WRAPPER);\n')
+  + (conConciliacion
+    ? asignaJsonDesdeCte(recSumBase, 'SELECT COUNT(*) AS polizas,', '@controlesJson', true)
+      + asignaJsonDesdeCte(reconBase, 'SELECT e.lifePolicyId,', '@conciliacionJson', false)
+    : '')
   + 'SELECT @filasJson AS filasJson, @cabeceraJson AS cabeceraJson, @conciliacionJson AS conciliacionJson, @controlesJson AS controlesJson;';
 loteSql = loteSql.split('@@SUMACOB@@').join(sumCoveragePredicate);
 
@@ -484,8 +584,8 @@ var filas = leerJson(lote.filasJson, []);
 var cab = leerJson(lote.cabeceraJson, {});
 var resu = leerJson(lote.controlesJson, {});
 var conciliacion = leerJson(lote.conciliacionJson, []);
-var total = cab.total || 0;
-var polizas = cab.polizas || 0;
+var total = cab.total || filas.length;
+var polizas = cab.polizas || (idsLote ? idsLote.length : 0);
 var sinFecha = cab.sinFecha || 0;
 var incompletas = cab.incompletas || 0;
 var conNulos = cab.conNulos || 0;
@@ -510,9 +610,10 @@ return {
   size: size,
   exportacion: exportar,
   paginas: (size > 0 ? Math.ceil(total / size) : 0),
-  conciliacion: conciliacion,
-  descuadres: descuadres,
-  controles: {
+  conciliacionIncluida: conConciliacion,
+  conciliacion: conConciliacion ? conciliacion : null,
+  descuadres: conConciliacion ? descuadres : null,
+  controles: !conConciliacion ? null : {
     estadoNegativo: ctrlNegativo,
     identidadDeProporcion: ctrlProporcion,
     conjuntoVigente: ctrlVigente,
@@ -531,7 +632,7 @@ return {
     excluidosEnTotal: excluidos
   },
   criterio: {
-    fdesde: fdesde, fhasta: fhasta, ramos: ramos, poliza: poliza, exportacion: exportar,
+    fdesde: fdesde, fhasta: fhasta, ramos: ramos, poliza: poliza, exportacion: exportar, lote: idsLote ? idsLote.length : null,
     origenEstado: 'reconstruccion sobre el ledger de cesiones (LAG por poliza+contrato+cobertura+linea, ordenado por id). Las filas de reverso son asiento tecnico y no se listan, salvo cuando dejan la particion sin cesion vigente: ese retiro SI se emite como movimiento. Las filas de cancelacion y las de importe negativo se toman tal cual, sin restarles la generacion anterior.',
     redondeo: 'precision completa en el calculo; el redondeo a 2 decimales es de presentacion',
     vigencia: 'AXX-300: solo movimientos de polizas emitidas (activeDate IS NOT NULL) y, cuando el movimiento nace de un endoso, solo si ese endoso esta ejecutado (Change.status = 1). Se aplica en servidor sobre la consulta de pagina y la de conteo, sumandose a los filtros de periodo y ramo, sin reemplazarlos. Emisiones y aniversarios no tienen endoso asociado y quedan gobernados solo por la condicion de poliza emitida. Las consultas de conciliacion corren sobre la poblacion completa y no cambian.'

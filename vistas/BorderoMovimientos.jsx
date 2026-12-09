@@ -7,8 +7,8 @@
    * resuelta en servidor, y exportación del conjunto COMPLETO de la búsqueda.
    *
    * Lo que sale de la PANTALLA y NO del motor: el panel de conciliación (CA17 de
-   * AXX-252) sigue corriendo en la cadena cmdBorderoMovimientos y su resultado sigue
-   * viajando en la respuesta (descuadres / controles / conciliacion); acá sólo no se
+   * AXX-252) sigue en la cadena cmdBorderoMovimientos, pero desde MSN-000002 solo
+   * corre cuando se pide (conciliacion:true); esta vista no lo pide porque no lo
    * dibuja. El título de agrupación por póliza también sale, pero cada fila conserva
    * póliza, movimiento y las 34 columnas, así que la identificación no se pierde.
    *
@@ -24,10 +24,20 @@
    * Ronda 1 de corrección (AXX-271): los rótulos de acción salían en inglés en pantalla
    * porque t() resuelve contra el idioma de la sesión, no contra el idioma configurado
    * del ambiente. Ahora todo el texto visible es literal en español.
+   *
+   * MSN-000002 — rendimiento con períodos largos (mes o año de histórico):
+   *   1. Buscar / Refrescar piden primero el PLAN de la búsqueda (plan:true: las pólizas
+   *      del período en lotes, en orden de póliza) y después cada lote (ids + exportar),
+   *      uno tras otro, con una barra de avance y el botón Detener. La primera página se
+   *      ve al llegar el primer lote; paginar y ordenar ya no vuelven al servidor.
+   *   2. Exportar trabaja como la vista 87: ventana con avance (registros, lote n de N,
+   *      tiempo) y Cancelar, y el Excel se escribe aquí mismo lote a lote. Si la grilla
+   *      ya tiene la búsqueda completa, el archivo sale de ella en el orden de la grilla;
+   *      si no, se leen los lotes en el orden por defecto (póliza, fecha de emisión).
    */
   const { useState, useEffect } = React;
   const { Table, Select, Button, DatePicker, Skeleton, Space, Row, Col, Form, Drawer, Tabs,
-          Tag, Tooltip, Empty, Pagination, Input, message } = A;
+          Tag, Tooltip, Empty, Pagination, Input, message, Modal, Progress, Descriptions, Spin } = A;
 
   const VERDE = '#60b13d', VERDE_B = '#4f9336', BORDE = '#cbd1d8', BARRA_B = '#e6ebf2';
 
@@ -257,6 +267,221 @@
   ];
   const ANCHO_REASEGURADORES = COLUMNAS_REASEGURADORES.reduce(function(a, c){ return a + c.w; }, 0);
 
+  /* MSN-000002 — lotes. Un lote son pólizas completas (la cadena nunca separa una póliza),
+     así que los movimientos de una póliza llegan siempre juntos y en el orden por defecto. */
+  const POLIZAS_POR_LOTE = 1500;
+  const FILAS_MAX_EXCEL = 1048575;
+
+  function miles(v){ return num(v).toLocaleString('en-US'); }
+  function duracion(ms){
+    const decimas = Math.max(0, Math.floor(num(ms) / 100));
+    const s = Math.floor(decimas / 10), d = decimas % 10;
+    const m = Math.floor(s / 60), r = s % 60;
+    return m + ':' + (r < 10 ? '0' : '') + r + '.' + d;
+  }
+
+  /* Orden en memoria con las mismas columnas ordenables que antes resolvía la cadena:
+     nulos primero en ascendente (como el servidor), texto sin distinguir mayúsculas,
+     fechas por su texto ISO y, a igualdad, el orden de llegada (póliza, fecha de emisión). */
+  const CAMPOS_FECHA = { fechaEmision: true, fDesde: true, fHasta: true };
+  function compararValores(a, b, esFecha){
+    const na = a === null || a === undefined, nb = b === null || b === undefined;
+    if (na || nb) return na === nb ? 0 : (na ? -1 : 1);
+    if (typeof a === 'number' && typeof b === 'number') return a - b;
+    const sa = String(a), sb = String(b);
+    if (esFecha) return sa < sb ? -1 : (sa > sb ? 1 : 0);
+    return sa.localeCompare(sb, 'es', { sensitivity: 'accent' });
+  }
+  function ordenarFilas(filas, orden, definiciones){
+    if (!orden || !orden.campo) return filas;
+    const col = definiciones.filter(function(c){ return c.s === orden.campo; })[0];
+    if (!col) return filas;
+    const campo = col.c, signo = orden.direccion === 'desc' ? -1 : 1, esFecha = !!CAMPOS_FECHA[campo];
+    return filas.map(function(r, i){ return { r: r, i: i }; }).sort(function(x, y){
+      const d = compararValores(x.r[campo], y.r[campo], esFecha);
+      return d !== 0 ? signo * d : x.i - y.i;
+    }).map(function(x){ return x.r; });
+  }
+
+  /* La exportación desde una búsqueda completa conserva los lotes de pólizas de
+     la búsqueda. No debe sustituirlos por tramos de filas Excel: una póliza puede
+     tener varias filas y debe permanecer completa dentro del mismo lote. */
+  function lotesDeFilas(filas, polizasPorLote){
+    const grupos = [], porPoliza = {};
+    (filas || []).forEach(function(fila){
+      const clave = String(fila && (fila.poliza || fila.lifePolicyId || fila.id) || '');
+      if (!porPoliza[clave]) {
+        porPoliza[clave] = { filas: [], polizas: 1 };
+        grupos.push(porPoliza[clave]);
+      }
+      porPoliza[clave].filas.push(fila);
+    });
+    const lotes = [];
+    let filasLote = [], polizasLote = 0;
+    grupos.forEach(function(grupo){
+      if (polizasLote >= polizasPorLote && filasLote.length) {
+        lotes.push({ filas: filasLote, polizas: polizasLote });
+        filasLote = [];
+        polizasLote = 0;
+      }
+      filasLote = filasLote.concat(grupo.filas);
+      polizasLote += grupo.polizas;
+    });
+    if (filasLote.length) lotes.push({ filas: filasLote, polizas: polizasLote });
+    return lotes;
+  }
+
+  /* XLSX — libro escrito aquí mismo, lote a lote, comprimido con CompressionStream cuando el
+     navegador puede (el mismo método que la vista 87). Conserva el archivo de antes: fila 1 con
+     los títulos, las mismas columnas en el mismo orden, importes como número con formato
+     #,##0.00;[Red]-#,##0.00, y fechas, ramo y tipo con el mismo texto de la grilla. */
+  const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  const NS_MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+  const NS_REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const XML_DECL = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+
+  function letraColumna(i){
+    let s = '';
+    i += 1;
+    while (i > 0) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); }
+    return s;
+  }
+  function xmlTexto(v){
+    return String(v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+  function celdaTexto(ref, texto){
+    return '<c r="' + ref + '" t="inlineStr"><is><t xml:space="preserve">' + xmlTexto(texto) + '</t></is></c>';
+  }
+  const CRC_TABLE = (function(){
+    const t = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
+    return t;
+  })();
+  function crc32(crc, bytes){
+    let c = (crc ^ 0xFFFFFFFF) >>> 0;
+    for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+  /* una parte del paquete: comprimida mientras se escribe si el navegador puede, sin comprimir si no */
+  function zipPart(name){
+    const enc = new TextEncoder();
+    const p = { name: name, crc: 0, size: 0, csize: 0, method: 0, chunks: [], writer: null, pump: null };
+    if (typeof CompressionStream !== 'undefined') {
+      try {
+        const cs = new CompressionStream('deflate-raw');
+        const reader = cs.readable.getReader();
+        p.writer = cs.writable.getWriter();
+        p.method = 8;
+        p.pump = (async function(){
+          for (;;) {
+            const got = await reader.read();
+            if (got.done) return;
+            p.chunks.push(got.value);
+            p.csize += got.value.length;
+          }
+        })();
+      } catch (e) { p.writer = null; p.method = 0; }
+    }
+    p.write = async function(text){
+      const b = enc.encode(text);
+      p.crc = crc32(p.crc, b);
+      p.size += b.length;
+      if (p.writer) await p.writer.write(b);
+      else { p.chunks.push(b); p.csize += b.length; }
+    };
+    p.close = async function(){ if (p.writer) { await p.writer.close(); await p.pump; } };
+    return p;
+  }
+  async function textPart(name, text){ const p = zipPart(name); await p.write(text); await p.close(); return p; }
+  function u16(v){ return [v & 255, (v >>> 8) & 255]; }
+  function u32(v){ return [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255]; }
+  function zipBlob(parts){
+    const out = [], central = [];
+    const now = new Date();
+    const time = (now.getHours() << 11) | (now.getMinutes() << 5) | Math.floor(now.getSeconds() / 2);
+    const date = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+    let offset = 0, cdSize = 0;
+    parts.forEach(function(p){
+      const name = new TextEncoder().encode(p.name);
+      const local = new Uint8Array([0x50, 0x4b, 0x03, 0x04].concat(u16(20), u16(0), u16(p.method), u16(time), u16(date), u32(p.crc), u32(p.csize), u32(p.size), u16(name.length), u16(0)));
+      out.push(local, name);
+      p.chunks.forEach(function(c){ out.push(c); });
+      const cd = new Uint8Array([0x50, 0x4b, 0x01, 0x02].concat(u16(20), u16(20), u16(0), u16(p.method), u16(time), u16(date), u32(p.crc), u32(p.csize), u32(p.size), u16(name.length), u16(0), u16(0), u16(0), u16(0), u32(0), u32(offset)));
+      central.push(cd, name);
+      cdSize += cd.length + name.length;
+      offset += local.length + name.length + p.csize;
+    });
+    const end = new Uint8Array([0x50, 0x4b, 0x05, 0x06].concat(u16(0), u16(0), u16(parts.length), u16(parts.length), u32(cdSize), u32(offset), u16(0)));
+    return new Blob(out.concat(central, [end]), { type: XLSX_MIME });
+  }
+  /* columnas = definiciones de la grilla (t, tipo, w); cada fila llega como arreglo de valores ya convertidos */
+  function nuevoLibro(columnas, nombreHoja){
+    const letras = columnas.map(function(c, i){ return letraColumna(i); });
+    const hoja = zipPart('xl/worksheets/sheet1.xml');
+    const libro = { filas: 0, abierta: false };
+    async function abrir(){
+      await hoja.write(XML_DECL + '<worksheet xmlns="' + NS_MAIN + '" xmlns:r="' + NS_REL + '"><cols>'
+        + columnas.map(function(c, i){ return '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + Math.max(8, Math.round(c.w / 7)) + '" customWidth="1"/>'; }).join('')
+        + '</cols><sheetData><row r="1">' + columnas.map(function(c, i){ return celdaTexto(letras[i] + '1', c.t); }).join('') + '</row>');
+      libro.abierta = true;
+    }
+    libro.agregar = async function(filas){
+      if (!libro.abierta) await abrir();
+      let buf = '';
+      for (let i = 0; i < filas.length; i++) {
+        libro.filas++;
+        const r = libro.filas + 1, fila = filas[i];
+        let x = '<row r="' + r + '">';
+        for (let k = 0; k < columnas.length; k++) {
+          const v = fila[k];
+          if (v === null || v === undefined || v === '') continue;
+          if (typeof v === 'number' && isFinite(v)) x += '<c r="' + letras[k] + r + '"' + (columnas[k].tipo === 'num' ? ' s="1"' : '') + '><v>' + v + '</v></c>';
+          else x += celdaTexto(letras[k] + r, v);
+        }
+        buf += x + '</row>';
+        if (buf.length > 262144) { await hoja.write(buf); buf = ''; }
+      }
+      if (buf) await hoja.write(buf);
+    };
+    libro.cerrar = async function(){
+      if (!libro.abierta) await abrir();
+      await hoja.write('</sheetData></worksheet>');
+      await hoja.close();
+      const estilos = XML_DECL + '<styleSheet xmlns="' + NS_MAIN + '"><numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.00;[Red]-#,##0.00"/></numFmts>'
+        + '<fonts count="1"><font><sz val="11"/><name val="Calibri"/><family val="2"/></font></fonts>'
+        + '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>'
+        + '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
+        + '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+        + '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>'
+        + '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+      const libroXml = XML_DECL + '<workbook xmlns="' + NS_MAIN + '" xmlns:r="' + NS_REL + '"><bookViews><workbookView/></bookViews><sheets><sheet name="' + xmlTexto(nombreHoja) + '" sheetId="1" r:id="rId1"/></sheets></workbook>';
+      const tipos = XML_DECL + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'
+        + '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+        + '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+        + '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>';
+      const raiz = XML_DECL + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>';
+      const rels = XML_DECL + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+        + '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>';
+      const partes = [await textPart('[Content_Types].xml', tipos), await textPart('_rels/.rels', raiz), await textPart('xl/workbook.xml', libroXml),
+        await textPart('xl/_rels/workbook.xml.rels', rels), await textPart('xl/styles.xml', estilos), hoja];
+      return zipBlob(partes);
+    };
+    return libro;
+  }
+  function descargarArchivo(blob, nombre){
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = nombre;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function(){ URL.revokeObjectURL(url); }, 60000);
+  }
+
   /* Anexo de diseño, acotado a lo que este cambio toca (supuesto 5): barra de botones,
      bordes y encabezados de la grilla, densidad compacta, estados de fila y layout. */
   const CSS = [
@@ -308,15 +533,32 @@
     '.bm-grid .ant-table-tbody>tr.ant-table-row-selected:hover>td{background:#86b4ff !important}',
     '.bm-ellipsis{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
     '.bm-pager{padding:6px 4px 2px 0;text-align:right}',
-    '.bm-drawer .ant-form-item{margin-bottom:12px}'
+    '.bm-drawer .ant-form-item{margin-bottom:12px}',
+    /* MSN-000002 — franja de avance de la búsqueda por lotes */
+    '.bm-carga{display:flex;align-items:center;gap:10px;flex:0 0 auto;margin:0 4px 4px;padding:4px 10px;',
+    '  border:1px solid ' + BARRA_B + ';border-radius:6px;background:#f6f9ff}',
+    '.bm-carga .ant-progress{flex:0 0 220px;margin:0}',
+    '.bm-carga-texto{flex:1 1 auto;color:#3a4654;font-size:12px}',
+    '.bm-exp-filtros{margin-bottom:8px;color:#3a4654;font-size:12px}'
   ].join('\n');
 
   const App = () => {
     const [form] = Form.useForm();
     const [ramos, setRamos] = useState([]);
     const [cargandoCat, setCargandoCat] = useState(true);
-    const [cargando, setCargando] = useState(false);
-    const [exportando, setExportando] = useState(false);
+    /* MSN-000002 — carga: avance de la búsqueda por lotes en curso, o null.
+       { tab, fase:'plan'|'lotes', lote, lotes, polizas, polizasTotal, movimientos, inicio, deteniendo } */
+    const [carga, setCarga] = useState(null);
+    /* gen: ventana de Exportar { visible, activo, estado, texto, porcentaje, registros, registrosTotal,
+       polizas, polizasTotal, lote, lotes, inicio, fin, cancelando, filtrosTexto, tab } */
+    const [gen, setGen] = useState({ visible: false });
+    const [procesandoExportacion, setProcesandoExportacion] = useState(false);
+    const [reloj, setReloj] = useState(0);
+    const cargaRef = React.useRef({ id: 0, detener: false });
+    const genRef = React.useRef(null);
+    const modalCerradoRef = React.useRef(false);
+    const archivoRef = React.useRef(null);
+    const cargando = carga !== null;
     const [abierto, setAbierto] = useState(false);
     const [data, setData] = useState(null);
     const [dataReaseguradores, setDataReaseguradores] = useState(null);
@@ -388,41 +630,98 @@
       return limpio || 'No se pudo obtener el borderó.';
     }
 
-    async function consultar(pg, sz, base, ordenOverride){
-      const esReaseguradores = tabActiva === 'reaseguradores';
-      const crit = base || (esReaseguradores ? criterioReaseguradores : criterio) || criterioDelFormulario();
-      if (!crit) return false;
-      const ord = ordenOverride === undefined ? orden : ordenOverride;
-      const ctxObj = { fdesde: crit.fdesde, fhasta: crit.fhasta, ramos: crit.ramos, poliza: crit.poliza || '', page: pg, size: sz,
-        sortField: ord && ord.campo ? ord.campo : '', sortDirection: ord && ord.direccion ? ord.direccion : '' };
-      setCargando(true);
-      const res = await exe('ExeChain', { chain: esReaseguradores ? 'cmdBorderoMovimientosReaseguradores' : 'cmdBorderoMovimientos', context: JSON.stringify(ctxObj) });
-      setCargando(false);
-      if (!res || !res.ok) {
-        /* CA-10 — el estado anterior no se pierde y no se inventa un resultado vacío. */
-        message.error(mensajeDeError(res));
-        return false;
+    /* MSN-000002 — la grilla obtiene primero el plan y procesa los lotes en secuencia.
+       La paginación visual es única y opera sobre todos los movimientos recibidos. */
+    async function cargarPagina(crit, tab, pagina, tamano, ordenActual, alTerminar){
+      const esRe = tab === 'reaseguradores';
+      const cadena = esRe ? 'cmdBorderoMovimientosReaseguradores' : 'cmdBorderoMovimientos';
+      const fijarDatos = esRe ? setDataReaseguradores : setData;
+      const fijarCriterio = esRe ? setCriterioReaseguradores : setCriterio;
+      const id = cargaRef.current.id + 1;
+      cargaRef.current = { id: id, detener: false };
+      const vigente = function(){ return cargaRef.current.id === id; };
+      const inicio = Date.now();
+      const base = { fdesde: crit.fdesde, fhasta: crit.fhasta, ramos: crit.ramos, poliza: crit.poliza || '' };
+      setCarga({ tab: tab, fase: 'plan', lote: 0, lotes: 0,
+        polizas: 0, polizasTotal: 0, movimientos: 0, inicio: inicio,
+        deteniendo: false });
+      setReloj(inicio);
+      const resPlan = await exe('ExeChain', { chain: cadena, context: JSON.stringify(Object.assign({}, base, { plan: true, polizasPorLote: POLIZAS_POR_LOTE })) });
+      if (!vigente()) return;
+      if (!resPlan || !resPlan.ok || !resPlan.outData || !Array.isArray(resPlan.outData.lotes)) {
+        setCarga(null);
+        message.error(mensajeDeError(resPlan));
+        return;
       }
-      const outData = res.outData || {};
-      const filasNormalizadas = Array.isArray(outData.filas) ? outData.filas.map(normalizarFilaMovimiento) : outData.filas;
-      const dataNormalizada = Object.assign({}, outData, { filas: filasNormalizadas });
-      if (esReaseguradores) { setDataReaseguradores(dataNormalizada); setCriterioReaseguradores(crit); }
-      else { setData(dataNormalizada); setCriterio(crit); }
-      setPage(pg); setSize(sz);
+      const lotes = resPlan.outData.lotes;
+      const polizasTotal = num(resPlan.outData.polizas);
+      let acumulado = { filas: [], total: 0, polizas: 0, polizasPlan: polizasTotal,
+        lotes: lotes.length, lotesIds: lotes, loteActivo: -1, page: pagina, size: tamano,
+        completo: false, detenido: false, error: '', tiempoCargaMs: 0 };
+      fijarDatos(acumulado);
+      fijarCriterio(crit);
       setSeleccion(null);
-      return true;
+      if (alTerminar) alTerminar();
+      let polizasLeidas = 0;
+      for (let i = 0; i < lotes.length; i++) {
+        if (cargaRef.current.detener) {
+          acumulado = Object.assign({}, acumulado, { detenido: true });
+          fijarDatos(acumulado);
+          break;
+        }
+        setCarga({ tab: tab, fase: 'lotes', lote: i + 1, lotes: lotes.length,
+          polizas: polizasLeidas, polizasTotal: polizasTotal, movimientos: acumulado.filas.length,
+          inicio: inicio, deteniendo: false });
+        const res = await exe('ExeChain', { chain: cadena, context: JSON.stringify(Object.assign({}, base, { ids: lotes[i], exportar: true, sinConteo: true })) });
+        if (!vigente()) return;
+        if (!res || !res.ok) {
+          acumulado = Object.assign({}, acumulado, { error: mensajeDeError(res) });
+          fijarDatos(acumulado);
+          message.error('El lote ' + (i + 1) + ' de ' + lotes.length + ' no se pudo leer: ' + mensajeDeError(res));
+          break;
+        }
+        const out = res.outData || {};
+        let nuevas = Array.isArray(out.filas) ? out.filas.map(normalizarFilaMovimiento) : [];
+        if (esRe) nuevas = nuevas.map(function(r){ return Object.assign({}, r, { id: acumulado.filas.length + num(r.id) }); });
+        polizasLeidas += lotes[i].length;
+        acumulado = Object.assign({}, acumulado, {
+          filas: acumulado.filas.concat(nuevas),
+          total: acumulado.total + (num(out.total) || nuevas.length),
+          polizas: acumulado.polizas + (num(out.polizas) || lotes[i].length),
+          loteActivo: i,
+          lotesCargados: i + 1,
+          tiempoCargaMs: Date.now() - inicio,
+          completo: i + 1 === lotes.length
+        });
+        fijarDatos(acumulado);
+      }
+      setPage(pagina);
+      setSize(tamano);
+      if (vigente()) setCarga(null);
     }
 
-    async function onBuscar(){
+    function cargar(crit, tab, alPlanificar){
+      cargarPagina(crit, tab, 1, 50, null, alPlanificar);
+    }
+
+    function onDetener(){
+      cargaRef.current.detener = true;
+      setCarga(function(c){ return c ? Object.assign({}, c, { deteniendo: true }) : c; });
+    }
+
+    function onBuscar(){
       const crit = criterioDelFormulario();
       if (!crit) return;                       /* CA-02 — el Drawer queda abierto */
-      const ok = await consultar(1, size, crit);
-      if (ok) setAbierto(false);               /* CA-02 — se cierra al buscar bien */
+      /* CA-02 — se cierra cuando la búsqueda responde bien (el plan), no al terminar los lotes */
+      cargar(crit, tabActiva, function(){ setAbierto(false); });
     }
 
     /* CA-03 / supuesto 4 — vuelve a los valores por defecto, limpia el estado de la
        consulta y NO relanza la búsqueda. El Drawer queda abierto. */
     function onLimpiar(){
+      /* una búsqueda por lotes en curso se corta: sus lotes pendientes ya no se piden */
+      cargaRef.current = { id: cargaRef.current.id + 1, detener: true };
+      setCarga(null);
       form.setFieldsValue(defectos());
       if (tabActiva === 'reaseguradores') { setDataReaseguradores(null); setCriterioReaseguradores(null); }
       else { setData(null); setCriterio(null); }
@@ -430,100 +729,152 @@
       setOrden(null);
     }
 
-    function ejecutarLibreria(fuente){
-      const codigo = String(fuente || '').trim();
-      if (!codigo) return;
-      /* Mismo mecanismo que ya usa la exportación de borderó de este ambiente: la
-         cadena devuelve el fuente de la librería porque el runtime no sale a Internet. */
-      eval(codigo);
-    }
-
-    async function asegurarExcel(){
-      if (typeof window !== 'undefined' && window.XLSX) return;
-      const res = await exe('ExeChain', { chain: 'cmdLoadLibrariesGroupedBordereau', context: '{}' });
-      if (!res || !res.ok) throw new Error(mensajeDeError(res));
-      const libs = res.outData || {};
-      const lib = libs.XLSX || libs.xlsx || libs.xlsxJs;
-      if (!lib) throw new Error('No es posible crear un archivo de Excel en este momento.');
-      if (typeof lib === 'string') ejecutarLibreria(lib); else window.XLSX = lib;
-    }
-
-    function filaExportable(r){
-      const o = {};
-      COLUMNAS.forEach(function(col){
-        const v = r[col.c];
-        if (col.tipo === 'num') o[col.t] = num(v);
-        else if (col.tipo === 'mov') o[col.t] = etiquetaMovimiento(r);
-        else if (col.tipo === 'fecha') o[col.t] = fecha(v, col.c === 'fHasta' && r && r.fHastaSinZona);
-        else if (col.tipo === 'ramo') o[col.t] = nombreRamo(v);
-        else o[col.t] = (v === null || v === undefined) ? '' : v;
+    /* Los valores de una fila en el archivo, columna por columna: los mismos de antes. */
+    function valoresExcel(columnas, r){
+      return columnas.map(function(col){
+        if (col.tipo === 'num') return num(r[col.c]);
+        if (col.tipo === 'fecha') return fecha(r[col.c], col.c === 'fHasta' && r.fHastaSinZona);
+        if (col.tipo === 'ramo') return nombreRamo(r[col.c]);
+        if (col.tipo === 'mov') return etiquetaMovimiento(r);
+        if (col.c === 'recibo' && !r[col.c]) return r.changeId ? 'Cambio ' + r.changeId : (r.id ? 'Póliza ' + r.id : '');
+        return r[col.c] || '';
       });
-      return o;
     }
 
-    function aplicarFormatoMonetario(X, hoja, columnas){
-      const rango = hoja['!ref'] ? X.utils.decode_range(hoja['!ref']) : null;
-      if (!rango) return;
-      const indicesMonetarios = columnas.reduce(function(result, col, index){
-        if (col.tipo === 'num') result.push(index);
-        return result;
-      }, []);
-      for (let fila = rango.s.r + 1; fila <= rango.e.r; fila += 1) {
-        indicesMonetarios.forEach(function(columna){
-          const direccion = X.utils.encode_cell({ r: fila, c: columna });
-          if (hoja[direccion] && typeof hoja[direccion].v === 'number') {
-            hoja[direccion].z = '#,##0.00;[Red]-#,##0.00';
-          }
-        });
-      }
+    function textoFiltros(crit){
+      const nombres = (crit.ramos || []).map(function(r){ return nombreRamo(r); });
+      return 'Del ' + crit.fdesde + ' al ' + crit.fhasta
+        + (nombres.length ? ' · Ramos: ' + nombres.join(', ') : '')
+        + (crit.poliza ? ' · Póliza: ' + crit.poliza : '');
     }
 
-    /* CA-08 / CA-09 / alcance 6-7 — el archivo NO sale de lo cargado en el navegador:
-       se pide de nuevo al servidor con los MISMOS filtros y `exportar:true`, y la cadena
-       responde el conjunto completo de la búsqueda en el mismo orden, sin paginar. */
+    /* CA-08 / CA-09 / MSN-000002 — Exportar como la vista 87: ventana con avance, lote a lote, y
+       Cancelar. Si la grilla tiene la búsqueda COMPLETA, el archivo sale de ella, en el orden de
+       la grilla y sin volver al servidor. Si no (búsqueda detenida, con un lote fallido, o más
+       grande que la grilla), se pide el plan y cada lote con los MISMOS filtros y el archivo
+       sale en el orden por defecto (póliza, fecha de emisión). */
     async function onExportar(){
       if (enVuelo.current) return;             /* supuesto 7 — doble clic */
-      const esReaseguradores = tabActiva === 'reaseguradores';
-      const crit = esReaseguradores ? criterioReaseguradores : criterio;
+      const tab = tabActiva;
+      const esRe = tab === 'reaseguradores';
+      const crit = esRe ? criterioReaseguradores : criterio;
       if (!crit) { message.info('Primero realice una búsqueda.'); return; }
+      const datos = esRe ? dataReaseguradores : data;
+      const columnasExcel = esRe ? COLUMNAS_REASEGURADORES : COLUMNAS;
+      const cadena = esRe ? 'cmdBorderoMovimientosReaseguradores' : 'cmdBorderoMovimientos';
+      const nombre = 'Bordero-' + (esRe ? 'Reaseguradores-' : 'Movimientos-') + crit.fdesde + '_' + crit.fhasta + '-' + new Date().getTime() + '.xlsx';
+      const desdeGrilla = !!(datos && datos.completo && !datos.excedido && !datos.detenido && !datos.error);
+      const control = { cancelar: false };
+      const inicio = Date.now();
+      const tiempoBaseMs = desdeGrilla ? num(datos.tiempoCargaMs) : 0;
+      let estado = { visible: true, activo: true, estado: 'GENERANDO', tab: tab, filtrosTexto: textoFiltros(crit), porcentaje: 0,
+        registros: 0, registrosTotal: null, polizas: 0, polizasTotal: 0, lote: 0, lotes: 0, inicio: inicio, fin: null, tiempoMs: tiempoBaseMs, tiempoBaseMs: tiempoBaseMs, cancelando: false,
+        texto: desdeGrilla ? 'Escribiendo el archivo con los movimientos de la grilla…' : 'Preparando la búsqueda: buscando las pólizas con movimientos en el período…',
+        orden: desdeGrilla ? 'el de la grilla' : 'póliza y fecha de emisión' };
+      const avance = function(cambios){
+        const cambiosConFin = cambios && cambios.fin ? cambios : Object.assign({}, cambios, { fin: null });
+        const fin = cambiosConFin.fin || (cambiosConFin.activo === false ? Date.now() : null);
+        estado = Object.assign({}, estado, cambios, {
+          visible: modalCerradoRef.current ? false : (cambios.visible === undefined ? estado.visible : cambios.visible),
+          cancelando: control.cancelar,
+          tiempoMs: (fin ? Math.max(0, fin - estado.inicio) : Math.max(0, Date.now() - estado.inicio)) + estado.tiempoBaseMs
+        });
+        setGen(estado);
+      };
       enVuelo.current = true;
-      setExportando(true);
-      try {
-        const ctxObj = { fdesde: crit.fdesde, fhasta: crit.fhasta, ramos: crit.ramos, poliza: crit.poliza || '', exportar: true,
-          sortField: orden && orden.campo ? orden.campo : '', sortDirection: orden && orden.direccion ? orden.direccion : '' };
-        const res = await exe('ExeChain', { chain: esReaseguradores ? 'cmdBorderoMovimientosReaseguradores' : 'cmdBorderoMovimientos', context: JSON.stringify(ctxObj) });
-        if (!res || !res.ok) { message.error(mensajeDeError(res)); return; }
-        const filas = (res.outData && res.outData.filas) ? res.outData.filas : [];
-        /* CA-10 — sin datos no se genera un archivo vacío engañoso. */
-        if (filas.length === 0) { message.info('La búsqueda no devolvió movimientos para exportar.'); return; }
-        await asegurarExcel();
-        const X = (typeof window !== 'undefined') ? window.XLSX : null;
-        if (!X) { message.error('No es posible crear un archivo de Excel en este momento.'); return; }
-        const exportColumns = esReaseguradores ? COLUMNAS_REASEGURADORES : COLUMNAS;
-        const hoja = X.utils.json_to_sheet(filas.map(function(row) {
-          const out = {}; exportColumns.forEach(function(col) { out[col.t] = col.tipo === 'num' ? num(row[col.c]) : (col.tipo === 'fecha' ? fecha(row[col.c], col.c === 'fHasta' && row.fHastaSinZona) : (col.tipo === 'ramo' ? nombreRamo(row[col.c]) : (col.tipo === 'mov' ? etiquetaMovimiento(row) : (row[col.c] || '')))); }); return out;
-        }), { header: exportColumns.map(function(c){ return c.t; }) });
-        // La grilla muestra los importes con dos decimales. Se conservan como
-        // números en Excel, pero se fija el formato monetario para movimientos
-        // y reaseguradores por igual, evitando exponer la precisión cruda.
-        aplicarFormatoMonetario(X, hoja, exportColumns);
-        const libro = X.utils.book_new();
-        X.utils.book_append_sheet(libro, hoja, esReaseguradores ? 'Reaseguradores' : 'Bordero');
-        X.writeFile(libro, 'Bordero-' + (esReaseguradores ? 'Reaseguradores-' : 'Movimientos-') + crit.fdesde + '_' + crit.fhasta
-                            + '-' + new Date().getTime() + '.xlsx');
-        message.success('Exportados ' + filas.length + ' movimientos.');
-      } catch (e) {
-        message.error((e && e.message) ? String(e.message) : 'No se pudo exportar el borderó.');
-      } finally {
-        enVuelo.current = false;
-        setExportando(false);
+      genRef.current = control;
+      modalCerradoRef.current = false;
+      archivoRef.current = null;
+      setProcesandoExportacion(true);
+      setReloj(inicio);
+      avance({});
+      if (typeof window !== 'undefined' && window.ReactDOM && typeof window.ReactDOM.flushSync === 'function') {
+        window.ReactDOM.flushSync(function(){ setGen(estado); });
       }
+      await new Promise(function(resolve){
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(resolve);
+        else setTimeout(resolve, 16);
+      });
+      try {
+        const libro = nuevoLibro(columnasExcel, esRe ? 'Reaseguradores' : 'Bordero');
+        if (desdeGrilla) {
+          const filas = ordenarFilas(datos.filas, orden, columnasExcel);
+          if (filas.length > FILAS_MAX_EXCEL) throw new Error('La búsqueda tiene ' + miles(filas.length) + ' movimientos: más de los que caben en una hoja de Excel. Acote el período o los ramos.');
+          const lotes = lotesDeFilas(filas, POLIZAS_POR_LOTE);
+          avance({ registrosTotal: filas.length, polizas: 0, polizasTotal: num(datos.polizas), lotes: lotes.length });
+          let polizasLeidas = 0;
+          for (let i = 0; i < lotes.length && !control.cancelar; i++) {
+            const lote = lotes[i];
+            await libro.agregar(lote.filas.map(function(r){ return valoresExcel(columnasExcel, r); }));
+            polizasLeidas += lote.polizas;
+            avance({ lote: i + 1, registros: libro.filas, polizas: Math.min(num(datos.polizas), polizasLeidas),
+              porcentaje: Math.min(99, Math.floor(polizasLeidas * 100 / Math.max(1, num(datos.polizas)))) });
+          }
+        } else {
+          const base = { fdesde: crit.fdesde, fhasta: crit.fhasta, ramos: crit.ramos, poliza: crit.poliza || '' };
+          const resPlan = await exe('ExeChain', { chain: cadena, context: JSON.stringify(Object.assign({}, base, { plan: true, polizasPorLote: POLIZAS_POR_LOTE })) });
+          if (!resPlan || !resPlan.ok || !resPlan.outData || !Array.isArray(resPlan.outData.lotes)) throw new Error(mensajeDeError(resPlan));
+          const lotes = resPlan.outData.lotes;
+          const polizasTotal = num(resPlan.outData.polizas);
+          avance({ polizasTotal: polizasTotal, lotes: lotes.length });
+          let polizasLeidas = 0;
+          for (let i = 0; i < lotes.length && !control.cancelar; i++) {
+            avance({ lote: i + 1, texto: 'Leyendo el lote ' + (i + 1) + ' de ' + lotes.length + '…' });
+            const res = await exe('ExeChain', { chain: cadena, context: JSON.stringify(Object.assign({}, base, { ids: lotes[i], exportar: true })) });
+            if (!res || !res.ok) throw new Error('El lote ' + (i + 1) + ' de ' + lotes.length + ' no se pudo leer: ' + mensajeDeError(res));
+            let filas = Array.isArray(res.outData && res.outData.filas) ? res.outData.filas.map(normalizarFilaMovimiento) : [];
+            if (esRe) {
+              const desplazamiento = libro.filas;
+              filas = filas.map(function(r){ return Object.assign({}, r, { id: desplazamiento + num(r.id) }); });
+            }
+            if (libro.filas + filas.length > FILAS_MAX_EXCEL) throw new Error('La búsqueda tiene más movimientos de los que caben en una hoja de Excel. Acote el período o los ramos.');
+            await libro.agregar(filas.map(function(r){ return valoresExcel(columnasExcel, r); }));
+            polizasLeidas += lotes[i].length;
+            avance({ registros: libro.filas, polizas: polizasLeidas, porcentaje: Math.min(99, Math.floor(polizasLeidas * 100 / Math.max(1, polizasTotal))) });
+          }
+        }
+        if (control.cancelar) {
+          avance({ activo: false, estado: 'CANCELADO', fin: Date.now(), texto: 'Exportación cancelada: no se generó el archivo.' });
+          return;
+        }
+        /* CA-10 — sin datos no se genera un archivo vacío engañoso. */
+        if (libro.filas === 0) {
+          avance({ activo: false, estado: 'VACIO', fin: Date.now(), texto: 'La búsqueda no devolvió movimientos para exportar.' });
+          return;
+        }
+        avance({ texto: 'Cerrando el archivo…' });
+        const blob = await libro.cerrar();
+        archivoRef.current = { blob: blob, nombre: nombre };
+        avance({ activo: false, estado: 'LISTO', porcentaje: 100, fin: Date.now(), registros: libro.filas,
+          registrosTotal: libro.filas, polizas: desdeGrilla ? num(datos.polizas) : estado.polizas,
+          texto: 'Excel listo: ' + miles(libro.filas) + ' movimientos (' + Math.max(1, Math.round(blob.size / 1024)) + ' KB). Presione Descargar para guardar el archivo.' });
+        message.success('Exportados ' + libro.filas + ' movimientos.');
+      } catch (e) {
+        avance({ activo: false, estado: 'ERROR', fin: Date.now(), texto: (e && e.message) ? String(e.message) : 'No se pudo exportar el borderó.' });
+      } finally {
+        setProcesandoExportacion(false);
+        enVuelo.current = false;
+        genRef.current = null;
+      }
+    }
+
+    function onCancelarExportacion(){
+      if (genRef.current) genRef.current.cancelar = true;
+      setGen(function(g){ return Object.assign({}, g, { cancelando: true }); });
     }
 
     useEffect(function(){
       cargarRamos();
       form.setFieldsValue(defectos());
     }, []);
+
+    /* MSN-000002 — el tiempo transcurrido de la carga y de la exportación avanza cada segundo */
+    const relojActivo = carga !== null || !!gen.activo;
+    useEffect(function(){
+      if (!relojActivo) return undefined;
+      const h = setInterval(function(){ setReloj(Date.now()); }, 1000);
+      return function(){ clearInterval(h); };
+    }, [relojActivo]);
 
     /* Anexo — alto disponible recalculado de forma reactiva; el scroll vertical vive
        dentro del cuerpo de la grilla, nunca en la ventana. */
@@ -588,6 +939,9 @@
         );
       };
       else if (col.tipo === 'ramo') c.render = function(v){ return nombreRamo(v); };
+      else if (col.c === 'recibo') c.render = function(v, r){
+        return v || (r && r.changeId ? 'Cambio ' + r.changeId : (r && r.id ? 'Póliza ' + r.id : '-'));
+      };
       else if (col.tipo === 'mov') c.render = function(v, r){ return etiquetaMovimiento(r); };
       else if (col.tipo === 'endorsementId') c.render = function(v){ return v === null || v === undefined || v === '' ? '-' : v; };
       else if (col.tipo === 'ellipsis') c.render = function(v){
@@ -596,7 +950,7 @@
       };
       else if (col.tipo === 'poliza') c.render = function(v, r){
         /* Un null de identidad no se coerciona: la fila se lista y queda marcada. */
-        if (r && r.filaIncompleta === 1) {
+        if (r && r.filaIncompleta === 1 && r.recibo) {
           return <span>{ v || <i>(sin código)</i> } <Tooltip title='Faltan datos de identidad de la póliza (código o recibo). El movimiento se lista igual, marcado como incompleto.'><Tag color='orange'>incompleta</Tag></Tooltip></span>;
         }
         return v;
@@ -606,13 +960,36 @@
     const columnas = columnasPara(COLUMNAS_GRUPADAS);
     const columnasReaseguradores = columnasPara(COLUMNAS_REASEGURADORES);
 
-    if (cargandoCat) return <div className='bm-view'><Skeleton active /></div>;
-
     const datosActivos = tabActiva === 'reaseguradores' ? dataReaseguradores : data;
     const criterioActivo = tabActiva === 'reaseguradores' ? criterioReaseguradores : criterio;
-    const filas = (datosActivos && datosActivos.filas) ? datosActivos.filas : [];
+    const filasCargadas = (datosActivos && datosActivos.filas) ? datosActivos.filas : [];
+    const definicionesActivas = tabActiva === 'reaseguradores' ? COLUMNAS_REASEGURADORES : COLUMNAS;
+    /* MSN-000002 — el orden y la página se resuelven en memoria sobre lo cargado */
+    const filasOrdenadas = React.useMemo(function(){
+      return ordenarFilas(filasCargadas, orden, definicionesActivas);
+    }, [filasCargadas, orden, definicionesActivas]);
+    const filas = filasOrdenadas.slice((page - 1) * size, page * size);
     const columnasActivas = tabActiva === 'reaseguradores' ? columnasReaseguradores : columnas;
     const anchoActivo = tabActiva === 'reaseguradores' ? ANCHO_REASEGURADORES : ANCHO_TOTAL;
+    const cargaVisible = carga !== null && carga.tab === tabActiva;
+    const ahora = Math.max(reloj, Date.now());
+    const estadoCarga = !datosActivos ? ''
+      : (cargaVisible ? ' · cargando…'
+        : (datosActivos.error ? ' · incompleta: falló un lote' : ''));
+    const resumenDatos = datosActivos
+      ? (cargaVisible && carga.fase === 'lotes' ? 'Lote ' + carga.lote + ' de ' + carga.lotes + ' · ' : '')
+        + miles(datosActivos.total) + ' movimientos · ' + miles(datosActivos.polizasPlan) + ' pólizas en total' + estadoCarga
+      : '';
+    const textoCarga = !carga ? ''
+      : (carga.deteniendo ? 'Deteniendo al terminar el lote en curso…'
+        : (carga.fase === 'plan' ? 'Preparando la búsqueda: buscando las pólizas con movimientos en el período…'
+          : 'Lote ' + carga.lote + ' de ' + carga.lotes + ' · ' + miles(carga.polizas) + ' de ' + miles(carga.polizasTotal)
+            + ' pólizas · ' + miles(carga.movimientos) + ' movimientos'))
+        + ' · ' + duracion(ahora - carga.inicio);
+    const porcentajeCarga = carga && carga.fase === 'lotes' && carga.polizasTotal > 0
+      ? Math.floor(carga.polizas * 100 / carga.polizasTotal) : 0;
+
+    if (cargandoCat) return <div className='bm-view'><Skeleton active /></div>;
 
     return <div>
       <style dangerouslySetInnerHTML={{ __html: CSS }} />
@@ -629,18 +1006,23 @@
               { 'Filtrar' }
             </Button>
             <Button loading={ cargando } disabled={ cargando || !criterioActivo }
-                    onClick={ function(){ consultar(1, size, criterioActivo); } }>
+                    onClick={ function(){ cargar(criterioActivo, tabActiva); } }>
               { 'Refrescar' }
             </Button>
             <Button className='bm-export' icon={ <IconoDescarga /> }
-                    loading={ exportando } disabled={ exportando || cargando || !criterioActivo }
+                    loading={ !!gen.activo } disabled={ !!gen.activo || cargando || !criterioActivo }
                     onClick={ onExportar }>
-              { 'Exportar' }
+              { gen.activo ? 'Procesando…' : 'Exportar' }
             </Button>
           </Space>
           <span style={{ marginLeft: 'auto', marginRight: 4, color: '#5a6673' }}>
-            { datosActivos ? (num(datosActivos.total) + ' movimientos · ' + num(datosActivos.polizas) + ' pólizas') : '' }
+            { resumenDatos }
           </span>
+          { gen.estado
+            ? <Button size='small' onClick={ function(){ modalCerradoRef.current = false; setGen(Object.assign({}, gen, { visible: true })); } }>
+                { gen.activo ? 'Ver progreso' : 'Ver resultado' }
+              </Button>
+            : null }
         </div>
         <Tabs activeKey={tabActiva} onChange={function(key) {
           setTabActiva(key); setSeleccion(null);
@@ -651,13 +1033,20 @@
           <Tabs.TabPane tab='Por reaseguradores' key='reaseguradores' />
         </Tabs>
 
+        { /* MSN-000002 — avance de la búsqueda por lotes, con Detener */ }
+        { cargaVisible
+          ? <div className='bm-carga'>
+              <Progress percent={ porcentajeCarga } size='small' status='active' />
+              <span className='bm-carga-texto'>{ textoCarga }</span>
+              <Button size='small' danger disabled={ !!carga.deteniendo } onClick={ onDetener }>{ 'Detener' }</Button>
+            </div>
+          : null }
+
         <div className='bm-grid' ref={ cajaRef }>
-          { cargando
-            ? <Skeleton active />
-            : (!datosActivos
-                ? <Empty description='Presione Filtrar, defina el período y el ramo, y presione Buscar.' />
-                : (filas.length === 0
-                    ? <Empty description='Sin movimientos de reaseguro en el período y ramo seleccionados.' />
+          { !datosActivos
+            ? (cargaVisible ? <Skeleton active /> : <Empty description='Presione Filtrar, defina el período y el ramo, y presione Buscar.' />)
+            : (filasCargadas.length === 0
+                    ? (cargaVisible ? <Skeleton active /> : <Empty description='Sin movimientos de reaseguro en el período y ramo seleccionados.' />)
                     : <Table size='small' rowKey={ tabActiva === 'reaseguradores' ? 'id' : claveMovimiento } dataSource={ filas }
                         columns={ columnasActivas } pagination={ false }
                         scroll={{ x: anchoActivo, y: alto }}
@@ -666,27 +1055,54 @@
                           const campo = sorter && (sorter.columnKey || sorter.field);
                           if (!campo) return;
                           const direccion = sorter.order === 'descend' ? 'desc' : 'asc';
-                          const nuevaOrden = { campo: campo, direccion: direccion };
-                          setOrden(nuevaOrden);
-                          consultar(1, size, criterioActivo, nuevaOrden);
+                          setOrden({ campo: campo, direccion: direccion });
+                          setPage(1);
                         } }
                         onRow={ function(r){ return { onClick: function(){ setSeleccion(claveMovimiento(r)); } }; } } />
                   )
-              )
           }
         </div>
 
-        { /* CA-06 / CA-07 — 50 por página por defecto, resueltos en servidor. El paginador
-             va aparte a propósito: si se le entrega a la grilla, antd vuelve a recortar en
-             memoria las 50 filas de la página y la página 2 sale vacía. */ }
-        { datosActivos && filas.length > 0
+        { /* CA-06 / CA-07 — una sola paginación global, resuelta en el servidor. */ }
+        { datosActivos && filasCargadas.length > 0
           ? <div className='bm-pager'>
-              <Pagination current={ page } pageSize={ size } total={ num(datosActivos.total) }
-                showSizeChanger pageSizeOptions={ ['20','50','100','200'] } disabled={ cargando }
-                showTotal={ function(tot){ return tot + ' movimientos · ' + num(datosActivos.polizas) + ' pólizas'; } }
-                onChange={ function(p, s){ consultar(s !== size ? 1 : p, s, criterioActivo); } } />
+              <Pagination current={ page } pageSize={ size } total={ datosActivos.total }
+                showSizeChanger pageSizeOptions={ ['20','50','100','200'] }
+                showTotal={ function(){ return resumenDatos; } }
+                onChange={ function(p, s){
+                  setPage(s !== size ? 1 : p);
+                  setSize(s);
+                } } />
             </div>
           : null }
+
+        { /* MSN-000002 — Exportar con avance, como la vista 87 */ }
+        <Modal title={ 'Exportar a Excel: ' + (gen.tab === 'reaseguradores' ? 'Por reaseguradores' : 'Movimientos') }
+               open={ !!gen.visible || (procesandoExportacion && !modalCerradoRef.current) } centered closable={ true } maskClosable={ false } keyboard={ false } width={ 620 }
+               onCancel={ function(){ modalCerradoRef.current = true; setGen(function(g){ return Object.assign({}, g, { visible: false }); }); } }
+               footer={ gen.activo
+                 ? [<Button key='cancelar' danger disabled={ !!gen.cancelando } onClick={ onCancelarExportacion }>{ 'Cancelar' }</Button>]
+                 : [<Button key='cerrar' onClick={ function(){ setGen({ visible: false }); } }>{ 'Cerrar' }</Button>,
+                    gen.estado === 'LISTO' && archivoRef.current
+                      ? <Button key='descargar' type='primary' icon={ <IconoDescarga /> }
+                                onClick={ function(){ descargarArchivo(archivoRef.current.blob, archivoRef.current.nombre); } }>{ 'Descargar de nuevo' }</Button>
+                      : null] }>
+          { gen.activo
+            ? <div style={{ marginBottom: 10, textAlign: 'center' }}><Spin size='small' /> <span style={{ marginLeft: 8 }}>{ 'Procesando…' }</span></div>
+            : null }
+          <div className='bm-exp-filtros'><strong>{ 'Filtros: ' }</strong>{ gen.filtrosTexto }{ gen.orden ? ' · Orden: ' + gen.orden : '' }</div>
+          <Progress percent={ gen.porcentaje || 0 }
+                    status={ gen.estado === 'ERROR' ? 'exception' : (gen.estado === 'LISTO' ? 'success' : (gen.activo ? 'active' : 'normal')) } />
+          <div style={{ margin: '8px 0', color: gen.estado === 'ERROR' ? '#cf1322' : '#262626' }}>
+            { gen.activo && gen.cancelando ? 'Cancelando al terminar el lote en curso…' : gen.texto }
+          </div>
+          <Descriptions size='small' column={ 2 } bordered>
+            <Descriptions.Item label='Registros'>{ miles(gen.registros) + (gen.registrosTotal !== null && gen.registrosTotal !== undefined ? ' de ' + miles(gen.registrosTotal) : '') }</Descriptions.Item>
+            <Descriptions.Item label='Pólizas'>{ miles(gen.polizas) + ' de ' + miles(gen.polizasTotal) }</Descriptions.Item>
+            <Descriptions.Item label='Lote'>{ miles(gen.lote) + ' de ' + miles(gen.lotes) }</Descriptions.Item>
+            <Descriptions.Item label='Tiempo'>{ duracion(gen.activo ? (ahora - (gen.inicio || ahora) + num(gen.tiempoBaseMs)) : (gen.tiempoMs || ((gen.fin || ahora) - (gen.inicio || ahora) + num(gen.tiempoBaseMs)))) }</Descriptions.Item>
+          </Descriptions>
+        </Modal>
 
         { /* Alcance 2 / CA-01 — los filtros existentes, tal cual, dentro del Drawer. */ }
         <Drawer className='bm-drawer' title='Filtros' open={ abierto } width={ 420 }

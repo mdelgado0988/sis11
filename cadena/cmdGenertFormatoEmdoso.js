@@ -14,6 +14,7 @@
  * @changes MSN-000233 - ramo 6: el recuadro «Asegurado» de los endosos toma la dirección, el país, la provincia y la ciudad de la primera dirección del asegurado, como la oferta y la póliza (MSN-000231); antes, del tomador. Las partes iguales de la dirección no se repiten aunque cambien mayúsculas. Los demás ramos no cambian.
  * @changes MSN-000333 - ramo 96, producto CAR: la extensión de vigencia (CHANGE_COVERAGE_SURETY que alarga una cobertura) usa la plantilla EndosoExtensionVigenciaCAR: recuadro Vigencia y texto con el período añadido, días en letras, período de mantenimiento (cobertura 23) cuando la póliza lo tiene, proyecto y fecha de firma. Los demás endosos, productos y ramos no cambian.
  * @changes MSN-000334 - ramo 96, producto CAR: la orden de proceder (PROCEEDORDER) imprime la descripción del bien asegurado línea por línea, como se registró en el objeto asegurado (Riesgo.DescripcionLineas), y la descripción del endoso con la observación, la vigencia anterior y la nueva (Endoso.DetalleLineas, de jAdditional.proceedOrder que manda la vista 42). Los demás endosos, productos y ramos no cambian.
+ * @changes MSN-000338 - ramo 96, producto CAR: el recuadro «Proyecto» de la extensión de vigencia (EndosoExtensionVigenciaCAR) muestra sólo el proyecto: sin los tramos UBICACIÓN, LOCALIZACIÓN, PROPIETARIO, DUEÑO ni PERÍODO DE EJECUCIÓN/MANTENIMIENTO de la descripción del riesgo, en su propia línea o seguidos en la misma. Los demás endosos, productos y ramos no cambian.
 */
 
 const changeId = context.changeId;
@@ -2021,7 +2022,7 @@ function aplicarExtensionVigenciaCAR(custom, extension, insuredData, billDiff) {
   custom.MantenimientoVigencia = mantenimiento && mantenimiento.newStart && mantenimiento.newEnd
     ? [{ Desde: larga(mantenimiento.newStart), Hasta: larga(mantenimiento.newEnd) }]
     : [];
-  const proyecto = lineasTexto(datos.txtDescripcion || datos.txtProyecto)
+  const proyecto = lineasTexto(soloProyectoCAR(datos.txtDescripcion || datos.txtProyecto))
     .filter(linea => !/^\s*PER[IÍ]ODO\s+DE\s+EJECUCI[OÓ]N\b/i.test(linea));
   custom.ProyectoLineas = proyecto.map((Linea, indice) => ({ Linea, Salto: indice < proyecto.length - 1 }));
   const prima = numericValue(diferencia.annualPremium);
@@ -2029,6 +2030,26 @@ function aplicarExtensionVigenciaCAR(custom, extension, insuredData, billDiff) {
   custom.EtiquetaImpuestoExtension = tasa > 0 ? `Impuesto ${tasa}%` : 'Impuesto';
   const firma = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(String(custom.FechaImpresion || ''));
   custom.FechaFirmaTexto = firma ? `${firma[1]} de ${meses[Number(firma[2]) - 1].toLowerCase()} de ${firma[3]}` : '';
+}
+
+// MSN-000338: el recuadro «Proyecto» del endoso del CAR muestra sólo el proyecto. Quita de la descripción del riesgo cada
+// tramo que empieza con UBICACIÓN, LOCALIZACIÓN, PROPIETARIO (también «PROPIETRIO»), DUEÑO o PERÍODO DE EJECUCIÓN /
+// MANTENIMIENTO seguidos de «:», hasta la etiqueta PROYECTO siguiente o el final, esté en su propia línea o a continuación
+// del proyecto en la misma línea. Lo demás conserva sus saltos de línea; sin esas etiquetas, el texto no cambia.
+function soloProyectoCAR(valor) {
+  const texto = String(valor ?? '').replace(/\r\n?/g, '\n');
+  const etiqueta = /(^|[\s.,;)"”])(PROYECTO|UBICACI[OÓ]N|LOCALIZACI[OÓ]N|PROPIET[A-ZÁÉÍÓÚ]*|DUE[ÑN]O|PER[IÍ]ODO\s+DE\s+(?:EJECUCI[OÓ]N|MANTENIMIENTO))\s*:/gi;
+  const cortes = [];
+  let encontrada;
+  while ((encontrada = etiqueta.exec(texto)) !== null) {
+    cortes.push({ inicio: encontrada.index + encontrada[1].length, proyecto: /^PROYECTO$/i.test(encontrada[2]) });
+  }
+  if (!cortes.some(corte => !corte.proyecto)) return texto;
+  let resultado = texto.slice(0, cortes[0].inicio);
+  cortes.forEach((corte, indice) => {
+    if (corte.proyecto) resultado += texto.slice(corte.inicio, indice + 1 < cortes.length ? cortes[indice + 1].inicio : texto.length);
+  });
+  return resultado.replace(/[ \t]+$/gm, '');
 }
 
 // MSN-000334: orden de proceder del CAR (ramo 96, endorsementType PROCEEDORDER). Devuelve la vigencia anterior y la

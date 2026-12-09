@@ -5187,6 +5187,17 @@ END CATCH;`;
         && !(session.config.Claim && session.config.Claim.beneficiaryAllAccounts);
       const holderCurrencyFilter = 'holderId=' + session.contactId + " AND currency='" + currency + "'";
       const filter = holderCurrencyFilter + (session.policyAccounts ? ' AND lifePolicyId=' + Number(policy.id) : '');
+      // Igual que CLPagos: si el beneficiario no tiene cuentas, crea automáticamente la cuenta Personal.
+      const ensurePersonalAccount = () => exe('ExeChain', {
+        chain: 'cmdCuentaPersonalBeneficiario',
+        context: JSON.stringify({ contactId: session.contactId, currency: currency })
+      }).then((result) => {
+        if (!result || result.ok !== true) {
+          throw new Error(result && result.msg ? result.msg : 'No fue posible preparar la cuenta del beneficiario.');
+        }
+        const output = result.outData && !Array.isArray(result.outData) ? result.outData : {};
+        return { accountId: numericValue(output.accountId) };
+      });
       const loadBeneficiaryAccounts = () => repositoryRequest('RepoAccount', { operation: 'GET', filter: filter }).then((result) => {
         if (!result || result.ok !== true || !Array.isArray(result.outData)) throw new Error('No fue posible cargar las cuentas.');
         // Some legacy beneficiary accounts have no lifePolicyId; preserve the policy filter when possible,
@@ -5196,9 +5207,12 @@ END CATCH;`;
         }
         return result;
       });
-      return Promise.all([loadBeneficiaryAccounts(),
+      return ensurePersonalAccount().then((accountState) => Promise.all([loadBeneficiaryAccounts(),
         session.type === 'PRO' ? repositoryRequest('GetContacts', { filter: 'ID=' + session.contactId }) : Promise.resolve(null)
-      ]).then((results) => {
+      ]).then((results) => ({ results: results, accountState: accountState })));
+    }).then((payload) => {
+      const results = payload.results;
+      const accountState = payload.accountState;
         if (!paymentCatalogCurrent(session) || session.accountVersion !== version) return null;
         if (session.type === 'PRO') {
           const result = results[1];
@@ -5206,14 +5220,18 @@ END CATCH;`;
           if (!contact || Number(contact.id) !== session.contactId) throw new Error('No se pudo verificar el contacto del proveedor.');
           session.contactName = contact.FullName || personName(contact) || String(contact.id);
         }
-        return results[0];
-      });
-    }).then((result) => {
+        return { result: results[0], accountId: accountState.accountId };
+    }).then((payload) => {
       if (!paymentCatalogCurrent(session) || session.accountVersion !== version) return;
+      const result = payload.result;
       if (!result || result.ok !== true || !Array.isArray(result.outData)) throw new Error('No fue posible cargar las cuentas.');
       session.accounts = result.outData.filter((account) => numericValue(account.id) > 0 && Number(account.holderId) === session.contactId
         && String(account.currency || '').trim().toUpperCase() === currency
         && (!session.policyAccounts || Number(account.lifePolicyId) === Number(policy.id) || account.lifePolicyId == null));
+      const createdAccountId = payload.accountId;
+      if (createdAccountId !== null && session.accounts.some((account) => Number(account.id) === createdAccountId)) {
+        session.accountId = createdAccountId;
+      }
     }).catch((caught) => { if (paymentCatalogCurrent(session) && session.accountVersion === version) session.error = caught.message; })
     .then(() => { if (paymentCatalogCurrent(session) && session.accountVersion === version) { session.accountLoading = false; notifyPaymentCatalog(); } });
   };
