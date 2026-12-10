@@ -15,7 +15,7 @@ from tarifas t WITH (NOLOCK)
 inner join tarifasfor tf WITH (NOLOCK) on tf.ctarifa = t.ctarifa
 INNER JOIN macoberturas mc on mc.cramo = t.cramo and mc.ccobertura = t.ccober
 INNER JOIN maplancob pl ON pl.cramo = t.cramo and pl.cplan = t.cplan and pl.ccobertura = t.ccober
-where t.cramo = 96
+where t.cramo = 82
 and t.cplan = 'CAR' 
 AND t.ccober = '24'
 and t.cendoso = 36
@@ -24,7 +24,7 @@ GO
 
 --SELECT * FROM macoberturas where cramo = 6
 
-declare @ramoXY int = 6
+declare @ramoXY int = 82
 declare @plan varchar(15) = ''--'FIAMIS1' ;
 DROP TABLE IF EXISTS #Coberturas;
 
@@ -44,7 +44,7 @@ LEFT JOIN ccerti_preguntas pr ON pr.cramo = mc.cramo and pr.cpregunta = c.SA
 where c.cramo = @ramoXY
 --AND pl.istatplan = 'V'
 and C.cplan = CASE WHEN @plan <> '' THEN @plan ELSE c.cplan END
-AND mc.ccobertura IN ('20','21')
+--AND mc.ccobertura IN ('20','21')
 
 SELECT * FROM #Coberturas
 order by 1,2,4

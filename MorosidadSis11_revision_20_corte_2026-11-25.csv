@@ -1,0 +1,21 @@
+﻿code,id,activeDate,start,productCode,lob,saldo_neto,monto_positivo_vencido,monto_ajustes_negativos,causa
+AU-GLC-104567-0,736870,2026-12-04T00:00:00,2026-12-04T05:00:00,GLC,6,0.0,0.0,-486.62,"Además, la póliza inicia después del corte (04/12/2026)"
+AU-IL-094198-0,717050,2026-09-10T00:00:00,2026-09-10T05:00:00,IL,6,0.0,913.33,-913.33,Ajustes negativos compensan las cuotas; s.Pendiente neto = 0
+AU-IL-098941-0,719865,2026-09-20T00:00:00,2026-09-20T05:00:00,IL,6,0.0,531.45,-531.45,Ajustes negativos compensan las cuotas; s.Pendiente neto = 0
+AU-IL-103724-0,719767,2026-09-18T00:00:00,2026-09-18T05:00:00,IL,6,0.0,491.57,-491.57,Ajustes negativos compensan las cuotas; s.Pendiente neto = 0
+AU-IL-103914-0,722058,2026-09-26T00:00:00,2026-09-26T05:00:00,IL,6,0.0,788.17,-788.17,Ajustes negativos compensan las cuotas; s.Pendiente neto = 0
+AU-IL-104463-0,726918,2026-10-10T00:00:00,2026-10-10T05:00:00,IL,6,0.0,605.98,-605.98,Ajustes negativos compensan las cuotas; s.Pendiente neto = 0
+AU-IL-104464-0,730795,2026-10-21T00:00:00,2026-10-21T05:00:00,IL,6,0.0,493.09,-493.09,Ajustes negativos compensan las cuotas; s.Pendiente neto = 0
+AU-IL-104466-0,732535,2026-10-26T00:00:00,2026-10-26T05:00:00,IL,6,0.0,475.66,-475.66,Ajustes negativos compensan las cuotas; s.Pendiente neto = 0
+AU-IL-104471-0,725508,2026-10-06T00:00:00,2026-10-06T05:00:00,IL,6,0.0,533.32,-533.32,Ajustes negativos compensan las cuotas; s.Pendiente neto = 0
+AU-IL-104473-0,728908,2026-10-16T00:00:00,2026-10-16T05:00:00,IL,6,0.0,541.83,-541.83,Ajustes negativos compensan las cuotas; s.Pendiente neto = 0
+AU-IL-104482-0,727702,2026-10-12T00:00:00,2026-10-12T05:00:00,IL,6,0.0,726.63,-726.63,Ajustes negativos compensan las cuotas; s.Pendiente neto = 0
+AU-IL-104483-0,728507,2026-10-14T00:00:00,2026-10-14T05:00:00,IL,6,0.0,804.58,-804.58,Ajustes negativos compensan las cuotas; s.Pendiente neto = 0
+AU-IL-104488-0,728526,2026-10-15T00:00:00,2026-10-15T05:00:00,IL,6,0.0,425.06,-425.06,Ajustes negativos compensan las cuotas; s.Pendiente neto = 0
+AU-LECLNI-104199-0,731382,2026-10-23T00:00:00,2026-10-23T05:00:00,AULECLNIU$,6,-0.0,126.1,-756.57,Ajustes negativos compensan las cuotas; s.Pendiente neto = 0
+IN-GL-018285-0,691730,2026-06-24T00:00:00,2026-06-24T05:00:00,1_9,1,-0.0,0.0,-50.4,Ajustes negativos compensan las cuotas; s.Pendiente neto = 0
+IN-IL-051570-0,717315,2026-09-12T00:00:00,2026-09-12T05:00:00,1_10,1,0.0,259.88,-259.88,Ajustes negativos compensan las cuotas; s.Pendiente neto = 0
+IN-IL-051618-0,720776,2026-09-22T00:00:00,2026-09-22T05:00:00,1_10,1,0.0,283.5,-283.5,Ajustes negativos compensan las cuotas; s.Pendiente neto = 0
+IN-IL-051619-0,722447,2026-09-27T00:00:00,2026-09-27T05:00:00,1_10,1,0.0,193.72,-193.72,Ajustes negativos compensan las cuotas; s.Pendiente neto = 0
+IN-IL-051620-0,723364,2026-09-28T00:00:00,2026-09-28T05:00:00,1_10,1,0.0,128.52,-128.52,Ajustes negativos compensan las cuotas; s.Pendiente neto = 0
+IN-MGLOBAL-043255-0,649552,2026-01-29T00:00:00,2026-01-29T05:00:00,MGLOBAL,1,0.0,36.06,-36.06,Ajustes negativos compensan las cuotas; s.Pendiente neto = 0

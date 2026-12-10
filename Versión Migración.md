@@ -1,52 +1,53 @@
 # Versión Migración
 
-Registro de auditoría de vistas y comandos migrados entre ambientes. La clave única del registro es `Tipo + Nombre`; si una entidad vuelve a modificarse, se actualiza su fila y no se agrega una repetida.
+## Alcance
 
-## Reglas de registro
+Este registro contiene los comandos, vistas y productos integrados desde el **9 de diciembre de 2026 en adelante**.
 
+Los elementos registrados antes del 9 de diciembre quedan fuera del alcance y **no deben modificarse ni trasladarse**.
+
+## Reglas de migración
+
+- La clave única del registro es `Tipo + Nombre`.
 - `RepoChain` identifica comandos por `name`.
 - `RepoLiveView` identifica vistas por `name`.
+- `RepoProduct` identifica productos por `code`.
 - Los IDs se conservan únicamente en el ambiente destino.
-- Cada migración se verifica comparando el hash SHA-256 del código local o de origen contra el código remoto.
-- Archivos auxiliares, reportes, Excel y YAML no se registran como vistas o comandos salvo que exista una instrucción específica.
+- Cada migración se verifica comparando el hash SHA-256 del código de origen contra el código remoto.
+- No se incluyen archivos auxiliares, reportes, Excel, Word ni YAML.
 
-## Registro consolidado
+## Registro vigente
 
 | Tipo | Nombre | Dirección | ID destino | Última integración |
 |---|---|---:|---:|---|
-| Comando | `cmdGeneraLoteCotizacionAniversario` | UAT → DEV | 715 | 2026-12-04 |
-| Comando | `cmdPaginationBatchDetail` | UAT → DEV | 713 | 2026-12-04 |
-| Comando | `cmdPlantillaScanSinCeros` | UAT → DEV | 980 | 2026-12-04 |
-| Comando | `cmdQuotePreview` | UAT → DEV | 714 | 2026-12-04 |
-| Comando | `cmdRemoveRenewalOfferFromBatch` | UAT → DEV | 981 | 2026-12-04 |
-| Comando | `cmdRenewalPolicyIssuance` | UAT → DEV | 820 | 2026-12-04 |
-| Comando | `cmdValidaComprobanteContabilizado` | UAT → DEV | 920 | 2026-12-04 |
-| Comando | `cmdValidateRenewIssuePolicy` | UAT → DEV | 905 | 2026-12-04 |
-| Comando | `cmdContabilizaPagoTesoreriaDTO` | UAT → DEV | 963 | 2026-12-04 |
-| Comando | `cmdContabilizacionSolicitudDTO` | UAT → DEV | 718 | 2026-12-04 |
-| Comando | `cmdCuentaPersonalBeneficiario` | UAT → DEV | 982 | 2026-12-04 |
-| Comando | `cmdValidaAsientoSolicitudPago` | UAT → DEV | 983 | 2026-12-04 |
 | Comando | `cmdGenertFormatoEmdoso` | UAT → DEV | 740 | 2026-12-09 |
-| Comando | `cmdContabilizacionPagoReclamoDTO` | UAT → DEV | 716 | 2026-12-07 |
 | Comando | `cmdBorderoMovimientos` | UAT → DEV | 844 | 2026-12-09 |
 | Comando | `cmdBorderoMovimientosReaseguradores` | UAT → DEV | 893 | 2026-12-09 |
-| Vista | `CLPagos` | UAT → DEV | 74 | 2026-12-04 |
-| Vista | `PolicyRenew` | UAT → DEV | 34 | 2026-12-04 |
-| Vista | `CLPlantillasDeTransacciones` | UAT → DEV | 76 | 2026-12-04 |
 | Vista | `InformaciónResumenDelReclamo` | UAT → DEV | 48 | 2026-12-09 |
-| Vista | `ChangeCoverageSuretyEndorsement` | UAT → DEV | 54 | 2026-12-07 |
-| Vista | `ProceedOrderEndorsement` | UAT → DEV | 42 | 2026-12-07 |
 | Vista | `BorderoMovimientos` | UAT → DEV | 45 | 2026-12-09 |
-| Vista | `ControlDePago` | DEV → UAT | 93 | 2026-12-08 |
+| Producto | `81FIAGCCOG` — Gar. Cumplimiento Obras Gobierno | UAT → DEV | — | 2026-12-10 |
+| Producto | `OB-EFEC` — Seguro obligatorio con otros pagos | UAT → DEV | — | 2026-12-10 |
+| Producto | `OV-VISA` — Seguro obligatorio con Visa Global Bank | UAT → DEV | — | 2026-12-10 |
+| Producto | `TRANS-LIV` — PLAN TRANSPORTE LIVIANO | UAT → DEV | — | 2026-12-10 |
+| Producto | `20_3` — XL COLECTIVO DE EMPLEADOS | UAT → DEV | — | 2026-12-10 |
+| Producto | `vid-desemp` — DESGRAVAMEN (GLOBAL BANK) | UAT → DEV | — | 2026-12-10 |
+| Producto | `IL` — Ilocalizados | UAT → DEV | — | 2026-12-10 |
+| Comando | `cmdRecuperacionesPendientesCaja` | UAT → DEV | 946 | 2026-12-10 |
 
 ## Última ejecución
 
-El **9 de diciembre de 2026** se sincronizaron y verificaron sin diferencias:
+El **9 de diciembre de 2026** se sincronizaron y verificaron sin diferencias los cinco elementos registrados anteriormente.
 
-- `cmdBorderoMovimientos` → DEV ID `844`.
-- `cmdBorderoMovimientosReaseguradores` → DEV ID `893`.
-- `cmdGenertFormatoEmdoso` → DEV ID `740`.
-- `BorderoMovimientos` → DEV ID `45`.
-- `InformaciónResumenDelReclamo` → DEV ID `48`.
+Para futuras migraciones, solo deben considerarse elementos con fecha de integración igual o posterior al **9 de diciembre de 2026**.
 
-Los archivos de reportes locales (`.xlsx` y `.docx`) no forman parte de esta migración de vistas y comandos.
+## Última migración de productos
+
+El **10 de diciembre de 2026** se actualizaron en DEV los siete productos registrados arriba mediante `RepoProduct UPDATE`, enviando la configuración completa de UAT.
+
+- Se verificaron `name`, `lobCode`, `config` y `configJson` sin diferencias.
+- `configJsonOwn` fue normalizado por la API en DEV para reflejar `configJson`; esta normalización no altera la configuración efectiva.
+- El código recibido `81FIAGCCOG\` correspondía al producto registrado como `81FIAGCCOG`; se utilizó el código válido sin la barra final.
+
+## Última migración de comandos y vistas
+
+El **10 de diciembre de 2026** se sincronizó y verificó `cmdRecuperacionesPendientesCaja` desde UAT hacia DEV. El código remoto coincidió con el archivo local mediante hash SHA-256; no se detectaron vistas modificadas en esta ejecución.

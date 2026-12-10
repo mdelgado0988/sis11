@@ -1,0 +1,20 @@
+{
+  "cmd": "LoadEntities",
+  "data": {
+    "entity": "LifePolicy",
+    "filter": "([processId]='1095713' OR [processId]='1095714' OR [processId]='1095732' OR [processId]='1095735' OR [processId]='1095736' OR [processId]='1095744' OR [processId]='1095746' OR [processId]='1095765' OR [processId]='1095767' OR [processId]='1095781' OR [processId]='1095782' OR [processId]='1095783' OR [processId]='1095784' OR [processId]='1095787' OR [processId]='1095803' OR [processId]='1095805' OR [processId]='1095806' OR [processId]='1095812' OR [processId]='1095820' OR [processId]='1095821' OR [processId]='1095822' OR [processId]='1095823' OR [processId]='1095824' OR [processId]='1095831' OR [processId]='1095832' OR [processId]='1095834' OR [processId]='1095837' OR [processId]='1095838' OR [processId]='1095841' OR [processId]='1095842' OR [processId]='1095843' OR [processId]='1095845' OR [processId]='1095849' OR [processId]='1095850' OR [processId]='1095861' OR [processId]='1095862' OR [processId]='1095863')",
+    "fields": "id,code,processId,extPolicy,extCertificate,entityState,active,start,activeDate,productCode,lob",
+    "noTracking": true
+  },
+  "pre": [],
+  "log": [],
+  "opt": null,
+  "hooks": null,
+  "outData": [],
+  "ok": true,
+  "msg": "OK",
+  "total": 0,
+  "sum": 0.0,
+  "outDataAux": null,
+  "texe": 10
+}

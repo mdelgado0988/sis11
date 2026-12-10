@@ -1,0 +1,1093 @@
+{
+  "only_sis9_count": 112,
+  "rows": [
+    {
+      "policy": "IN-IL-051570-0",
+      "receipt": "971994",
+      "process": "1073012",
+      "status": "C",
+      "vig_desde": "12/9/2026",
+      "vig_hasta": "12/9/2027"
+    },
+    {
+      "policy": "IN-IL-051618-0",
+      "receipt": "973298",
+      "process": "1074394",
+      "status": "C",
+      "vig_desde": "22/9/2026",
+      "vig_hasta": "22/9/2027"
+    },
+    {
+      "policy": "IN-IL-051619-0",
+      "receipt": "973299",
+      "process": "1074395",
+      "status": "C",
+      "vig_desde": "27/9/2026",
+      "vig_hasta": "27/9/2027"
+    },
+    {
+      "policy": "IN-IL-051620-0",
+      "receipt": "973300",
+      "process": "1074396",
+      "status": "C",
+      "vig_desde": "28/9/2026",
+      "vig_hasta": "28/9/2027"
+    },
+    {
+      "policy": "IN-IL-051620-0",
+      "receipt": "994295",
+      "process": "1095814",
+      "status": "C",
+      "vig_desde": "28/9/2026",
+      "vig_hasta": "28/9/2027"
+    },
+    {
+      "policy": "IN-IL-051619-0",
+      "receipt": "994296",
+      "process": "1095815",
+      "status": "C",
+      "vig_desde": "27/9/2026",
+      "vig_hasta": "27/9/2027"
+    },
+    {
+      "policy": "IN-IL-051618-0",
+      "receipt": "994297",
+      "process": "1095816",
+      "status": "C",
+      "vig_desde": "22/9/2026",
+      "vig_hasta": "22/9/2027"
+    },
+    {
+      "policy": "IN-IL-051570-0",
+      "receipt": "994299",
+      "process": "1095817",
+      "status": "C",
+      "vig_desde": "12/9/2026",
+      "vig_hasta": "12/9/2027"
+    },
+    {
+      "policy": "IN-IL-051811-0",
+      "receipt": "994339",
+      "process": "1095845",
+      "status": "V",
+      "vig_desde": "17/11/2026",
+      "vig_hasta": "17/11/2027"
+    },
+    {
+      "policy": "IN-IL-021811-0",
+      "receipt": "994340",
+      "process": "1076677",
+      "status": "V",
+      "vig_desde": "15/11/2026",
+      "vig_hasta": "15/11/2027"
+    },
+    {
+      "policy": "IN-IL-024383-0",
+      "receipt": "994341",
+      "process": "1076678",
+      "status": "V",
+      "vig_desde": "15/11/2026",
+      "vig_hasta": "15/11/2027"
+    },
+    {
+      "policy": "IN-IL-016589-0",
+      "receipt": "994342",
+      "process": "1076680",
+      "status": "V",
+      "vig_desde": "16/11/2026",
+      "vig_hasta": "16/11/2027"
+    },
+    {
+      "policy": "IN-IL-021812-0",
+      "receipt": "994343",
+      "process": "1076681",
+      "status": "V",
+      "vig_desde": "16/11/2026",
+      "vig_hasta": "16/11/2027"
+    },
+    {
+      "policy": "IN-IL-039534-0",
+      "receipt": "994344",
+      "process": "1076679",
+      "status": "V",
+      "vig_desde": "15/11/2026",
+      "vig_hasta": "15/11/2027"
+    },
+    {
+      "policy": "IN-IL-050400-0",
+      "receipt": "994345",
+      "process": "1076682",
+      "status": "V",
+      "vig_desde": "17/11/2026",
+      "vig_hasta": "17/11/2027"
+    },
+    {
+      "policy": "IN-IL-021817-0",
+      "receipt": "994346",
+      "process": "1076684",
+      "status": "V",
+      "vig_desde": "18/11/2026",
+      "vig_hasta": "18/11/2027"
+    },
+    {
+      "policy": "IN-IL-026711-0",
+      "receipt": "994347",
+      "process": "1076687",
+      "status": "V",
+      "vig_desde": "19/11/2026",
+      "vig_hasta": "19/11/2027"
+    },
+    {
+      "policy": "IN-IL-041241-0",
+      "receipt": "994348",
+      "process": "1076683",
+      "status": "V",
+      "vig_desde": "17/11/2026",
+      "vig_hasta": "17/11/2027"
+    },
+    {
+      "policy": "IN-IL-043053-0",
+      "receipt": "994349",
+      "process": "1076689",
+      "status": "V",
+      "vig_desde": "19/11/2026",
+      "vig_hasta": "19/11/2027"
+    },
+    {
+      "policy": "IN-IL-043055-0",
+      "receipt": "994350",
+      "process": "1076686",
+      "status": "V",
+      "vig_desde": "19/11/2026",
+      "vig_hasta": "19/11/2027"
+    },
+    {
+      "policy": "IN-IL-043059-0",
+      "receipt": "994351",
+      "process": "1076690",
+      "status": "V",
+      "vig_desde": "19/11/2026",
+      "vig_hasta": "19/11/2027"
+    },
+    {
+      "policy": "IN-IL-047570-0",
+      "receipt": "994352",
+      "process": "1076688",
+      "status": "V",
+      "vig_desde": "19/11/2026",
+      "vig_hasta": "19/11/2027"
+    },
+    {
+      "policy": "IN-IL-048939-0",
+      "receipt": "994353",
+      "process": "1076685",
+      "status": "V",
+      "vig_desde": "18/11/2026",
+      "vig_hasta": "18/11/2027"
+    },
+    {
+      "policy": "IN-IL-009987-0",
+      "receipt": "994354",
+      "process": "1076695",
+      "status": "V",
+      "vig_desde": "20/11/2026",
+      "vig_hasta": "20/11/2027"
+    },
+    {
+      "policy": "IN-IL-026712-0",
+      "receipt": "994355",
+      "process": "1076693",
+      "status": "V",
+      "vig_desde": "19/11/2026",
+      "vig_hasta": "19/11/2027"
+    },
+    {
+      "policy": "IN-IL-026713-0",
+      "receipt": "994356",
+      "process": "1076694",
+      "status": "V",
+      "vig_desde": "19/11/2026",
+      "vig_hasta": "19/11/2027"
+    },
+    {
+      "policy": "IN-IL-043064-0",
+      "receipt": "994357",
+      "process": "1076691",
+      "status": "V",
+      "vig_desde": "19/11/2026",
+      "vig_hasta": "19/11/2027"
+    },
+    {
+      "policy": "IN-IL-045283-0",
+      "receipt": "994358",
+      "process": "1076697",
+      "status": "V",
+      "vig_desde": "21/11/2026",
+      "vig_hasta": "21/11/2027"
+    },
+    {
+      "policy": "IN-IL-045284-0",
+      "receipt": "994359",
+      "process": "1076698",
+      "status": "V",
+      "vig_desde": "21/11/2026",
+      "vig_hasta": "21/11/2027"
+    },
+    {
+      "policy": "IN-IL-048931-0",
+      "receipt": "994360",
+      "process": "1076692",
+      "status": "V",
+      "vig_desde": "19/11/2026",
+      "vig_hasta": "19/11/2027"
+    },
+    {
+      "policy": "IN-IL-048946-0",
+      "receipt": "994361",
+      "process": "1076696",
+      "status": "V",
+      "vig_desde": "21/11/2026",
+      "vig_hasta": "21/11/2027"
+    },
+    {
+      "policy": "IN-GL-018285-0",
+      "receipt": "920324",
+      "process": "1019946",
+      "status": "C",
+      "vig_desde": "24/6/2026",
+      "vig_hasta": "24/6/2027"
+    },
+    {
+      "policy": "IN-GL-049310-0",
+      "receipt": "895949",
+      "process": "990484",
+      "status": "C",
+      "vig_desde": "14/3/2026",
+      "vig_hasta": "14/3/2027"
+    },
+    {
+      "policy": "IN-GL-018285-0",
+      "receipt": "994224",
+      "process": "1095730",
+      "status": "C",
+      "vig_desde": "24/6/2026",
+      "vig_hasta": "24/6/2027"
+    },
+    {
+      "policy": "IN-MGLOBAL-043255-0",
+      "receipt": "994245",
+      "process": "1095758",
+      "status": "C",
+      "vig_desde": "29/11/2026",
+      "vig_hasta": "29/1/2027"
+    },
+    {
+      "policy": "IN-MGLOBAL-043255-0",
+      "receipt": "994246",
+      "process": "1095759",
+      "status": "C",
+      "vig_desde": "29/1/2026",
+      "vig_hasta": "29/1/2027"
+    },
+    {
+      "policy": "IN-MULTI-016009-0",
+      "receipt": "994330",
+      "process": "1095836",
+      "status": "R",
+      "vig_desde": "20/9/2025",
+      "vig_hasta": "20/9/2026"
+    },
+    {
+      "policy": "IN-MULTI-016009-0",
+      "receipt": "841029",
+      "process": "934060",
+      "status": "R",
+      "vig_desde": "20/9/2025",
+      "vig_hasta": "20/9/2026"
+    },
+    {
+      "policy": "AU-LECLNI-104199-0",
+      "receipt": "994282",
+      "process": "1095801",
+      "status": "C",
+      "vig_desde": "23/10/2026",
+      "vig_hasta": "23/10/2027"
+    },
+    {
+      "policy": "AU-LECLNI-104199-0",
+      "receipt": "983087",
+      "process": "1084322",
+      "status": "C",
+      "vig_desde": "23/10/2026",
+      "vig_hasta": "23/10/2027"
+    },
+    {
+      "policy": "AU-LEGL-100032-0",
+      "receipt": "873233",
+      "process": "972955",
+      "status": "V",
+      "vig_desde": "6/12/2025",
+      "vig_hasta": "6/12/2026"
+    },
+    {
+      "policy": "AU-GLA-085869-0",
+      "receipt": "973479",
+      "process": "1074444",
+      "status": "C",
+      "vig_desde": "16/11/2026",
+      "vig_hasta": "16/11/2027"
+    },
+    {
+      "policy": "AU-GLA-104592-0",
+      "receipt": "994338",
+      "process": "1095822",
+      "status": "V",
+      "vig_desde": "6/12/2026",
+      "vig_hasta": "6/12/2027"
+    },
+    {
+      "policy": "AU-GLA-100293-0",
+      "receipt": "880369",
+      "process": "978842",
+      "status": "V",
+      "vig_desde": "1/1/2026",
+      "vig_hasta": "1/1/2027"
+    },
+    {
+      "policy": "AU-GLA-073241-0",
+      "receipt": "861850",
+      "process": "959807",
+      "status": "V",
+      "vig_desde": "27/12/2025",
+      "vig_hasta": "27/12/2026"
+    },
+    {
+      "policy": "AU-GLB-090411-0",
+      "receipt": "861901",
+      "process": "959969",
+      "status": "V",
+      "vig_desde": "27/12/2025",
+      "vig_hasta": "27/12/2026"
+    },
+    {
+      "policy": "AU-GLB-071907-0",
+      "receipt": "852646",
+      "process": "952458",
+      "status": "V",
+      "vig_desde": "26/11/2025",
+      "vig_hasta": "26/11/2026"
+    },
+    {
+      "policy": "AU-GLB-090505-0",
+      "receipt": "864405",
+      "process": "952479",
+      "status": "V",
+      "vig_desde": "29/11/2025",
+      "vig_hasta": "29/11/2026"
+    },
+    {
+      "policy": "AU-GLB-090004-0",
+      "receipt": "962078",
+      "process": "1063009",
+      "status": "C",
+      "vig_desde": "21/10/2026",
+      "vig_hasta": "21/10/2027"
+    },
+    {
+      "policy": "AU-GLB-104595-0",
+      "receipt": "994367",
+      "process": "1095843",
+      "status": "V",
+      "vig_desde": "11/12/2026",
+      "vig_hasta": "11/12/2027"
+    },
+    {
+      "policy": "AU-GLB-104587-0",
+      "receipt": "994326",
+      "process": "1095821",
+      "status": "V",
+      "vig_desde": "6/12/2026",
+      "vig_hasta": "6/12/2027"
+    },
+    {
+      "policy": "AU-GLB-104586-0",
+      "receipt": "994322",
+      "process": "1095823",
+      "status": "V",
+      "vig_desde": "25/11/2026",
+      "vig_hasta": "25/11/2027"
+    },
+    {
+      "policy": "AU-GLB-104577-0",
+      "receipt": "994306",
+      "process": "1095805",
+      "status": "V",
+      "vig_desde": "12/12/2026",
+      "vig_hasta": "12/12/2027"
+    },
+    {
+      "policy": "AU-GLB-104579-0",
+      "receipt": "994308",
+      "process": "1095765",
+      "status": "V",
+      "vig_desde": "17/11/2026",
+      "vig_hasta": "17/11/2027"
+    },
+    {
+      "policy": "AU-GLC-099656-0",
+      "receipt": "971240",
+      "process": "1063297",
+      "status": "C",
+      "vig_desde": "15/10/2026",
+      "vig_hasta": "15/10/2027"
+    },
+    {
+      "policy": "AU-GLC-090151-0",
+      "receipt": "971280",
+      "process": "1063409",
+      "status": "C",
+      "vig_desde": "20/10/2026",
+      "vig_hasta": "20/10/2027"
+    },
+    {
+      "policy": "AU-GLC-104580-0",
+      "receipt": "994309",
+      "process": "1095783",
+      "status": "V",
+      "vig_desde": "17/12/2026",
+      "vig_hasta": "17/12/2027"
+    },
+    {
+      "policy": "AU-GLC-104578-0",
+      "receipt": "994307",
+      "process": "1095767",
+      "status": "V",
+      "vig_desde": "29/11/2026",
+      "vig_hasta": "29/11/2027"
+    },
+    {
+      "policy": "AU-GLC-104582-0",
+      "receipt": "994313",
+      "process": "1095787",
+      "status": "V",
+      "vig_desde": "18/12/2026",
+      "vig_hasta": "18/12/2027"
+    },
+    {
+      "policy": "AU-GLC-104583-0",
+      "receipt": "994314",
+      "process": "1095714",
+      "status": "V",
+      "vig_desde": "3/1/2027",
+      "vig_hasta": "3/1/2028"
+    },
+    {
+      "policy": "AU-GLC-104584-0",
+      "receipt": "994315",
+      "process": "1095820",
+      "status": "V",
+      "vig_desde": "16/12/2026",
+      "vig_hasta": "16/12/2027"
+    },
+    {
+      "policy": "AU-GLC-104585-0",
+      "receipt": "994316",
+      "process": "1095803",
+      "status": "V",
+      "vig_desde": "23/12/2026",
+      "vig_hasta": "23/12/2027"
+    },
+    {
+      "policy": "AU-GLC-104581-0",
+      "receipt": "994311",
+      "process": "1095812",
+      "status": "V",
+      "vig_desde": "29/12/2026",
+      "vig_hasta": "29/12/2027"
+    },
+    {
+      "policy": "AU-GLC-104576-0",
+      "receipt": "994305",
+      "process": "1095784",
+      "status": "C",
+      "vig_desde": "30/11/2026",
+      "vig_hasta": "30/11/2027"
+    },
+    {
+      "policy": "AU-GLC-104567-0",
+      "receipt": "994285",
+      "process": "1095761",
+      "status": "C",
+      "vig_desde": "4/12/2026",
+      "vig_hasta": "4/12/2027"
+    },
+    {
+      "policy": "AU-GLC-104567-0",
+      "receipt": "994286",
+      "process": "1095802",
+      "status": "C",
+      "vig_desde": "4/12/2026",
+      "vig_hasta": "4/12/2027"
+    },
+    {
+      "policy": "AU-GLC-104594-0",
+      "receipt": "994366",
+      "process": "1095838",
+      "status": "V",
+      "vig_desde": "13/12/2026",
+      "vig_hasta": "13/12/2027"
+    },
+    {
+      "policy": "AU-GLC-104593-0",
+      "receipt": "994364",
+      "process": "1095713",
+      "status": "V",
+      "vig_desde": "13/12/2026",
+      "vig_hasta": "13/12/2027"
+    },
+    {
+      "policy": "AU-GLC-104576-0",
+      "receipt": "994333",
+      "process": "1095837",
+      "status": "C",
+      "vig_desde": "30/11/2026",
+      "vig_hasta": "30/11/2027"
+    },
+    {
+      "policy": "AU-GLC-104590-0",
+      "receipt": "994334",
+      "process": "1095831",
+      "status": "V",
+      "vig_desde": "30/11/2026",
+      "vig_hasta": "30/11/2027"
+    },
+    {
+      "policy": "AU-GLC-104591-0",
+      "receipt": "994336",
+      "process": "1095806",
+      "status": "V",
+      "vig_desde": "24/11/2026",
+      "vig_hasta": "24/11/2027"
+    },
+    {
+      "policy": "AU-GLC-104591-0",
+      "receipt": "994337",
+      "process": "1095841",
+      "status": "V",
+      "vig_desde": "25/11/2026",
+      "vig_hasta": "24/11/2027"
+    },
+    {
+      "policy": "AU-GLC-104596-0",
+      "receipt": "994368",
+      "process": "1095824",
+      "status": "V",
+      "vig_desde": "25/11/2026",
+      "vig_hasta": "25/11/2027"
+    },
+    {
+      "policy": "AU-GLC-104597-0",
+      "receipt": "994369",
+      "process": "1095842",
+      "status": "V",
+      "vig_desde": "30/12/2026",
+      "vig_hasta": "30/12/2027"
+    },
+    {
+      "policy": "AU-GLC-098906-0",
+      "receipt": "962212",
+      "process": "1063190",
+      "status": "C",
+      "vig_desde": "9/10/2026",
+      "vig_hasta": "9/10/2027"
+    },
+    {
+      "policy": "AU-GLC-099212-0",
+      "receipt": "962235",
+      "process": "1063179",
+      "status": "C",
+      "vig_desde": "8/10/2026",
+      "vig_hasta": "8/10/2027"
+    },
+    {
+      "policy": "AU-GLC-094205-0",
+      "receipt": "953798",
+      "process": "1052300",
+      "status": "C",
+      "vig_desde": "12/9/2026",
+      "vig_hasta": "12/9/2027"
+    },
+    {
+      "policy": "AU-GLC-089528-0",
+      "receipt": "953270",
+      "process": "1052460",
+      "status": "C",
+      "vig_desde": "27/9/2026",
+      "vig_hasta": "27/9/2027"
+    },
+    {
+      "policy": "AU-GLC-093913-0",
+      "receipt": "951645",
+      "process": "1052376",
+      "status": "C",
+      "vig_desde": "19/9/2026",
+      "vig_hasta": "19/9/2027"
+    },
+    {
+      "policy": "AU-GLC-096179-0",
+      "receipt": "882562",
+      "process": "979388",
+      "status": "C",
+      "vig_desde": "3/2/2026",
+      "vig_hasta": "3/2/2027"
+    },
+    {
+      "policy": "AU-GLC-073162-0",
+      "receipt": "861982",
+      "process": "960161",
+      "status": "V",
+      "vig_desde": "18/12/2025",
+      "vig_hasta": "18/12/2026"
+    },
+    {
+      "policy": "AU-GLC-077863-0",
+      "receipt": "861989",
+      "process": "960152",
+      "status": "V",
+      "vig_desde": "17/12/2025",
+      "vig_hasta": "17/12/2026"
+    },
+    {
+      "policy": "AU-GLC-090543-0",
+      "receipt": "862045",
+      "process": "960022",
+      "status": "V",
+      "vig_desde": "5/12/2025",
+      "vig_hasta": "5/12/2026"
+    },
+    {
+      "policy": "AU-GLD-095137-0",
+      "receipt": "854120",
+      "process": "952773",
+      "status": "V",
+      "vig_desde": "14/11/2025",
+      "vig_hasta": "14/11/2026"
+    },
+    {
+      "policy": "AU-GLD-095494-0",
+      "receipt": "951782",
+      "process": "1052528",
+      "status": "C",
+      "vig_desde": "12/9/2026",
+      "vig_hasta": "12/9/2027"
+    },
+    {
+      "policy": "AU-GLD-104599-0",
+      "receipt": "994372",
+      "process": "1095849",
+      "status": "V",
+      "vig_desde": "25/11/2026",
+      "vig_hasta": "25/11/2027"
+    },
+    {
+      "policy": "AU-GLD-099858-0",
+      "receipt": "973780",
+      "process": "1074989",
+      "status": "C",
+      "vig_desde": "6/11/2026",
+      "vig_hasta": "6/11/2027"
+    },
+    {
+      "policy": "AU-IL-094198-0",
+      "receipt": "972595",
+      "process": "1054632",
+      "status": "C",
+      "vig_desde": "10/9/2026",
+      "vig_hasta": "10/9/2027"
+    },
+    {
+      "policy": "AU-IL-098941-0",
+      "receipt": "972597",
+      "process": "1054640",
+      "status": "C",
+      "vig_desde": "20/9/2026",
+      "vig_hasta": "20/9/2027"
+    },
+    {
+      "policy": "AU-IL-103724-0",
+      "receipt": "972338",
+      "process": "1073433",
+      "status": "C",
+      "vig_desde": "18/9/2026",
+      "vig_hasta": "18/9/2027"
+    },
+    {
+      "policy": "AU-IL-103914-0",
+      "receipt": "973267",
+      "process": "1074360",
+      "status": "C",
+      "vig_desde": "26/9/2026",
+      "vig_hasta": "26/9/2027"
+    },
+    {
+      "policy": "AU-IL-104463-0",
+      "receipt": "993497",
+      "process": "1094944",
+      "status": "C",
+      "vig_desde": "10/10/2026",
+      "vig_hasta": "10/10/2027"
+    },
+    {
+      "policy": "AU-IL-104464-0",
+      "receipt": "993498",
+      "process": "1094945",
+      "status": "C",
+      "vig_desde": "21/10/2026",
+      "vig_hasta": "21/10/2027"
+    },
+    {
+      "policy": "AU-IL-104466-0",
+      "receipt": "993500",
+      "process": "1094947",
+      "status": "C",
+      "vig_desde": "26/10/2026",
+      "vig_hasta": "26/10/2027"
+    },
+    {
+      "policy": "AU-IL-104471-0",
+      "receipt": "993505",
+      "process": "1094952",
+      "status": "C",
+      "vig_desde": "6/10/2026",
+      "vig_hasta": "6/10/2027"
+    },
+    {
+      "policy": "AU-IL-104473-0",
+      "receipt": "993507",
+      "process": "1094954",
+      "status": "C",
+      "vig_desde": "16/10/2026",
+      "vig_hasta": "16/10/2027"
+    },
+    {
+      "policy": "AU-IL-104482-0",
+      "receipt": "993516",
+      "process": "1094963",
+      "status": "C",
+      "vig_desde": "12/10/2026",
+      "vig_hasta": "12/10/2027"
+    },
+    {
+      "policy": "AU-IL-104483-0",
+      "receipt": "993517",
+      "process": "1094964",
+      "status": "C",
+      "vig_desde": "14/10/2026",
+      "vig_hasta": "14/10/2027"
+    },
+    {
+      "policy": "AU-IL-104488-0",
+      "receipt": "993522",
+      "process": "1094969",
+      "status": "C",
+      "vig_desde": "15/10/2026",
+      "vig_hasta": "15/10/2027"
+    },
+    {
+      "policy": "AU-IL-104588-0",
+      "receipt": "994328",
+      "process": "1095832",
+      "status": "V",
+      "vig_desde": "24/11/2026",
+      "vig_hasta": "24/11/2027"
+    },
+    {
+      "policy": "AU-IL-104589-0",
+      "receipt": "994331",
+      "process": "1095834",
+      "status": "V",
+      "vig_desde": "24/11/2026",
+      "vig_hasta": "24/11/2027"
+    },
+    {
+      "policy": "AU-IL-098941-0",
+      "receipt": "994268",
+      "process": "1095785",
+      "status": "C",
+      "vig_desde": "20/9/2026",
+      "vig_hasta": "20/9/2027"
+    },
+    {
+      "policy": "AU-IL-094198-0",
+      "receipt": "994269",
+      "process": "1095786",
+      "status": "C",
+      "vig_desde": "10/9/2026",
+      "vig_hasta": "10/9/2027"
+    },
+    {
+      "policy": "AU-IL-103724-0",
+      "receipt": "994270",
+      "process": "1095788",
+      "status": "C",
+      "vig_desde": "18/9/2026",
+      "vig_hasta": "18/9/2027"
+    },
+    {
+      "policy": "AU-IL-104463-0",
+      "receipt": "994272",
+      "process": "1095790",
+      "status": "C",
+      "vig_desde": "10/10/2026",
+      "vig_hasta": "10/10/2027"
+    },
+    {
+      "policy": "AU-IL-104466-0",
+      "receipt": "994273",
+      "process": "1095791",
+      "status": "C",
+      "vig_desde": "26/10/2026",
+      "vig_hasta": "26/10/2027"
+    },
+    {
+      "policy": "AU-IL-104471-0",
+      "receipt": "994274",
+      "process": "1095792",
+      "status": "C",
+      "vig_desde": "6/10/2026",
+      "vig_hasta": "6/10/2027"
+    },
+    {
+      "policy": "AU-IL-104473-0",
+      "receipt": "994275",
+      "process": "1095793",
+      "status": "C",
+      "vig_desde": "16/10/2026",
+      "vig_hasta": "16/10/2027"
+    },
+    {
+      "policy": "AU-IL-104482-0",
+      "receipt": "994276",
+      "process": "1095794",
+      "status": "C",
+      "vig_desde": "12/10/2026",
+      "vig_hasta": "12/10/2027"
+    },
+    {
+      "policy": "AU-IL-104488-0",
+      "receipt": "994277",
+      "process": "1095795",
+      "status": "C",
+      "vig_desde": "15/10/2026",
+      "vig_hasta": "15/10/2027"
+    },
+    {
+      "policy": "AU-IL-104464-0",
+      "receipt": "994278",
+      "process": "1095796",
+      "status": "C",
+      "vig_desde": "21/10/2026",
+      "vig_hasta": "21/10/2027"
+    },
+    {
+      "policy": "AU-IL-104483-0",
+      "receipt": "994279",
+      "process": "1095798",
+      "status": "C",
+      "vig_desde": "14/10/2026",
+      "vig_hasta": "14/10/2027"
+    },
+    {
+      "policy": "AU-IL-103914-0",
+      "receipt": "994293",
+      "process": "1095811",
+      "status": "C",
+      "vig_desde": "26/9/2026",
+      "vig_hasta": "26/9/2027"
+    },
+    {
+      "policy": "AU-IL-086106-0",
+      "receipt": "994319",
+      "process": "1077371",
+      "status": "V",
+      "vig_desde": "20/11/2026",
+      "vig_hasta": "20/11/2027"
+    },
+    {
+      "policy": "AU-NI-071511-0",
+      "receipt": "854590",
+      "process": "952991",
+      "status": "V",
+      "vig_desde": "24/11/2025",
+      "vig_hasta": "24/11/2026"
+    },
+    {
+      "policy": "AU-OV-104598-0",
+      "receipt": "994370",
+      "process": "1095850",
+      "status": "V",
+      "vig_desde": "24/11/2026",
+      "vig_hasta": "24/11/2027"
+    },
+    {
+      "policy": "AU-GL-053907-0",
+      "receipt": "872801",
+      "process": "960391",
+      "status": "V",
+      "vig_desde": "7/12/2025",
+      "vig_hasta": "7/12/2026"
+    },
+    {
+      "policy": "AU-GL-047977-0",
+      "receipt": "872802",
+      "process": "960402",
+      "status": "V",
+      "vig_desde": "10/12/2025",
+      "vig_hasta": "10/12/2026"
+    },
+    {
+      "policy": "AU-GL-065470-0",
+      "receipt": "872803",
+      "process": "960468",
+      "status": "V",
+      "vig_desde": "22/12/2025",
+      "vig_hasta": "22/12/2026"
+    },
+    {
+      "policy": "AU-GL-048377-0",
+      "receipt": "863912",
+      "process": "960431",
+      "status": "V",
+      "vig_desde": "16/12/2025",
+      "vig_hasta": "16/12/2026"
+    },
+    {
+      "policy": "AU-GL-065015-0",
+      "receipt": "852946",
+      "process": "952826",
+      "status": "V",
+      "vig_desde": "9/11/2025",
+      "vig_hasta": "9/11/2026"
+    },
+    {
+      "policy": "CV-002254-0",
+      "receipt": "984059",
+      "process": "1085313",
+      "status": "V",
+      "vig_desde": "1/10/2026",
+      "vig_hasta": "1/11/2026"
+    },
+    {
+      "policy": "AP-EG1-019079-0",
+      "receipt": "994377",
+      "process": "1095861",
+      "status": "V",
+      "vig_desde": "24/11/2026",
+      "vig_hasta": "24/11/2027"
+    },
+    {
+      "policy": "AP-EG1-019080-0",
+      "receipt": "994378",
+      "process": "1095862",
+      "status": "V",
+      "vig_desde": "24/11/2026",
+      "vig_hasta": "24/11/2027"
+    },
+    {
+      "policy": "AP-EG1-019081-0",
+      "receipt": "994379",
+      "process": "1095863",
+      "status": "V",
+      "vig_desde": "25/11/2026",
+      "vig_hasta": "25/11/2027"
+    },
+    {
+      "policy": "AP-EG3-006017-0",
+      "receipt": "994242",
+      "process": "1095754",
+      "status": "C",
+      "vig_desde": "19/11/2025",
+      "vig_hasta": "19/11/2026"
+    },
+    {
+      "policy": "AP-EG3-006017-0",
+      "receipt": "861799",
+      "process": "960703",
+      "status": "C",
+      "vig_desde": "19/11/2025",
+      "vig_hasta": "19/11/2026"
+    },
+    {
+      "policy": "FC-017620-0",
+      "receipt": "994312",
+      "process": "1095781",
+      "status": "V",
+      "vig_desde": "27/10/2026",
+      "vig_hasta": "25/12/2030"
+    },
+    {
+      "policy": "FC-017619-0",
+      "receipt": "994310",
+      "process": "1095782",
+      "status": "V",
+      "vig_desde": "27/10/2026",
+      "vig_hasta": "23/6/2030"
+    },
+    {
+      "policy": "FC-017421-0",
+      "receipt": "947646",
+      "process": "1048700",
+      "status": "V",
+      "vig_desde": "17/7/2026",
+      "vig_hasta": "14/11/2026"
+    },
+    {
+      "policy": "FC-017197-0",
+      "receipt": "861018",
+      "process": "959011",
+      "status": "C",
+      "vig_desde": "30/10/2025",
+      "vig_hasta": "27/2/2026"
+    },
+    {
+      "policy": "RT-CAR-001669-0",
+      "receipt": "994323",
+      "process": "1095732",
+      "status": "V",
+      "vig_desde": "28/10/2026",
+      "vig_hasta": "25/6/2027"
+    },
+    {
+      "policy": "RT-CAR-001673-0",
+      "receipt": "994373",
+      "process": "1095746",
+      "status": "V",
+      "vig_desde": "28/10/2026",
+      "vig_hasta": "25/6/2027"
+    },
+    {
+      "policy": "RT-CAR-001670-0",
+      "receipt": "994332",
+      "process": "1095735",
+      "status": "V",
+      "vig_desde": "28/10/2026",
+      "vig_hasta": "25/6/2027"
+    },
+    {
+      "policy": "RT-CAR-001672-0",
+      "receipt": "994365",
+      "process": "1095744",
+      "status": "V",
+      "vig_desde": "28/10/2026",
+      "vig_hasta": "25/6/2027"
+    },
+    {
+      "policy": "RT-CAR-001671-0",
+      "receipt": "994363",
+      "process": "1095736",
+      "status": "V",
+      "vig_desde": "28/10/2026",
+      "vig_hasta": "25/6/2027"
+    }
+  ]
+}
