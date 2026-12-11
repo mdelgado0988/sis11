@@ -119,6 +119,10 @@ El ITBMS es una condición funcional obligatoria del mapeo:
 7. Si la tasa histórica no coincide con la tasa configurada en SIS11, se conserva la tasa e importe históricos y el registro queda marcado para revisión; no se debe recalcular silenciosamente.
 8. Un ITBMS con importe cero no debe crear una línea fiscal con valor cero, salvo que se requiera conservar explícitamente la selección histórica.
 
+### Condición de preservación del ITBMS
+
+Los datos relacionados con el ITBMS deben respetarse durante toda la migración a SIS11. Esto incluye, cuando existan, la tasa, la base imponible, el importe, el indicador de aplicación y la relación con el total de la orden. No se permite reemplazar el valor histórico únicamente porque SIS11 tenga una tasa vigente diferente. Cualquier diferencia debe quedar registrada como excepción para revisión.
+
 ## 7. Datos de entrega y factura
 
 SIS11 concentra en `RepairOrder.notes` los datos que en SIS9 pueden estar repartidos entre campos del maestro, observaciones y procesos posteriores. La migración debe conservarlos como datos separados dentro de esa estructura:
@@ -138,6 +142,10 @@ Reglas:
 - La factura debe conservarse separada de la nota libre.
 - Las referencias a notas de crédito, órdenes relacionadas y anulaciones deben permanecer en `notas`.
 - Los textos deben conservarse sin saltos de línea ni caracteres de control y con un máximo de 250 caracteres por dato de entrega.
+
+### Condición de preservación de los datos de entrega
+
+Los datos de la orden de entrega deben migrarse a SIS11 sin perder ni mezclar sus elementos. Se deben respetar `aNombreDe`, `entregarEn`, `factura` y `notas`, conservando el valor digitado originalmente. Los valores automáticos de proveedor y reclamo solo deben utilizarse cuando el dato de origen esté realmente vacío; no deben sobrescribir información histórica.
 
 ## 8. Estados y transiciones
 
@@ -171,6 +179,7 @@ No debe migrarse una orden como liquidada si sus movimientos relacionados no est
 - Las líneas con precio cotizado negativo se consideran ajustes y no artículos ordinarios. Deben conservar posición, cantidad, precio y efecto sobre el total.
 - El total de la orden debe conciliar con el detalle, el ITBMS, los ajustes y el deducible.
 - Las notas de crédito deben conservar signo, referencia de la orden original y texto explicativo.
+- Los datos de entrega (`aNombreDe`, `entregarEn`, `factura` y `notas`) y los datos del ITBMS deben preservarse como información migrada, no reconstruirse únicamente desde valores actuales de catálogos o configuraciones.
 - Los proveedores, artículos, categorías, reclamos, pólizas y coberturas deben tener equivalencias antes de cargar las órdenes.
 - Las órdenes con referencias faltantes no deben descartarse: deben cargarse a una bandeja de excepciones con el motivo.
 - La migración debe ser repetible sin duplicar órdenes ni líneas ya cargadas.
@@ -194,6 +203,7 @@ Por cada orden migrada se debe comprobar:
 - La cantidad de líneas SIS11 coincide con las líneas SIS9 más las líneas fiscales generadas y los ajustes reconstruidos.
 - El subtotal coincide con la suma de líneas no fiscales.
 - El ITBMS coincide en tasa, base e importe.
+- Los datos de entrega y factura coinciden con el origen y permanecen separados dentro de la información de la orden.
 - El total SIS11 coincide con el total histórico, con una tolerancia máxima de 0.01 por redondeo.
 - El deducible y el importe a cargo de la aseguradora coinciden.
 - El estado, las fechas, las notas, la factura y las relaciones financieras fueron migrados.

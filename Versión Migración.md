@@ -33,6 +33,9 @@ Los elementos registrados antes del 9 de diciembre quedan fuera del alcance y **
 | Producto | `vid-desemp` — DESGRAVAMEN (GLOBAL BANK) | UAT → DEV | — | 2026-12-10 |
 | Producto | `IL` — Ilocalizados | UAT → DEV | — | 2026-12-10 |
 | Comando | `cmdRecuperacionesPendientesCaja` | UAT → DEV | 946 | 2026-12-10 |
+| Comando | `cmdFilterCashierTransfer` | UAT → DEV | 860 | 2026-12-11 |
+| Vista | `SupervisorCashier` (`CashierSupervisor.jsx`) | UAT → DEV | 36 | 2026-12-11 |
+| Vista | `viewGruposEconomicos` | UAT → DEV | 41 | 2026-12-11 |
 
 ## Última ejecución
 
@@ -51,3 +54,11 @@ El **10 de diciembre de 2026** se actualizaron en DEV los siete productos regist
 ## Última migración de comandos y vistas
 
 El **10 de diciembre de 2026** se sincronizó y verificó `cmdRecuperacionesPendientesCaja` desde UAT hacia DEV. El código remoto coincidió con el archivo local mediante hash SHA-256; no se detectaron vistas modificadas en esta ejecución.
+
+## Última migración de comandos y vistas
+
+El **11 de diciembre de 2026** se sincronizaron y verificaron sin diferencias:
+
+- `cmdFilterCashierTransfer` → DEV ID `860`.
+- `SupervisorCashier`, cuyo archivo local es `CashierSupervisor.jsx` → DEV ID `36`.
+- `viewGruposEconomicos` → DEV ID `41`.

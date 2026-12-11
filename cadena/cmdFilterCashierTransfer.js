@@ -2,10 +2,10 @@
 //noreplace
 
 /**
- * @author Codex
+ * @author Michael Delgado
  * @created 2026/09/09
  * @name cmdFilterCashierTransfer
- * @version 1.0
+ * @version 1.1
  * @purpose Query cashier transfers through RepoTransfer, group them by allocation
  *          and return a FilterTransfer-compatible movement payload.
  * @context The same filter parameters accepted by FilterTransfer:
@@ -15,10 +15,27 @@
  *          incomeType, policy and payerId.
  * @notes Related transfers are loaded without the workspace restriction so
  *        reversals linked to an allocation are kept in AllocationMovements.
+ * @paged 1.1 (MSN-000004): with paged: true the chain returns { rows, total }.
+ *        It groups and filters a light list of the matching transfers (the same
+ *        rules as the default mode) and loads the full records only for the
+ *        groups of the requested page. Without paged the answer is unchanged:
+ *        the array of the requested page (the Cashier view uses it that way).
  */
 
 try {
   const input = normalizeInput(context || {});
+  if (input.paged) return loadPage(input);
+
+  const filteredGroups = loadAllGroups(input);
+  const start = input.page * input.size;
+  const data = filteredGroups.slice(start, start + input.size);
+
+  return data;
+} catch (error) {
+  throw new TypeError(`@${error && error.message ? error.message : String(error)}`);
+}
+
+function loadAllGroups(input) {
   const baseFilter = buildFilter(input);
   const transfers = filterByPaymentMethod(loadTransfers(baseFilter), input.paymentMethod);
 
@@ -28,27 +45,139 @@ try {
     ? loadTransfers(`allocationId IN (${allocationIds.join(',')}) AND status = 1 AND executed = 1`)
     : [];
 
-  const allTransfers = mergeTransfers(transfers, relatedTransfers);
+  return groupAndFilter(mergeTransfers(transfers, relatedTransfers), input);
+}
+
+function groupAndFilter(allTransfers, input) {
   const policyIds = resolvePolicyIds(input);
   const filteredTransfers = filterByPolicyAndPayer(allTransfers, input, policyIds);
-  const groups = input.groupByAllocation
-    ? groupByAllocation(filteredTransfers, filteredTransfers)
-    : filteredTransfers.map(item => ({
-        ...item,
-        AllocationMovements: []
-      }));
+  const groups = buildGroups(filteredTransfers, input);
 
-  const filteredGroups = input.cashier
+  return input.cashier
     ? groups.filter(group => getText(group && group.user)
       .toLowerCase()
       .includes(input.cashier.toLowerCase()))
     : groups;
-  const start = input.page * input.size;
-  const data = filteredGroups.slice(start, start + input.size);
+}
 
-  return data;
-} catch (error) {
-  throw new TypeError(`@${error && error.message ? error.message : String(error)}`);
+function buildGroups(records, input) {
+  return input.groupByAllocation
+    ? groupByAllocation(records, records)
+    : records.map(item => ({
+        ...item,
+        AllocationMovements: []
+      }));
+}
+
+// Paged mode: the same groups as loadAllGroups, computed on light rows that
+// carry only the columns the grouping and the requested filters read. Full
+// records are loaded for the groups of the requested page only. A payment
+// method filter needs the split payments of every transfer, so it keeps the
+// full load and only adds the total.
+function loadPage(input) {
+  const start = input.page * input.size;
+  if (input.paymentMethod) {
+    const allGroups = loadAllGroups(input);
+    return { rows: allGroups.slice(start, start + input.size), total: allGroups.length };
+  }
+
+  const fields = ['id', 'allocationId', 'status'];
+  if (input.cashier) fields.push('isExternal', 'reversalDate', 'concept', '[user]');
+  if (input.policy || input.payerId > 0) fields.push('lifePolicyId');
+  if (input.payerId > 0) fields.push('jIncomeTypeForm');
+
+  const baseFilter = buildFilter(input);
+  const transfers = loadLightTransfers(baseFilter, fields);
+  const allocationIds = uniquePositiveIds(transfers.map(item => item && item.allocationId));
+  // Transfers of the base list are left out (mergeTransfers keeps the first
+  // copy); CASE also counts a base condition that compares a NULL as not met.
+  const relatedTransfers = allocationIds.length > 0
+    ? loadLightTransfers(`allocationId IN ${idList(allocationIds)} AND status = 1 AND executed = 1`
+      + ` AND CASE WHEN (${baseFilter}) THEN 1 ELSE 0 END = 0`, fields)
+    : [];
+  const allTransfers = mergeTransfers(transfers, relatedTransfers);
+  if (input.policy || input.payerId > 0) attachInstallmentPolicies(allTransfers);
+
+  const groups = groupAndFilter(allTransfers, input);
+  const pageIds = new Set();
+  groups.slice(start, start + input.size).forEach(group => [group]
+    .concat(group.AllocationMovements || [])
+    .forEach(item => {
+      const id = positiveInteger(item && item.id);
+      if (id > 0) pageIds.add(id);
+    }));
+
+  const fullById = new Map();
+  if (pageIds.size > 0) {
+    loadTransfers(`id IN ${idList(Array.from(pageIds))}`)
+      .forEach(item => fullById.set(positiveInteger(item && item.id), item));
+  }
+
+  // Same order as the light list, so the groups, their primary movement and
+  // their children come out exactly as in the default mode.
+  const pageRecords = allTransfers
+    .filter(item => pageIds.has(positiveInteger(item && item.id)))
+    .map(item => {
+      const full = fullById.get(positiveInteger(item && item.id));
+      if (!full) throw new Error(`No fue posible consultar el movimiento ${item && item.id}.`);
+      return full;
+    });
+
+  return { rows: buildGroups(pageRecords, input), total: groups.length };
+}
+
+function loadLightTransfers(filter, fields) {
+  doCmd({
+    cmd: 'LoadEntities',
+    // Same order as RepoTransfer GET without size: newest id first.
+    data: { entity: '[Transfer]', fields: fields.join(', '), filter: `${filter} ORDER BY id DESC`, noTracking: true }
+  });
+
+  if (typeof LoadEntities === 'undefined' || !LoadEntities || LoadEntities.ok === false) {
+    throw new Error(LoadEntities && LoadEntities.msg
+      ? LoadEntities.msg
+      : 'No fue posible consultar los movimientos de caja.');
+  }
+
+  return Array.isArray(LoadEntities.outData) ? LoadEntities.outData : [];
+}
+
+function attachInstallmentPolicies(records) {
+  const allocationIds = uniquePositiveIds(records.map(item => item && item.allocationId));
+  const byAllocation = new Map();
+  if (allocationIds.length > 0) {
+    doCmd({
+      cmd: 'LoadEntities',
+      data: {
+        entity: 'AllocationInstallment',
+        fields: 'allocationId, lifePolicyId',
+        filter: `allocationId IN ${idList(allocationIds)}`,
+        noTracking: true
+      }
+    });
+
+    if (typeof LoadEntities === 'undefined' || !LoadEntities || LoadEntities.ok === false) {
+      throw new Error(LoadEntities && LoadEntities.msg
+        ? LoadEntities.msg
+        : 'No fue posible consultar las cuotas de las asignaciones.');
+    }
+    (Array.isArray(LoadEntities.outData) ? LoadEntities.outData : []).forEach(item => {
+      const allocationId = positiveInteger(item && item.allocationId);
+      if (!byAllocation.has(allocationId)) byAllocation.set(allocationId, []);
+      byAllocation.get(allocationId).push(item);
+    });
+  }
+
+  records.forEach(item => {
+    const allocationId = positiveInteger(item && item.allocationId);
+    if (allocationId > 0) item.Allocation = { InstallmentPremiums: byAllocation.get(allocationId) || [] };
+  });
+}
+
+// One JSON literal instead of thousands of IN constants: SQL Server compiles a
+// long IN list slowly (16 s for 15,000 ids, measured).
+function idList(ids) {
+  return `(SELECT CAST([value] AS int) FROM OPENJSON('[${ids.join(',')}]'))`;
 }
 
 function normalizeInput(source) {
@@ -85,7 +214,8 @@ function normalizeInput(source) {
     cashier: getText(value.cashier),
     policy: getText(value.policy),
     payerId: positiveInteger(value.payerId),
-    payerName: getText(value.payerName)
+    payerName: getText(value.payerName),
+    paged: value.paged === true
   };
 }
 

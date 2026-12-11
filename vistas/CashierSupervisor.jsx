@@ -1093,19 +1093,31 @@
   }
 
   async function loadSupervisorPolicyCodes(groups) {
-    const policyIds = (Array.isArray(groups) ? groups : []).reduce((ids, group) => {
-      getSupervisorPolicyIds(group).forEach(policyId => {
-        if (ids.indexOf(policyId) < 0) ids.push(policyId);
-      });
-      return ids;
-    }, []);
+    const codes = await fetchSupervisorPolicyCodes(groups);
+    if (codes === null) return;
 
-    if (policyIds.length === 0) return;
+    setSupervisorPolicyCodes(current => ({ ...current, ...codes }));
+  }
+
+  // Policy codes by id; null when the groups carry no policy. One JSON list
+  // instead of an IN list, so an export of thousands of rows is one fast query.
+  async function fetchSupervisorPolicyCodes(groups) {
+    const seen = new Set();
+    const policyIds = [];
+    (Array.isArray(groups) ? groups : []).forEach(group => {
+      getSupervisorPolicyIds(group).forEach(policyId => {
+        if (seen.has(policyId)) return;
+        seen.add(policyId);
+        policyIds.push(policyId);
+      });
+    });
+
+    if (policyIds.length === 0) return null;
 
     const response = await exe('LoadEntities', {
       entity: 'LifePolicy',
       fields: '[id],[code]',
-      filter: `[id] IN (${policyIds.join(',')})`,
+      filter: `[id] IN (SELECT CAST([value] AS int) FROM OPENJSON('[${policyIds.join(',')}]'))`,
       noTracking: true
     });
 
@@ -1113,14 +1125,12 @@
       throw new Error(response && response.msg ? response.msg : t('Policies could not be loaded.'));
     }
 
-    const codes = getRows(response).reduce((map, policy) => {
+    return getRows(response).reduce((map, policy) => {
       const id = Number(policy && policy.id);
       const code = getTrimmedString(policy && policy.code);
       if (Number.isFinite(id) && id > 0 && code) map[id] = code;
       return map;
     }, {});
-
-    setSupervisorPolicyCodes(current => ({ ...current, ...codes }));
   }
 
   function getSupervisorPolicyCode(policyId) {
@@ -1981,12 +1991,14 @@
         incomeType: incomeType || null,
         policy: getTrimmedString(filters && filters.policy) || null,
         payerId: Number(filters && filters.payerId) > 0 ? Number(filters.payerId) : null,
-        payerName: getTrimmedString(filters && filters.payerName) || null
+        payerName: getTrimmedString(filters && filters.payerName) || null,
+        paged: true
       })
     })
       .then(response => {
         if (!response || response.ok === false) throw new Error(response && response.msg ? response.msg : t('Movements could not be loaded.'));
-        const rows = getRows(response).filter(group => !(filters && filters.pending === true && getSupervisorMovementFirst(group).reversalDate));
+        const pagedResult = getPagedChainResult(response);
+        const rows = pagedResult.rows.filter(group => !(filters && filters.pending === true && getSupervisorMovementFirst(group).reversalDate));
         loadSupervisorPolicyCodes(rows).catch(() => {});
         const baseRows = markSupervisorMovementsUnaccounted(rows);
         const selectedGroup = params.selectedMovementId
@@ -1997,7 +2009,7 @@
           ? selectedGroup.id
           : params.selectedMovementId;
         setMovementRows(baseRows);
-        setMovementTotal(getResponseTotal(response, baseRows));
+        setMovementTotal(pagedResult.total);
         setMovementPagination({ current: Number(pagination.current) || 1, pageSize: Number(pagination.pageSize) || 15 });
         setMovementSelectedRowKeys(selectedRowKey ? [selectedRowKey] : []);
         loadedSupervisorTabsRef.current[`${workspaceId}:details`] = true;
@@ -2230,25 +2242,18 @@
 
     setQuickSearchLoading(true);
     setQuickSearchSelectedRowKey(null);
-    exe('RepoTransfer', {
-      operation: 'GET',
+    loadSupervisorTransferPage({
       filter: buildQuickSearchFilter(filters),
       include: ['SplitPayments', 'IncomeType', 'DestinationAccount', 'Allocation', 'Allocation.InstallmentPremiums'],
-      size: 0,
-      page: 0
+      pageSize,
+      currentPage,
+      errorMessage: t('Movements could not be loaded.')
     })
-      .then(response => {
-        if (!response || response.ok === false) {
-          throw new Error(response && response.msg ? response.msg : t('Movements could not be loaded.'));
-        }
-        const allRows = getRows(response).slice().sort((left, right) =>
-          Number(right && right.id || 0) - Number(left && left.id || 0)
-        );
-        const start = (currentPage - 1) * pageSize;
-        const rows = allRows.slice(start, start + pageSize);
+      .then(result => {
+        const rows = result.rows;
         loadSupervisorPolicyCodes(rows).catch(() => {});
         setQuickSearchRows(rows);
-        setQuickSearchTotal(allRows.length);
+        setQuickSearchTotal(result.total);
         setQuickSearchPagination({ current: currentPage, pageSize });
       })
       .catch(error => {
@@ -2355,6 +2360,7 @@
         throw new Error(exportResponse && exportResponse.msg ? exportResponse.msg : t('Movements could not be loaded.'));
       }
 
+      const exportPolicyCodes = await fetchSupervisorPolicyCodes(getRows(exportResponse)).catch(() => ({}));
       const exportRows = getRows(exportResponse).map(group => {
         const item = getSupervisorMovementFirst(group);
         return {
@@ -2371,7 +2377,7 @@
           [t('Currency')]: getSupervisorMovementValues(group, 'currency').join(', '),
           [t('Payment method')]: getSupervisorPaymentMethodValues(group).join(', '),
           [t('Type')]: getSupervisorMovementNames(group, 'IncomeType', 'name').join(', ') || getSupervisorMovementValues(group, 'incomeType').join(', '),
-          [t('Policy')]: getSupervisorPolicyIds(group).map(getSupervisorPolicyCode).join(', '),
+          [t('Policy')]: getSupervisorPolicyIds(group).map(policyId => exportPolicyCodes[policyId] || getSupervisorPolicyCode(policyId)).join(', '),
           [t('Cashier ID')]: group.transferWorkspaceId || item.transferWorkspaceId || '',
           [t('User')]: getSupervisorMovementValues(group, 'user').join(', '),
           [t('Allocation')]: getSupervisorAllocationIds(group).join(', ')
@@ -2453,22 +2459,18 @@
     const currentPage = Number(pagination.current) || 1;
     setTransitPremiumLoading(true);
 
-    exe('RepoTransfer', {
-      operation: 'GET',
+    loadSupervisorTransferPage({
       filter: `transferWorkspaceId = ${workspaceId} AND [status] = 1 AND [executed] = 1 AND EXISTS (SELECT 1 FROM IncomeTypeCatalog it WHERE it.code = [Transfer].incomeType AND it.internalType IN ('TRANSIT', 'DEPOPAYMENT', 'REFUND'))`,
       include: ['SplitPayments', 'IncomeType', 'DestinationAccount'],
-      size: pageSize,
-      page: Math.max(currentPage - 1, 0)
+      pageSize,
+      currentPage,
+      errorMessage: t('Transit premiums could not be loaded.')
     })
-      .then(response => {
-        if (!response || response.ok === false) {
-          throw new Error(response && response.msg ? response.msg : t('Transit premiums could not be loaded.'));
-        }
-
-        const rows = getRows(response);
+      .then(result => {
+        const rows = result.rows;
         loadSupervisorPolicyCodes(rows).catch(() => {});
         setTransitPremiumRows(rows);
-        setTransitPremiumTotal(getResponseTotal(response, rows));
+        setTransitPremiumTotal(result.total);
         setTransitPremiumPagination({ current: currentPage, pageSize: pageSize });
         loadedSupervisorTabsRef.current[`${workspaceId}:transit-premiums`] = true;
       })
@@ -2493,22 +2495,18 @@
     const currentPage = Number(pagination.current) || 1;
     setBankDepositLoading(true);
 
-    exe('RepoTransfer', {
-      operation: 'GET',
+    loadSupervisorTransferPage({
       filter: `transferWorkspaceId = ${workspaceId} AND [status] = 1 AND [executed] = 1 AND EXISTS (SELECT 1 FROM IncomeTypeCatalog it WHERE it.code = [Transfer].incomeType AND it.internalType LIKE 'DEPOSIT%')`,
       include: ['SplitPayments', 'IncomeType', 'DestinationAccount'],
-      size: pageSize,
-      page: Math.max(currentPage - 1, 0)
+      pageSize,
+      currentPage,
+      errorMessage: t('Bank deposits could not be loaded.')
     })
-      .then(response => {
-        if (!response || response.ok === false) {
-          throw new Error(response && response.msg ? response.msg : t('Bank deposits could not be loaded.'));
-        }
-
-        const rows = getRows(response);
+      .then(result => {
+        const rows = result.rows;
         loadSupervisorPolicyCodes(rows).catch(() => {});
         setBankDepositRows(rows);
-        setBankDepositTotal(getResponseTotal(response, rows));
+        setBankDepositTotal(result.total);
         setBankDepositPagination({ current: currentPage, pageSize: pageSize });
         loadedSupervisorTabsRef.current[`${workspaceId}:bank-deposits`] = true;
       })
@@ -2518,6 +2516,51 @@
         message.error(error && error.message ? error.message : String(error));
       })
       .finally(() => setBankDepositLoading(false));
+  }
+
+  // One page of transfers, newest id first, with the full count. RepoTransfer GET
+  // with size pages in no fixed order, so the ids of the page are read first.
+  async function loadSupervisorTransferPage(options) {
+    const pageSize = Number(options.pageSize) || 25;
+    const offset = Math.max((Number(options.currentPage) || 1) - 1, 0) * pageSize;
+    const responses = await Promise.all([
+      exe('LoadEntities', {
+        entity: '[Transfer]',
+        fields: 'COUNT(*) AS [total]',
+        filter: options.filter,
+        noTracking: true
+      }),
+      exe('LoadEntities', {
+        entity: '[Transfer]',
+        fields: '[id]',
+        filter: `${options.filter} ORDER BY [id] DESC OFFSET ${offset} ROWS FETCH NEXT ${pageSize} ROWS ONLY`,
+        noTracking: true
+      })
+    ]);
+    const failed = responses.find(response => !response || response.ok === false);
+    if (failed !== undefined) {
+      throw new Error(failed && failed.msg ? failed.msg : options.errorMessage);
+    }
+
+    const countRow = getRows(responses[0])[0];
+    const total = Number(countRow && countRow.total) || 0;
+    const ids = getRows(responses[1])
+      .map(item => Number(item && item.id))
+      .filter(id => Number.isInteger(id) && id > 0);
+    if (ids.length === 0) return { rows: [], total };
+
+    const response = await exe('RepoTransfer', {
+      operation: 'GET',
+      filter: `[id] IN (${ids.join(',')})`,
+      include: options.include,
+      size: 0,
+      page: 0
+    });
+    if (!response || response.ok === false) {
+      throw new Error(response && response.msg ? response.msg : options.errorMessage);
+    }
+
+    return { rows: getRows(response), total };
   }
 
   async function ensureSupervisorExcelLibrary() {
@@ -2693,13 +2736,9 @@
       const hasMinAmount = rawMinAmount !== undefined && rawMinAmount !== null && rawMinAmount !== '' && Number.isFinite(minAmount);
       const hasMaxAmount = rawMaxAmount !== undefined && rawMaxAmount !== null && rawMaxAmount !== '' && Number.isFinite(maxAmount);
       const transferId = Number(filters.transferId);
-      const exportResponse = await exe('ExeChain', {
-        chain: 'cmdFilterCashierTransfer',
-        context: JSON.stringify({
+      const exportContext = {
           workspaceId,
           groupByAllocation: true,
-          size: Math.max(Number(movementTotal) || movementRows.length, movementRows.length),
-          page: 0,
           currency: null,
           allocated: null,
           external: null,
@@ -2717,21 +2756,36 @@
           incomeType: getTrimmedString(filters.incomeType) || null,
           policy: getTrimmedString(filters.policy) || null,
           payerId: Number(filters.payerId) > 0 ? Number(filters.payerId) : null,
-          payerName: getTrimmedString(filters.payerName) || null
-        })
-      });
-      if (!exportResponse || exportResponse.ok === false) {
-        throw new Error(exportResponse && exportResponse.msg ? exportResponse.msg : t('Movements could not be loaded.'));
-      }
+          payerName: getTrimmedString(filters.payerName) || null,
+          paged: true
+      };
+      // Pages of 1,000 groups: the whole list, not only the page on screen.
+      const exportPageSize = 1000;
+      const exportGroups = [];
+      let exportTotal = 0;
+      for (let exportPage = 0; exportPage === 0 || exportPage * exportPageSize < exportTotal; exportPage++) {
+        const exportResponse = await exe('ExeChain', {
+          chain: 'cmdFilterCashierTransfer',
+          context: JSON.stringify({ ...exportContext, size: exportPageSize, page: exportPage })
+        });
+        if (!exportResponse || exportResponse.ok === false) {
+          throw new Error(exportResponse && exportResponse.msg ? exportResponse.msg : t('Movements could not be loaded.'));
+        }
 
-      const exportSourceGroups = getRows(exportResponse)
-        .filter(group => !(filters.pending === true && getSupervisorMovementFirst(group).reversalDate));
-      let exportGroups;
-      try {
-        exportGroups = await enrichSupervisorMovementsWithAccounting(exportSourceGroups);
-      } catch (error) {
-        exportGroups = markSupervisorMovementsUnaccounted(exportSourceGroups);
+        const exportPageResult = getPagedChainResult(exportResponse);
+        exportTotal = exportPageResult.total;
+        const exportSourceGroups = exportPageResult.rows
+          .filter(group => !(filters.pending === true && getSupervisorMovementFirst(group).reversalDate));
+        let exportPageGroups;
+        try {
+          exportPageGroups = await enrichSupervisorMovementsWithAccounting(exportSourceGroups);
+        } catch (error) {
+          exportPageGroups = markSupervisorMovementsUnaccounted(exportSourceGroups);
+        }
+        exportPageGroups.forEach(group => exportGroups.push(group));
+        if (exportPageResult.rows.length === 0) break;
       }
+      const exportPolicyCodes = await fetchSupervisorPolicyCodes(exportGroups).catch(() => ({}));
       const exportRows = exportGroups.map(group => {
         const item = getSupervisorMovementFirst(group);
         return {
@@ -2748,7 +2802,7 @@
           [t('Currency')]: getSupervisorMovementValues(group, 'currency').join(', '),
           [t('Payment method')]: getSupervisorPaymentMethodValues(group).join(', '),
           [t('Type')]: getSupervisorMovementNames(group, 'IncomeType', 'name').join(', ') || getSupervisorMovementValues(group, 'incomeType').join(', '),
-          [t('Policy')]: getSupervisorPolicyIds(group).map(getSupervisorPolicyCode).join(', '),
+          [t('Policy')]: getSupervisorPolicyIds(group).map(policyId => exportPolicyCodes[policyId] || getSupervisorPolicyCode(policyId)).join(', '),
           [t('Cashier ID')]: group.transferWorkspaceId || item.transferWorkspaceId || '',
           [t('User')]: getSupervisorMovementValues(group, 'user').join(', '),
           [t('Allocation')]: getSupervisorAllocationIds(group).join(', '),
@@ -3171,6 +3225,17 @@
       return [data];
     }
     return [];
+  }
+
+  // cmdFilterCashierTransfer with paged: true answers { rows, total }.
+  function getPagedChainResult(response) {
+    const data = response && response.outData;
+    if (data && !Array.isArray(data) && Array.isArray(data.rows)) {
+      return { rows: data.rows, total: Number(data.total) || 0 };
+    }
+
+    const rows = getRows(response);
+    return { rows, total: getResponseTotal(response, rows) };
   }
 
   function getResponseTotal(response, rows) {

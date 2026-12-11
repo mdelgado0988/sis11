@@ -26,7 +26,7 @@ La recuperación se almacena en `Salvage`.
 
 | Campo SIS9 | Campo SIS11 o tratamiento | Catálogo / relación |
 | --- | --- | --- |
-| **T. Solicitud – Cobro / Devolución** (`DRecuperaciones.ifuente`: `C` o `D`) | No tiene campo equivalente en `Salvage`. Debe conservarse en una tabla de control de migración. Los cobros y devoluciones se registran en los movimientos financieros de SIS11, relacionados con la recuperación cuando sea posible. | `Transfer`, `IncomeExpense` y tabla de control SIS9 → SIS11. |
+| **T. Solicitud – Cobro / Devolución** (`DRecuperaciones.ifuente`: `C` o `D`) | No tiene campo equivalente en `Salvage`. Debe quedar identificado como dato sin destino directo. Los cobros y devoluciones se registran en los movimientos financieros de SIS11, relacionados con la recuperación cuando sea posible. | `Transfer` e `IncomeExpense`. |
 | **Fecha** (`DRecuperaciones.Fecha`) | `Salvage.start`. | Conservar el día calendario del origen. |
 | **Cobertura** (`DRecuperaciones.ccobertura`) | `Salvage.coverageId`. | Buscar por `LifeCoverage.code` dentro de la póliza del `Claim` y guardar `LifeCoverage.id`. |
 | **Concepto** (`DRecuperaciones.tiporecup`) | `Salvage.type`. | Equivalencia SIS9 → `SalvageType.id`; descripción en `SalvageType.name`. |
@@ -35,26 +35,26 @@ La recuperación se almacena en `Salvage`.
 | **Monto** (`DRecuperaciones.Recuperacion`) | `Salvage.income`. | Migrar como monto bruto y conservar `Salvage.currency`. |
 | **Gastos**, si existen en SIS9 | `Salvage.expenses`. | Si no existe, usar cero. |
 | **Ingreso neto** | `Salvage.netIncome = income - expenses`. | Redondear a dos decimales. |
-| **Comentarios** (`DRecuperaciones.Comentario`) | No hay una columna de comentarios en la estructura base de `Salvage`. | Guardar en una tabla de extensión/control relacionada con `Salvage.id`, o en el campo JSON aprobado por el diseño de datos SIS11. No descartar el valor. |
+| **Comentarios** (`DRecuperaciones.Comentario`) | No hay una columna de comentarios en la estructura base de `Salvage`. | Registrar como dato sin destino directo en la bitácora o reporte de migración. No cargarlo en un campo SIS11 con otro significado. |
 
 ## Mapeo del resumen
 
 | Campo SIS9 | Campo SIS11 o tratamiento | Regla |
 | --- | --- | --- |
-| **Código** (`IDRecuperacion`) | `Salvage.id`. | Mantener una tabla de correspondencia entre el ID SIS9 y el ID SIS11 generado. |
+| **Código** (`IDRecuperacion`) | `Salvage.id`. | Registrar la correspondencia entre el ID SIS9 y el ID SIS11 en el resultado de la migración. |
 | **Fecha** (`Fecha`) | `Salvage.start`. | Mantener la fecha original. |
 | **Descripción** (`MAUTOCAJA_NET.Descripcion`) | `SalvageType.name`. | Relación por `Salvage.type = SalvageType.id`. |
 | **Monto** (`Recuperacion`) | `Salvage.income`. | Monto bruto de la recuperación. |
 | **Cobrado** (`mcaja`) | No se almacena como valor fijo en `Salvage`. | Calcular desde los movimientos de caja SIS11 asociados a la recuperación. |
 | **Cobertura** (`ccobertura`) | `Salvage.coverageId` → `LifeCoverage.id`. | Código desde `LifeCoverage.code`; descripción desde `LifeCoverage.name`. |
-| **Comentario** (`Comentario`) | Tabla de extensión/control o campo JSON aprobado. | Relacionar por `Salvage.id`. |
+| **Comentario** (`Comentario`) | No existe una columna directa en `Salvage`. | Registrar como dato sin destino directo en la bitácora o reporte de migración. |
 | **Pagador** (`quien`) | `Salvage.buyerId` → `Contact.id`. | Nombre e identificación desde `Contact`. |
-| **Cobrado por Caja** (`StatMayor`) | No tiene equivalente directo como columna. | Derivar de los movimientos financieros y guardar el valor SIS9 en la tabla de control. |
-| **Tipo** (`ifuente`) | No tiene equivalente directo en `Salvage`. | `C` y `D` deben conservarse en la tabla de control; no convertirlos en `Salvage.type`. |
-| **Estatus** (`cerror`) | No es equivalente directo de `Salvage.entityState`. | Conservar `cerror` en la tabla de control. Mapear a `entityState` sólo si existe una regla funcional aprobada. |
+| **Cobrado por Caja** (`StatMayor`) | No tiene equivalente directo como columna. | Derivar de los movimientos financieros. El valor SIS9 queda identificado como dato sin destino directo. |
+| **Tipo** (`ifuente`) | No tiene equivalente directo en `Salvage`. | No convertir `C` y `D` en `Salvage.type`; registrar la diferencia en el resultado de la migración. |
+| **Estatus** (`cerror`) | No es equivalente directo de `Salvage.entityState`. | Mapear a `entityState` sólo si existe una regla funcional aprobada; de lo contrario, reportar el valor SIS9 como pendiente. |
 | **Est. Solicitud** (`iestadosol`) | `Salvage.processId` puede relacionarse con el proceso SIS11. | No asumir que el valor SIS9 y el estado SIS11 son iguales; conservar el valor original. |
-| **No. Solicitud** (`csolicitud`) | No tiene columna directa en `Salvage`. | Relacionar con el proceso SIS11 sólo si existe correspondencia; guardar siempre el número SIS9 en la tabla de control. |
-| **Tipo de registro** (`cRec`: manual o automático) | No tiene columna directa en `Salvage`. | Conservarlo en la tabla de control. `Transaction.manual` sólo debe usarse para transacciones financieras cuando exista una correspondencia comprobada. |
+| **No. Solicitud** (`csolicitud`) | No tiene columna directa en `Salvage`. | Relacionar con el proceso SIS11 sólo si existe correspondencia; si no, reportar el número SIS9 como dato sin destino directo. |
+| **Tipo de registro** (`cRec`: manual o automático) | No tiene columna directa en `Salvage`. | No cargarlo en `Transaction.manual` salvo que exista una correspondencia comprobada; reportar el valor SIS9 si no existe destino. |
 
 ## Catálogos y relaciones
 
@@ -68,7 +68,7 @@ La recuperación se almacena en `Salvage`.
 
 ### Conceptos
 
-1. Crear una tabla de equivalencias entre `DRecuperaciones.tiporecup` y `SalvageType.id`.
+1. Preparar la equivalencia entre `DRecuperaciones.tiporecup` y `SalvageType.id` como parte de la migración.
 2. Validar que cada concepto SIS9 tenga un `SalvageType.id` válido.
 3. Usar `SalvageType.name` para conservar la descripción funcional.
 
@@ -101,36 +101,25 @@ pendiente = Salvage.netIncome - total_cobrado
 
 ## Datos SIS9 sin equivalente directo
 
-Los siguientes campos no tienen una columna nativa equivalente en `Salvage` y deben conservarse en una tabla de control de migración, por ejemplo `MigracionRecuperacionSIS9`:
+No se crearán tablas nuevas ni se modificarán las tablas existentes. Los campos SIS9 sin columna equivalente en `Salvage` deben:
 
-| Campo de control recomendado | Valor SIS9 |
-| --- | --- |
-| `salvageIdSIS11` | ID generado en SIS11 |
-| `idRecuperacionSIS9` | `IDRecuperacion` |
-| `tipoSolicitudSIS9` | `ifuente` |
-| `errorSIS9` | `cerror` |
-| `estadoSolicitudSIS9` | `iestadosol` |
-| `numeroSolicitudSIS9` | `csolicitud` |
-| `tipoRegistroSIS9` | `cRec` |
-| `cobradoCajaSIS9` | `StatMayor` / `mcaja` |
-| `comentarioSIS9` | `Comentario` |
-| `tipoPagadorSIS9` | Asegurado / Pagador / Otros |
-| `fechaMigracion` | Fecha de ejecución de la migración |
-| `estadoMigracion` | Migrado, pendiente o error |
-| `detalleError` | Motivo del error, si aplica |
+- Quedar identificados en el mapeo como datos sin destino directo.
+- Registrarse en la bitácora, archivo de salida o reporte de excepciones de la migración.
+- Relacionarse en ese reporte con el `IDRecuperacion` de SIS9 y el `Salvage.id` generado, cuando exista.
+- Mantenerse fuera de columnas SIS11 que tengan otro significado.
 
-Esta tabla permite mantener la trazabilidad sin forzar valores SIS9 en columnas SIS11 que tienen otro significado.
+Esto aplica, entre otros, a `ifuente`, `Comentario`, `StatMayor`, `cerror`, `csolicitud` y `cRec` cuando no exista una equivalencia funcional aprobada.
 
 ## Proceso recomendado
 
-1. Crear las tablas de equivalencia de siniestros, coberturas, conceptos y contactos.
+1. Preparar las equivalencias de siniestros, coberturas, conceptos y contactos como parte de la migración.
 2. Resolver cada recuperación SIS9 contra un `Claim.id` SIS11 válido.
 3. Resolver `ccobertura` contra `LifeCoverage.id`.
 4. Resolver `tiporecup` contra `SalvageType.id`.
 5. Resolver `quien` contra `Contact.id`.
 6. Insertar `Salvage` con `claimId`, `coverageId`, `type`, `buyerId`, `start`, `currency`, `income`, `expenses` y `netIncome`.
 7. Migrar los movimientos de cobro, devolución o reversa con su relación a la recuperación.
-8. Insertar los campos sin equivalente directo en `MigracionRecuperacionSIS9`.
+8. Registrar en la bitácora los campos sin equivalente directo.
 9. Marcar como error cualquier recuperación sin siniestro, cobertura, concepto o pagador resoluble.
 
 ## Validaciones
