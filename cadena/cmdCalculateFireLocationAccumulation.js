@@ -8,6 +8,7 @@
   *@Created: 2026/07/07
   *@Input: { policyId, contractId? }  MSN-000198: con contractId usa solo las filas de tblCapacidadEdificios de esa generación del contrato
   *@Note: MSN-000217: la capacidad (Limite) se lee de cfgLimiteContratoReaseguro, por IdContrato y Moneda (antes tblCapacidadEdificios)
+  *@Note: MSN-000012: la consulta del cúmulo busca primero el código como texto y lee el JSON una sola vez; mismas filas, menos tiempo
   *@Output: { ok, msg, outData }
 */
 
@@ -164,8 +165,14 @@ function loadConfiguracionCumulo(currency, contractId) {
 }
 
 function buildCumuloQuery(campo, valor, currentYear, currency, lob, objectDefinitionId) {
+  //MSN-000012: un código numérico se busca primero como texto en el objeto asegurado (filtro previo barato que no descarta
+  //ninguna coincidencia) y solo los objetos que lo contienen se leen como JSON, una sola vez (OPENJSON WITH)
+  const prefiltroValor = /^[0-9]+$/.test(String(valor ?? ""))
+    ? `
+  AND CHARINDEX(N'${valor}', io.jValues COLLATE Latin1_General_BIN2) > 0`
+    : "";
   return `
-SELECT io.lifePolicyId, pol.code, JSON_VALUE(j.value, '$.name') AS name, JSON_VALUE(j.value, '$.userData[0]') AS value,
+SELECT io.lifePolicyId, pol.code, j.fieldName AS name, j.fieldValue AS value,
        f.[start], f.[end], pol.insuredSum
 FROM insuredObject io
 INNER JOIN LifePolicy pol ON pol.id = io.lifePolicyId
@@ -186,14 +193,17 @@ CROSS APPLY OPENJSON(
         WHEN ISJSON(io.jValues) = 1 THEN io.jValues
         ELSE '[]'
     END
+) WITH (
+    fieldName nvarchar(4000) '$.name',
+    fieldValue nvarchar(4000) '$.userData[0]'
 ) j
 WHERE io.objectDefinitionId = '${escapeSqlString(objectDefinitionId)}'
   AND pol.activeDate IS NOT NULL
   AND pol.active = 1
   AND pol.currency = '${escapeSqlString(currency)}'
-  AND pol.lob = ${Number(lob)}
-  AND JSON_VALUE(j.value, '$.name') = '${escapeSqlString(campo)}'
-  AND JSON_VALUE(j.value, '$.userData[0]') = '${escapeSqlString(valor)}'
+  AND pol.lob = ${Number(lob)}${prefiltroValor}
+  AND j.fieldName = '${escapeSqlString(campo)}'
+  AND j.fieldValue = '${escapeSqlString(valor)}'
   AND f.[start] IS NOT NULL
   AND f.[end] IS NOT NULL`;
 }

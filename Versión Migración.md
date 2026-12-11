@@ -36,6 +36,9 @@ Los elementos registrados antes del 9 de diciembre quedan fuera del alcance y **
 | Comando | `cmdFilterCashierTransfer` | UAT → DEV | 860 | 2026-12-11 |
 | Vista | `SupervisorCashier` (`CashierSupervisor.jsx`) | UAT → DEV | 36 | 2026-12-11 |
 | Vista | `viewGruposEconomicos` | UAT → DEV | 41 | 2026-12-11 |
+| Comando | `cmdCalculateFireLocationAccumulation` | UAT → DEV | 811 | 2026-12-11 |
+| Comando | `cmdCalculatePremiumSuretyBond` | UAT → DEV | 772 | 2026-12-11 |
+| Comando | `cmdValidaCumulosOas` | UAT → DEV | 677 | 2026-12-11 |
 
 ## Última ejecución
 
@@ -62,3 +65,23 @@ El **11 de diciembre de 2026** se sincronizaron y verificaron sin diferencias:
 - `cmdFilterCashierTransfer` → DEV ID `860`.
 - `SupervisorCashier`, cuyo archivo local es `CashierSupervisor.jsx` → DEV ID `36`.
 - `viewGruposEconomicos` → DEV ID `41`.
+
+## Cambios documentados: comandos de informes de reaseguro
+
+Se documentan los cambios funcionales de los siguientes comandos, sin modificar su configuración ni registrar una nueva sincronización de ambiente:
+
+- `cmdInformaReaseguroPolizasVigentes`: consulta las pólizas vigentes a la fecha indicada usando `LifePolicy` y las cesiones vigentes; filtra las coberturas de reaseguro mediante las tablas dinámicas correspondientes al ramo; obtiene la prima suscrita desde la póliza vigente; incorpora datos descriptivos de ubicación y objeto asegurado; y admite paginación para consultas grandes.
+- `cmdInformaReaseguroCumulos`: reutiliza `cmdInformaReaseguroPolizasVigentes`, conserva el criterio de agrupación seleccionado y propaga paginación, total de registros y tamaño de página para el criterio de póliza.
+- `cmdInformaReaseguroPerfilCartera`: consume las pólizas vigentes y `cmdInformaReaseguroRangos`, distribuye por rangos automáticos o dinámicos, agrupa por ramo o tipo de fianza cuando corresponde, conserva rangos sin registros y calcula sumas, primas y promedios.
+
+Estos cambios corresponden al módulo de la vista `InformeReaseguro` y quedan registrados para la auditoría de futuras integraciones.
+
+## Última sincronización de comandos y vistas
+
+El **11 de diciembre de 2026** se sincronizaron desde UAT hacia DEV los tres comandos modificados en el repositorio:
+
+- `cmdCalculateFireLocationAccumulation` → DEV ID `811`: optimización de la consulta del cúmulo mediante prefiltro textual y lectura única con `OPENJSON`.
+- `cmdCalculatePremiumSuretyBond` → DEV ID `772`: conservación de valores para endosos de recargo/descuento y aplicación del deducible mínimo configurado.
+- `cmdValidaCumulosOas` → DEV ID `677`: prefiltro textual del código de edificio/barriada antes de leer el JSON.
+
+No se detectaron vistas modificadas en esta integración. La verificación posterior confirmó coincidencia de longitud y hash SHA-256 entre DEV y los archivos locales.

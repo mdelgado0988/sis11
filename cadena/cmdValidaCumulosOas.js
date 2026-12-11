@@ -4,8 +4,9 @@
  * @author Axxis Systems
  * @created 2026/01/01
  * @name cmdValidaCumulosOas
- * @version 1.2
+ * @version 1.3
  * @summary Valida el cúmulo configurado para edificio o barriada según el contexto recibido.
+ * @note MSN-000012 (1.3): filtro previo por texto del código de edificio/barriada antes de leer el JSON de los objetos; mismo resultado, menos tiempo.
  */
 
 const input = normalizeContext(context);
@@ -200,6 +201,12 @@ function loadCumuloByLocation({ lob, pais, estado, ciudad, corregimiento, codigo
   const codeColumn = tipo === "barriada" ? "id" : "buildingCode";
   const descColumn = tipo === "barriada" ? "barrio" : "descBuilding";
   const fieldName = campo;
+  //MSN-000012: un código numérico se busca primero como texto en el objeto asegurado (filtro previo barato que no descarta
+  //ninguna coincidencia); solo los objetos que lo contienen se leen como JSON
+  const prefiltroCodigo = /^[0-9]+$/.test(String(codigo ?? ""))
+    ? `
+          AND CHARINDEX(N'${codigo}', objLocation.jValues COLLATE Latin1_General_BIN2) > 0`
+    : "";
 
   const locationFilter = tipo === "barriada"
     ? `AND codeValue = '${escapeSql(codigo)}'`
@@ -215,7 +222,7 @@ function loadCumuloByLocation({ lob, pais, estado, ciudad, corregimiento, codigo
                 userData varchar(50) '$.userData[0]'
             ) AS locationField
         WHERE objLocation.lifePolicyId = pol.id
-          AND objLocation.objectDefinitionId IN (19,45,46,47)
+          AND objLocation.objectDefinitionId IN (19,45,46,47)${prefiltroCodigo}
           AND locationField.name = '${fieldName}'
           AND EXISTS (
               SELECT 1
@@ -236,7 +243,7 @@ function loadCumuloByLocation({ lob, pais, estado, ciudad, corregimiento, codigo
                 userData varchar(50) '$.userData[0]'
             ) AS locationField
         WHERE objLocation.lifePolicyId = pol.id
-          AND objLocation.objectDefinitionId IN (19,45,46,47)
+          AND objLocation.objectDefinitionId IN (19,45,46,47)${prefiltroCodigo}
           AND locationField.name = '${fieldName}'
           AND EXISTS (
               SELECT 1

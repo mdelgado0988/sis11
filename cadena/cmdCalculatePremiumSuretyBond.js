@@ -70,6 +70,20 @@ try {
     return resultCoverages;
   }
 
+  // MSN-000011 rev.2 (option A): a Recargo/Descuento endorsement (view 31:
+  // action ChangeLoading, endorsementType LOADING) only changes the loading
+  // percentage. Keep each coverage's current base premium, sum, deductible and
+  // dates; the engine applies the endorsement percentage on top
+  // (premium = base premium x (1 + total %)). Re-rating here moved migrated
+  // premiums to today's tariff (the 100.00 minimum of 312/314) and view 31
+  // blocked the endorsement.
+  const isLoadingEndorsement = endorsementAction === "changeloading"
+    && String(endorsementType || additionalData.endorsementType || "").toUpperCase() === "LOADING";
+  if (isLoadingEndorsement) {
+    setLoadingCoverageValues();
+    return resultCoverages;
+  }
+
   // Ordinary ChangeCoverage endorsements use the originally issued premium.
   // CHANGE_INSURED_SUM_SURETY is the exception: it must resolve tariff sums,
   // while its caller still prorates premiums from the issued values.
@@ -167,6 +181,10 @@ try {
         log(`Evaluando deducible}: ${tarifa.deducible}`);
         resultCoverage.dedutible = evalConfig(obj, tarifa.deducible);    
         resultCoverage.dedutible = n(resultCoverage.dedutible);   // a dos decimales
+        // MSN-000275: deducible mínimo de la fila (columna deducibleMinimo, fórmula como las demás columnas).
+        // Si el deducible calculado es menor que el mínimo, aplica el mínimo; 0 o vacío no cambia nada.
+        const deducibleMinimo = n(evalConfig(obj, tarifa.deducibleMinimo));
+        if (deducibleMinimo > 0 && resultCoverage.dedutible < deducibleMinimo) resultCoverage.dedutible = deducibleMinimo;
         oaUserData[`DEDU${cov.code}`] = resultCoverage.dedutible;
 
         log(`Evaluando etiqueta}: ${tarifa.etiqueta}`);
@@ -396,6 +414,23 @@ function setCurrentCoverageValues() {
     resultCoverage.description = cov.description || cov.name || cov.commercialName || "";
     resultCoverage.fini = formatDateAtNoon(cov.start);
     resultCoverage.ffin = formatDateAtNoon(cov.end);
+  }
+}
+
+// MSN-000011 rev.2: values for a Recargo/Descuento quote. The chain returns the
+// base premium (before loadings), so the current base premium is kept as is.
+// Dates are returned exactly as stored so the coverage periods do not move.
+function setLoadingCoverageValues() {
+  for (const cov of (poliza.Coverages || [])) {
+    const resultCoverage = resultCoverages.find(x => x.code == cov.code);
+    if (!resultCoverage) continue;
+
+    resultCoverage.limit = n(cov.limit !== undefined && cov.limit !== null ? cov.limit : cov.startLimit);
+    resultCoverage.premium = n(cov.basePremium !== undefined && cov.basePremium !== null ? cov.basePremium : cov.startBasePremium);
+    resultCoverage.dedutible = n(cov.deductible);
+    resultCoverage.description = cov.description || cov.name || cov.commercialName || "";
+    resultCoverage.fini = cov.start || null;
+    resultCoverage.ffin = cov.end || null;
   }
 }
 
