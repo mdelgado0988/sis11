@@ -39,6 +39,9 @@ Los elementos registrados antes del 9 de diciembre quedan fuera del alcance y **
 | Comando | `cmdCalculateFireLocationAccumulation` | UAT → DEV | 811 | 2026-12-11 |
 | Comando | `cmdCalculatePremiumSuretyBond` | UAT → DEV | 772 | 2026-12-11 |
 | Comando | `cmdValidaCumulosOas` | UAT → DEV | 677 | 2026-12-11 |
+| Comando | `cmdMassivePayments` | UAT → DEV | 703 | 2026-12-13 |
+| Comando | `cmdValidateMassivePaymentsPreOperation` | UAT → DEV | 839 | 2026-12-13 |
+| Vista | `GestionCargosdeRemesas` | UAT → DEV | 38 | 2026-12-13 |
 
 ## Última ejecución
 
@@ -85,3 +88,11 @@ El **11 de diciembre de 2026** se sincronizaron desde UAT hacia DEV los tres com
 - `cmdValidaCumulosOas` → DEV ID `677`: prefiltro textual del código de edificio/barriada antes de leer el JSON.
 
 No se detectaron vistas modificadas en esta integración. La verificación posterior confirmó coincidencia de longitud y hash SHA-256 entre DEV y los archivos locales.
+
+## Última sincronización de comandos y vistas — 13 de diciembre de 2026
+
+- `cmdMassivePayments` → DEV ID `703`: lectura optimizada de metadatos de remesa y consolidación de pagos por póliza antes de crear la remesa.
+- `cmdValidateMassivePaymentsPreOperation` → DEV ID `839`: validación por lotes con consultas agrupadas de pólizas y cuotas pendientes, conservando las reglas de validación existentes.
+- `GestionCargosdeRemesas` → DEV ID `38`: preparación de lotes de validación más grandes, carga optimizada de referencias de pagos y consolidación/validación de filas importadas.
+
+La verificación posterior confirmó coincidencia de longitud y hash SHA-256 entre DEV y los archivos locales.

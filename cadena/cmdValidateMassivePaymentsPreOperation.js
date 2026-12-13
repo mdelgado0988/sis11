@@ -2,9 +2,9 @@
 //noreplace
 /*
 Name: cmdValidateMassivePaymentsPreOperation
-Description: Validates every remittance row before massive payment processing starts in database-friendly batches.
+Description: Validates every remittance row before massive payment processing starts. Policies and pending installments are read once per slice of rows (two queries per slice), not once per row.
 Category: MASIVO
-Version: 1
+Version: 2 (MSN-000021, 2026-12-12: set-based reads per slice; same rules and messages as version 1)
 */
 
 const VALIDATION_BATCH_SIZE = 500;
@@ -22,12 +22,13 @@ if (!input.skipPremiumIncomeTypeValidation) validatePremiumIncomeType(fatalError
 
 const cashDeskCache = {};
 
-// Keep duplicate detection global, but isolate database-backed row validation
-// in bounded batches to avoid processing a large remittance in one block.
+// Keep duplicate detection global, but read the database once per slice of rows:
+// one query for the slice's policies and one for their pending installments.
 for (let batchStart = 0; batchStart < rows.length; batchStart += VALIDATION_BATCH_SIZE) {
     const batch = rows.slice(batchStart, batchStart + VALIDATION_BATCH_SIZE);
+    const lookup = loadSliceData(batch);
     batch.forEach(function (row, batchIndex) {
-        validateRow(row, batchStart + batchIndex + 1, errors, cashDeskCache);
+        validateRow(row, batchStart + batchIndex + 1, errors, cashDeskCache, lookup);
     });
 }
 
@@ -164,7 +165,83 @@ function formatValidationError(error, sourceRows, rowOffset) {
     };
 }
 
-function validateRow(row, rowNumber, validationErrors, cashDeskCache) {
+// Reads the slice's policies and their pending installments in two queries.
+// A failed query is a technical failure: it stops the validation instead of
+// reporting every row of the slice as a missing policy.
+function loadSliceData(sliceRows) {
+    const policyIds = [];
+    const seenIds = {};
+    sliceRows.forEach(function (row) {
+        const policyId = Number(row && row.policyId);
+        if (Number.isInteger(policyId) && policyId > 0 && !seenIds[policyId]) {
+            seenIds[policyId] = true;
+            policyIds.push(policyId);
+        }
+    });
+
+    const policiesById = {};
+    const pendingByPolicyId = {};
+    if (!policyIds.length) return { policiesById: policiesById, pendingByPolicyId: pendingByPolicyId };
+
+    doCmd({
+        cmd: 'DoQuery',
+        data: {
+            sql: 'SELECT [id], [code], [holderId], [restricted] FROM [LifePolicy] WHERE [id] IN @ids',
+            params: { ids: policyIds }
+        }
+    });
+    if (!DoQuery || DoQuery.ok !== true || !Array.isArray(DoQuery.outData)) {
+        throw '@No fue posible consultar las pólizas de la remesa: ' + (DoQuery && DoQuery.msg ? DoQuery.msg : 'sin respuesta');
+    }
+    DoQuery.outData.forEach(function (policy) {
+        policiesById[Number(policy.id)] = policy;
+    });
+
+    const foundIds = Object.keys(policiesById).map(Number);
+    if (!foundIds.length) return { policiesById: policiesById, pendingByPolicyId: pendingByPolicyId };
+
+    // Only rows with a positive balance can count; the exact two-decimal test
+    // of version 1 is applied below in validatePendingInstallments.
+    doCmd({
+        cmd: 'DoQuery',
+        data: {
+            sql: 'SELECT [lifePolicyId], [minimum], [payed] FROM [PayPlan]'
+                + ' WHERE [lifePolicyId] IN @ids AND [cancellationDate] IS NULL'
+                + ' AND ISNULL([minimum], 0) - ISNULL([payed], 0) > 0',
+            params: { ids: foundIds }
+        }
+    });
+    if (!DoQuery || DoQuery.ok !== true || !Array.isArray(DoQuery.outData)) {
+        throw '@No fue posible consultar las cuotas pendientes de la remesa: ' + (DoQuery && DoQuery.msg ? DoQuery.msg : 'sin respuesta');
+    }
+    DoQuery.outData.forEach(function (item) {
+        const policyId = Number(item.lifePolicyId);
+        if (!pendingByPolicyId[policyId]) pendingByPolicyId[policyId] = [];
+        pendingByPolicyId[policyId].push(item);
+    });
+
+    return { policiesById: policiesById, pendingByPolicyId: pendingByPolicyId };
+}
+
+// A restricted policy keeps the version 1 read: RepoLifePolicy decides whether
+// the current user may see it.
+function loadRestrictedPolicy(policyId) {
+    doCmd({
+        cmd: 'RepoLifePolicy',
+        data: {
+            operation: 'GET',
+            filter: '[id] = ' + policyId,
+            noTracking: true
+        }
+    });
+
+    const policies = RepoLifePolicy && Array.isArray(RepoLifePolicy.outData)
+        ? RepoLifePolicy.outData
+        : [];
+    return policies.length ? policies[policies.length - 1] : null;
+}
+
+function validateRow(row, rowNumber, validationErrors, cashDeskCache, lookup) {
     const prefix = 'Fila ' + rowNumber + ': ';
     const workspaceId = Number(row && row.workspaceId);
     const policyCode = normalize(row && row.policyCode);
@@ -193,19 +270,8 @@ function validateRow(row, rowNumber, validationErrors, cashDeskCache) {
 
     validateCashDesk(workspaceId, prefix, validationErrors, cashDeskCache);
 
-    doCmd({
-        cmd: 'RepoLifePolicy',
-        data: {
-            operation: 'GET',
-            filter: '[id] = ' + policyId,
-            noTracking: true
-        }
-    });
-
-    const policies = RepoLifePolicy && Array.isArray(RepoLifePolicy.outData)
-        ? RepoLifePolicy.outData
-        : [];
-    const policy = policies.length ? policies[policies.length - 1] : null;
+    let policy = lookup.policiesById[policyId] || null;
+    if (policy && (policy.restricted === true || policy.restricted === 1)) policy = loadRestrictedPolicy(policyId);
 
     if (!policy) {
         validationErrors.push(prefix + 'no se encontró la póliza indicada.');
@@ -220,7 +286,7 @@ function validateRow(row, rowNumber, validationErrors, cashDeskCache) {
         validationErrors.push(prefix + 'El contratante proporcionado no pertenece a la poliza.');
     }
 
-    validatePendingInstallments(policy.id, amount, policyCode, prefix, validationErrors);
+    validatePendingInstallments(lookup.pendingByPolicyId[Number(policy.id)] || [], amount, policyCode, prefix, validationErrors);
 }
 
 function validateCashDesk(workspaceId, prefix, validationErrors, cache) {
@@ -245,27 +311,10 @@ function validateCashDesk(workspaceId, prefix, validationErrors, cache) {
     if (!isOpen) validationErrors.push(prefix + 'la caja ' + workspaceId + ' no existe o está cerrada.');
 }
 
-function validatePendingInstallments(policyId, amount, policyCode, prefix, validationErrors) {
-    doCmd({
-        cmd: 'LoadEntities',
-        data: {
-            entity: 'PayPlan',
-            filter: 'lifePolicyId = ' + Number(policyId) + ' AND cancellationDate IS NULL',
-            noTracking: true
-        }
-    });
-
-    let installments = LoadEntities && Array.isArray(LoadEntities.outData)
-        ? LoadEntities.outData.slice()
-        : [];
-
-    installments = installments.filter(function (item) {
+function validatePendingInstallments(policyInstallments, amount, policyCode, prefix, validationErrors) {
+    const installments = policyInstallments.filter(function (item) {
         const pending = number2(Number(item.minimum || 0) - Number(item.payed || 0));
         return pending > 0;
-    });
-
-    installments.sort(function (left, right) {
-        return new Date(left.dueDate) - new Date(right.dueDate);
     });
 
     if (!installments.length) {

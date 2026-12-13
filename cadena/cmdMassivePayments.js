@@ -290,7 +290,65 @@ function resolvePayer(paymentRow, Policy) {
     };
 }
 
+function isRemittanceMetadata(value) {
+    return value && typeof value === 'object' && !Array.isArray(value)
+        && String(value.type || '').toUpperCase() === 'REMITTANCE_METADATA';
+}
+
+// MSN-000021: this runs once per line, so it first reads only the remittance's
+// first line (where the payer metadata sits) instead of the whole remittance
+// (2.7 MB for 15K lines). When the first line has no metadata, or that read
+// fails, it reads the whole remittance exactly as before.
+function loadFirstLineMetadata(batchId) {
+    doCmd({
+        cmd: 'DoQuery',
+        data: {
+            sql: `SELECT [id], [name], JSON_QUERY([jData], '$[0]') AS [firstLine] FROM [dbo].[Batch] WHERE [id] = ${batchId}`
+        }
+    });
+
+    const firstResult = typeof DoQuery !== 'undefined' ? DoQuery : null;
+    const firstBatch = firstResult && firstResult.ok === true && Array.isArray(firstResult.outData)
+        ? firstResult.outData[0]
+        : null;
+    if (!firstBatch || Number(firstBatch.id) !== batchId || typeof firstBatch.firstLine !== 'string') return null;
+
+    let firstLine = null;
+    try {
+        firstLine = JSON.parse(firstBatch.firstLine);
+    } catch (error) {
+        firstLine = null;
+    }
+    const metadata = Array.isArray(firstLine) ? firstLine.find(isRemittanceMetadata) : null;
+    return metadata ? { name: firstBatch.name, metadata: metadata } : null;
+}
+
 function hydrateBatchPayer(paymentRow, batchId) {
+    const firstLine = loadFirstLineMetadata(batchId);
+    const batch = firstLine ? { name: firstLine.name } : loadWholeBatch(batchId);
+    const metadata = firstLine ? firstLine.metadata : findBatchMetadata(batch);
+    const metadataHasPayer = metadata && (metadata.payerId !== undefined || metadata.payerName !== undefined);
+
+    if (metadataHasPayer) {
+        if (paymentRow.payerId !== undefined && String(paymentRow.payerId) !== String(metadata.payerId)) {
+            throw new Error('El pagador de la fila no coincide con el pagador de la remesa.');
+        }
+        if (paymentRow.payerName !== undefined
+            && String(paymentRow.payerName).trim() !== String(metadata.payerName || '').trim()) {
+            throw new Error('El nombre del pagador de la fila no coincide con la remesa.');
+        }
+        paymentRow.payerId = metadata.payerId;
+        paymentRow.payerName = metadata.payerName;
+        return;
+    }
+
+    const isNewPayerBatch = String(batch.name || '').indexOf('Cobro Remesa - ') === 0;
+    if (isNewPayerBatch && (paymentRow.payerId === undefined || paymentRow.payerName === undefined)) {
+        throw new Error('La remesa nueva no contiene los datos obligatorios del pagador.');
+    }
+}
+
+function loadWholeBatch(batchId) {
     doCmd({
         cmd: 'DoQuery',
         data: {
@@ -314,38 +372,21 @@ function hydrateBatchPayer(paymentRow, batchId) {
     if (!batch || Number(batch.id) !== batchId) {
         throw new Error('No fue posible cargar la remesa para validar el pagador.');
     }
+    return batch;
+}
 
+function findBatchMetadata(batch) {
     let batchRows = [];
     try {
         batchRows = typeof batch.jData === 'string' ? JSON.parse(batch.jData) : batch.jData;
     } catch (error) {
         batchRows = [];
     }
-    const metadata = Array.isArray(batchRows)
+    return Array.isArray(batchRows)
         ? batchRows.reduce((found, item) => found || (Array.isArray(item)
-            ? item.find(value => value && typeof value === 'object' && !Array.isArray(value)
-                && String(value.type || '').toUpperCase() === 'REMITTANCE_METADATA')
+            ? item.find(isRemittanceMetadata)
             : null), null)
         : null;
-    const metadataHasPayer = metadata && (metadata.payerId !== undefined || metadata.payerName !== undefined);
-
-    if (metadataHasPayer) {
-        if (paymentRow.payerId !== undefined && String(paymentRow.payerId) !== String(metadata.payerId)) {
-            throw new Error('El pagador de la fila no coincide con el pagador de la remesa.');
-        }
-        if (paymentRow.payerName !== undefined
-            && String(paymentRow.payerName).trim() !== String(metadata.payerName || '').trim()) {
-            throw new Error('El nombre del pagador de la fila no coincide con la remesa.');
-        }
-        paymentRow.payerId = metadata.payerId;
-        paymentRow.payerName = metadata.payerName;
-        return;
-    }
-
-    const isNewPayerBatch = String(batch.name || '').indexOf('Cobro Remesa - ') === 0;
-    if (isNewPayerBatch && (paymentRow.payerId === undefined || paymentRow.payerName === undefined)) {
-        throw new Error('La remesa nueva no contiene los datos obligatorios del pagador.');
-    }
 }
 
 function validatePositiveId(value, message) {

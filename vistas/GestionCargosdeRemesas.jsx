@@ -856,7 +856,18 @@
     return validationRows;
   });
 
-  const validationBatchSize = 500;
+  // MSN-000021: chain 819 v2 reads policies and installments once per slice of
+  // 500 lines (about 2 s of server time for 2,000 lines), so fewer, larger calls.
+  const validationBatchSize = 2000;
+
+  // The pre-validation chain reads only these five fields of each line.
+  const validationRowPayload = (row) => ({
+    workspaceId: row && row.workspaceId,
+    policyCode: row && row.policyCode,
+    holderId: row && row.holderId,
+    policyId: row && row.policyId,
+    monto: row && row.monto
+  });
 
   const validationDetailsFromText = (messageText) => String(messageText || '')
     .split(' | ')
@@ -933,7 +944,7 @@
       chain: PRE_OPERATION_CHAIN,
       context: JSON.stringify({
         batchId: batchId,
-        rows: rowsBatch,
+        rows: rowsBatch.map(validationRowPayload),
         rowOffset: batchIndex * validationBatchSize,
         skipDuplicateValidation: true,
         skipPremiumIncomeTypeValidation: batchIndex > 0
@@ -1239,10 +1250,11 @@
 
   const holderIdentityKey = (value) => normalizedCompositeText(value);
 
+  const uniqueValues = (values) => Array.from(new Set(values));
+
   const loadBatchClientReferences = (paymentRows) => {
-    const holderIds = paymentRows.map((item) => Number(item.holderId))
-      .filter((holderId) => isFinite(holderId) && holderId > 0)
-      .filter((holderId, index, values) => values.indexOf(holderId) === index);
+    const holderIds = uniqueValues(paymentRows.map((item) => Number(item.holderId))
+      .filter((holderId) => isFinite(holderId) && holderId > 0));
     if (!holderIds.length) return Promise.resolve([]);
 
     const sql = `SELECT
@@ -1262,55 +1274,81 @@
     });
   };
 
+  // MSN-000021: the payments of a remittance are booked in the remittance's cash
+  // desk(s), so the query starts from those desks (indexed) instead of reading the
+  // form of every payment in the database with every policy of the file listed in
+  // the SQL text; that version took over 30 s and timed out on a 15K-line remittance.
+  // The policy code and id restriction of the previous query is applied here.
   const loadBatchPaymentReferences = (batchId, paymentRows) => {
-    const policies = paymentRows.map((item) => normalizedCashDeskValue(item.policyCode)).filter(Boolean)
-      .filter((value, index, values) => values.indexOf(value) === index);
-    const policyIds = paymentRows.map((item) => Number(item.policyId)).filter((value) => Number.isInteger(value) && value > 0)
-      .filter((value, index, values) => values.indexOf(value) === index);
-    if (!policies.length || !policyIds.length) return Promise.resolve([]);
+    const policies = {};
+    const policyIds = {};
+    paymentRows.forEach((item) => {
+      const policyCode = normalizedCashDeskValue(item.policyCode).toUpperCase();
+      const policyId = Number(item.policyId);
+      if (policyCode) policies[policyCode] = true;
+      if (Number.isInteger(policyId) && policyId > 0) policyIds[policyId] = true;
+    });
+    const workspaceIds = uniqueValues(paymentRows.map((item) => Number(item.workspaceId))
+      .filter((workspaceId) => Number.isInteger(workspaceId) && workspaceId > 0));
+    if (!Object.keys(policies).length || !Object.keys(policyIds).length || !workspaceIds.length) {
+      return Promise.resolve([]);
+    }
 
-    const sqlList = (values) => values.map((value) => "N'" + escapeSqlString(value) + "'").join(',');
-    const sql = `SELECT DISTINCT
+    const sql = `WITH remittanceTransfer AS (
+      SELECT transfer.id, transfer.amount, transfer.allocationId
+      FROM Transfer transfer
+      CROSS APPLY (
+        SELECT TOP (1)
+          TRY_CAST(JSON_VALUE(formField.value, '$.userData[0]') AS INT) AS remittanceId
+        FROM OPENJSON(transfer.jIncomeTypeForm) formField
+        WHERE JSON_VALUE(formField.value, '$.name') = 'hiddenIdRemesa'
+      ) remittance
+      WHERE transfer.transferWorkspaceId IN (${workspaceIds.join(',')})
+        AND transfer.allocationId IS NOT NULL
+        AND remittance.remittanceId = ${Number(batchId)}
+    ),
+    appliedPremium AS (
+      SELECT installment.allocationId, installment.lifePolicyId,
+        SUM(ISNULL(installment.moneyInAmount, 0)) AS appliedPremiumAmount
+      FROM AllocationInstallment installment
+      WHERE installment.allocationId IN (SELECT allocationId FROM remittanceTransfer)
+      GROUP BY installment.allocationId, installment.lifePolicyId
+    ),
+    transitAmount AS (
+      SELECT supplementary.allocationId, supplementary.lifePolicyId,
+        SUM(ISNULL(supplementary.moneyInAmount, 0)) AS transitAmount
+      FROM AllocationSupplementary supplementary
+      WHERE supplementary.allocationId IN (SELECT allocationId FROM remittanceTransfer)
+      GROUP BY supplementary.allocationId, supplementary.lifePolicyId
+    )
+    SELECT DISTINCT
       transfer.id AS paymentNumber,
       transfer.amount AS transferAmount,
       policy.code AS policyCode,
       policy.id AS policyId,
       ISNULL(appliedPremium.appliedPremiumAmount, 0) AS appliedPremiumAmount,
       ISNULL(transitAmount.transitAmount, 0) AS transitAmount
-    FROM Transfer transfer
+    FROM remittanceTransfer transfer
     INNER JOIN AllocationInstallment allocationInstallment
       ON allocationInstallment.allocationId = transfer.allocationId
     INNER JOIN PayPlan payPlan ON payPlan.id = allocationInstallment.payPlanId
     INNER JOIN LifePolicy policy ON policy.id = allocationInstallment.lifePolicyId
-    LEFT JOIN [Change] policyChange ON policyChange.id = payPlan.changeId
-    LEFT JOIN Bill bill ON bill.changeId = policyChange.id
-    OUTER APPLY (
-      SELECT SUM(ISNULL(installment.moneyInAmount, 0)) AS appliedPremiumAmount
-      FROM AllocationInstallment installment
-      WHERE installment.allocationId = transfer.allocationId
-        AND installment.lifePolicyId = policy.id
-    ) appliedPremium
-    OUTER APPLY (
-      SELECT SUM(ISNULL(supplementary.moneyInAmount, 0)) AS transitAmount
-      FROM AllocationSupplementary supplementary
-      WHERE supplementary.allocationId = transfer.allocationId
-        AND supplementary.lifePolicyId = policy.id
-    ) transitAmount
-    OUTER APPLY (
-      SELECT TOP (1)
-        TRY_CAST(JSON_VALUE(formField.value, '$.userData[0]') AS INT) AS remittanceId
-      FROM OPENJSON(transfer.jIncomeTypeForm) formField
-      WHERE JSON_VALUE(formField.value, '$.name') = 'hiddenIdRemesa'
-    ) remittance
-    WHERE remittance.remittanceId = ${Number(batchId)}
-      AND policy.code IN (${sqlList(policies)})
-      AND policy.id IN (${policyIds.join(',')})`;
+    LEFT JOIN appliedPremium
+      ON appliedPremium.allocationId = transfer.allocationId
+      AND appliedPremium.lifePolicyId = policy.id
+    LEFT JOIN transitAmount
+      ON transitAmount.allocationId = transfer.allocationId
+      AND transitAmount.lifePolicyId = policy.id`;
 
-    return exe('DoQuery', { sql: sql }).then((result) => {
+    return exe('DoQuery', { sql: sql, timeout: 120 }).then((result) => {
       if (!result || result.ok === false) {
         throw new Error(result && result.msg ? result.msg : t('Payment references could not be loaded.'));
       }
-      return responseRows(result);
+      return responseRows(result).filter((reference) => {
+        const policyCode = normalizedCashDeskValue(queryValue(reference, ['policyCode', 'PolicyCode'])).toUpperCase();
+        const policyId = Number(queryValue(reference, ['policyId', 'PolicyId']));
+        return policies[policyCode] === true && policyIds[policyId] === true;
+      });
     });
   };
 
@@ -1659,10 +1697,59 @@
       payerId: payer.id,
       payerName: payer.name
     };
-    const dataRows = parsedRows.slice(1).map((row) => [cashDeskId]
-      .concat(sourceIndexes.map((sourceIndex) => row[sourceIndex]))
-      .concat([metadata]));
-    return dataRows;
+    // Consolidate before RepoBatch.ADD so validation and DoBatch read the same rows.
+    const groups = new Map();
+    const positiveId = (value, field, rowNumber) => {
+      const text = String(value === null || value === undefined ? '' : value).trim();
+      const id = Number(text);
+      if (!/^\d+$/.test(text) || !Number.isSafeInteger(id) || id <= 0) {
+        throw new Error('Fila ' + rowNumber + ': ' + field + ' debe ser un entero positivo válido.');
+      }
+      return id;
+    };
+    const paymentCents = (value, rowNumber) => {
+      let text = String(value === null || value === undefined ? '' : value).trim();
+      if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(text)) text = text.replace(/,/g, '');
+      const match = text.match(/^(\d+)(?:\.(\d{1,2})0*)?$/);
+      if (!match) {
+        throw new Error('Fila ' + rowNumber + ': Monto_Pago debe ser positivo y tener como máximo dos decimales.');
+      }
+      const cents = Number(match[1]) * 100 + Number((match[2] || '').padEnd(2, '0'));
+      if (!Number.isSafeInteger(cents) || cents <= 0) {
+        throw new Error('Fila ' + rowNumber + ': Monto_Pago está fuera del rango permitido.');
+      }
+      return cents;
+    };
+
+    parsedRows.slice(1).forEach((row, index) => {
+      const rowNumber = index + 2;
+      const values = sourceIndexes.map((sourceIndex) => row[sourceIndex]);
+      const policyCode = String(values[0] === null || values[0] === undefined ? '' : values[0]).trim();
+      if (!policyCode) throw new Error('Fila ' + rowNumber + ': Codigo_Poliza es obligatorio.');
+      const holderId = positiveId(values[1], 'ID_Cliente', rowNumber);
+      const policyId = positiveId(values[2], 'ID_Poliza', rowNumber);
+      const cents = paymentCents(values[3], rowNumber);
+      const group = groups.get(policyId);
+      if (group) {
+        if (group.policyCode.toUpperCase() !== policyCode.toUpperCase() || group.holderId !== holderId) {
+          throw new Error('Fila ' + rowNumber + ': la póliza ' + policyId
+            + ' tiene Codigo_Poliza o ID_Cliente distintos a los de la fila ' + group.rowNumber + '.');
+        }
+        if (!Number.isSafeInteger(group.cents + cents)) {
+          throw new Error('Fila ' + rowNumber + ': el Monto_Pago acumulado de la póliza ' + policyId + ' está fuera del rango permitido.');
+        }
+        group.cents += cents;
+      } else {
+        groups.set(policyId, { policyCode, holderId, policyId, cents, rowNumber });
+      }
+    });
+
+    // Decimal strings keep exact cents in JSON; the existing payment chain accepts numeric strings.
+    return Array.from(groups.values()).map((group) => [
+      cashDeskId, group.policyCode, group.holderId, group.policyId,
+      String(Math.floor(group.cents / 100)) + '.' + String(group.cents % 100).padStart(2, '0'),
+      metadata
+    ]);
   };
 
   const parseXlsxWorkbook = (arrayBuffer, xlsxLibrary) => {
@@ -1734,7 +1821,7 @@
               jData: JSON.stringify(remittanceRows),
               name: 'Cobro Remesa - ' + formatCashDeskDate(new Date()) + ' - ' + selectedUploadPayer.name,
               processingType: 0,
-              records: parsedRows.length - 1
+              records: remittanceRows.length
             }
           }));
         });
