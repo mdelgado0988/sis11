@@ -27,6 +27,7 @@ Este registro inicia el **14 de diciembre de 2026**. Las migraciones anteriores 
 | Vista | `ChangeCoverageSuretyEndorsement` | UAT → DEV | 54 | 2026-12-14 |
 | Vista | `ChangeInsuredSumEndorsement` | UAT → DEV | 57 | 2026-12-14 |
 | Vista | `LoadingEndorsementManager` | UAT → DEV | 31 | 2026-12-14 |
+| Vista | `Administración de Contratos de Reaseguro` | UAT → DEV | 77 | 2026-12-14 |
 | Tabla dinámica | `CommissionSchemeTbl` | UAT → DEV | 1350 | 2026-12-14 |
 
 ## Cambios sincronizados
@@ -41,6 +42,7 @@ Este registro inicia el **14 de diciembre de 2026**. Las migraciones anteriores 
 - `ChangeCoverageSuretyEndorsement`: actualización de la vista de extensión o reducción de vigencia por cobertura.
 - `ChangeInsuredSumEndorsement`: actualización de la vista de endoso de cambio de suma asegurada detectada entre los cambios locales.
 - `LoadingEndorsementManager`: actualización de la administración de endosos de recargos y descuentos.
+- `Administración de Contratos de Reaseguro`: actualización de la vista personalizada para administrar contratos de reaseguro.
 - `CommissionSchemeTbl`: contenido completo actualizado desde el archivo local.
 
 ## Verificación
@@ -70,3 +72,12 @@ El **14 de diciembre de 2026** se sincronizaron desde UAT hacia DEV los cambios 
 - `LoadingEndorsementManager` → DEV ID `31`.
 
 La verificación confirmó coincidencia de longitud y hash SHA-256 entre DEV y los archivos locales.
+
+## Nueva sincronización de vistas
+
+El **14 de diciembre de 2026** se sincronizaron y verificaron desde UAT hacia DEV:
+
+- `Administración de Contratos de Reaseguro` → DEV ID `77`.
+- `LoadingEndorsementManager` → DEV ID `31`.
+
+Ambas vistas coincidieron con los archivos locales mediante longitud y hash SHA-256.

@@ -19,6 +19,11 @@
     // MSN-000310 · «New» pide los datos generales de la pestaña nativa del contrato y lo crea con AddOrUpdateContract
     // (ADD), que le asocia el flujo de la tabla de flujos como la pantalla nativa. «Workflow» en las acciones de la
     // vigencia muestra y mueve su flujo (GotoStep anterior / siguiente) como el control de estado nativo.
+    // MSN-000019 (globaluat) · «Configuración de límites» en las acciones de la vigencia: las filas del contrato en
+    // cfgLimiteContratoReaseguro, de solo lectura, con Agregar / Editar / Quitar en un formulario modal (ya no hay celdas
+    // editables, tampoco en Behaviour › Parameters ni en «Límite por edificio»). Sin filas: «Agregar registro».
+    // «Edit contract» pide los mismos datos generales que «New», con los valores del contrato, y graba con
+    // AddOrUpdateContract (UPDATE) sobre el contrato completo leído justo antes.
     // Diseño estándar V2 (INSTRUCCIONES_DISENO_VISTAS_V2.md): TX_CSS de la vista de Transacciones + reglas propias rcv-*.
 
     // ---- Estándar V2 del equipo (copiado tal cual de la vista de Transacciones contables) ----
@@ -37,7 +42,7 @@
       ".tx-tabs > .ant-tabs-content-holder > .ant-tabs-content > .ant-tabs-tabpane-active { height:100%; }",
       ".tx-pane-list { height:100%; min-height:0; display:flex; flex-direction:column; }",
       ".tx-pane-list > .tx-toolbar { flex:0 0 auto; }",
-      ".tx-pane-scroll { height:100%; min-height:0; overflow:auto; }",
+      ".tx-pane-scroll { height:100%; min-height:0; overflow:scroll; }",
       ".tx-tabs > .ant-tabs-nav, .tx-tabs > .ant-tabs-bar { margin:0 0 4px; border-bottom:1px solid var(--view-line-strong); }",
       ".tx-tabs > .ant-tabs-nav .ant-tabs-nav-list { gap:2px; flex-wrap:wrap; }",
       ".tx-tabs .ant-tabs-tab { height:36px; margin:0 !important; padding:0 13px !important; background:transparent; border:0; border-bottom:2px solid transparent; color:var(--view-muted); font-size:12.5px; font-weight:500; display:inline-flex; align-items:center; }",
@@ -63,13 +68,12 @@
       ".tx-action.ant-btn[disabled], .tx-action.ant-btn[disabled]:hover, .tx-action .ant-btn[disabled] { background:#f1f5f9; border-color:#aebdcd; color:#526174; opacity:1; }",
       ".tx-section { margin:4px 0; padding:4px 8px 8px; border:1px solid #aebdcd; border-radius:8px; background:#fff; }",
       ".tx-section-title { margin:0 0 4px; padding:0; color:var(--view-brand-dark); font-size:12.5px; font-weight:700; letter-spacing:.01em; line-height:1.6; border-bottom:1px solid var(--view-line); }",
-      ".tx-shell .ant-legacy-form-item-label label { color:var(--view-muted); font-size:12px; font-weight:500; }",
       ".tx-link-bar { display:flex; flex-wrap:wrap; gap:16px; align-items:center; margin:4px 0; padding:4px 8px; border:1px solid var(--view-line-strong); border-radius:6px; background:#f8fbff; }",
       ".tx-link-bar a { cursor:pointer; color:var(--view-brand); font-weight:600; }",
       ".tx-lines-head { padding:5px 0; margin-bottom:4px; background:#bfbfbf; color:#262626; font-size:12px; border-radius:4px 4px 0 0; }",
-      ".tx-grid { flex:1 1 auto; min-width:0; min-height:0; border:1px solid #aebdcd; border-radius:8px; overflow:auto; background:#fff; scrollbar-width:none; -ms-overflow-style:none; }",
-      ".tx-grid::-webkit-scrollbar { display:none; width:0; height:0; }",
+      ".tx-grid { flex:1 1 auto; min-width:0; min-height:0; border:1px solid #aebdcd; border-radius:8px; overflow:scroll; background:#fff; scrollbar-width:auto; -ms-overflow-style:auto; }",
       ".tx-grid .ant-table-thead > tr > th { position:sticky; top:0; z-index:2; }",
+      ".tx-grid .ant-table-content, .tx-grid .ant-table-body { overflow-x:scroll !important; overflow-y:scroll !important; scrollbar-width:auto; }",
       ".tx-grid .ant-table-pagination.ant-pagination { position:sticky; bottom:0; z-index:2; margin:0; padding:8px; background:#fff; border-top:1px solid var(--view-line); }",
       /* Input standard: search filters (drawer) and transaction detail */
       ".tx-shell .ant-input, .tx-shell .ant-input-number, .tx-shell .ant-picker, .tx-shell .ant-input-affix-wrapper, .tx-shell .ant-select:not(.ant-select-customize-input) .ant-select-selector, .tx-drawer .ant-input, .tx-drawer .ant-input-number, .tx-drawer .ant-picker, .tx-drawer .ant-input-affix-wrapper, .tx-drawer .ant-select:not(.ant-select-customize-input) .ant-select-selector { border-color:#8c9db3; border-radius:4px; }",
@@ -89,19 +93,20 @@
 
     // ---- Reglas propias de esta vista ----
     var RCV_CSS = [
-      ".rcv-tag.ant-tag { margin:0; font-weight:600; }",
       ".rcv-sec { flex:1 1 0; min-height:0; display:flex; flex-direction:column; }",
       ".rcv-top { flex-grow:11; }",
+      ".rcv-top > .tx-toolbar { flex:none; flex-wrap:nowrap; overflow-x:auto; white-space:nowrap; }",
+      ".rcv-top > .tx-toolbar > * { flex-shrink:0; }",
+      ".rcv-top > .tx-toolbar > .tx-section-title { margin:0 4px; border:0; }",
       ".rcv-bottom { flex-grow:9; }",
       ".rcv-sec-title { display:flex; align-items:center; gap:8px; min-width:0; }",
       ".rcv-sec-sub { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--view-muted); font-weight:500; }",
       ".rcv-push { flex:none; margin-left:auto; }",
-      ".rcv-sec-title .ant-checkbox-wrapper { color:var(--view-ink); font-size:12.5px; font-weight:500; letter-spacing:0; }",
       ".tx-toolbar .rcv-q { width:200px; }",
       ".tx-toolbar .rcv-filter { width:150px; }",
       ".rcv-ico svg { display:block; }",
-      ".tx-grid.rcv-grid { overflow:hidden; }",
-      ".rcv-grid .ant-table-body { overflow-anchor:none; }",
+      ".tx-grid.rcv-grid { overflow:scroll; }",
+      ".rcv-grid .ant-table-body { overflow-anchor:none; overflow-x:scroll !important; overflow-y:scroll !important; }",
       ".rcv-grid .ant-table-tbody > tr.rcv-grp > td { background:#f8fafc; color:var(--view-brand-dark); border-bottom:1px solid var(--view-line-strong); cursor:pointer; }",
       ".rcv-grid .ant-table-tbody > tr.rcv-grp:hover > td { background:#eef1f5; }",
       ".rcv-grid .ant-table-tbody > tr.rcv-row { cursor:pointer; }",
@@ -116,35 +121,32 @@
       ".rcv-grp-dates { color:var(--view-muted); font-weight:500; font-variant-numeric:tabular-nums; }",
       ".rcv-num, .rcv-num input { text-align:right; font-variant-numeric:tabular-nums; }",
       ".rcv-empty { flex:1 1 auto; min-height:0; display:flex; align-items:center; justify-content:center; border:1px solid #aebdcd; border-radius:8px; background:#fff; }",
-      ".rcv-sum { flex:0 0 auto; display:flex; flex-wrap:wrap; align-items:center; gap:4px 28px; margin:0 0 4px; padding:6px 12px; border:1px solid #c7d9f2; border-radius:8px; background:#f8fbff; }",
-      ".rcv-sum-item { display:flex; flex-direction:column; min-width:0; }",
-      ".rcv-sum-item:first-child { flex:1 1 260px; }",
-      ".rcv-sum-label { color:var(--view-muted); font-size:11.5px; font-weight:500; }",
-      ".rcv-sum-value { color:var(--view-brand-dark); font-size:13px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }",
       ".tx-drawer .ant-modal-header { border-bottom:2px solid #1e4b8f; }",
       ".tx-drawer .ant-modal-title { color:#15356b; font-size:15px; font-weight:700; }",
       ".tx-drawer .tx-section { margin:0; padding:4px 8px 0; border:1px solid #aebdcd; border-radius:8px; background:#fff; }",
       ".tx-drawer .tx-section-title { margin:0 0 8px; color:#15356b; font-size:12.5px; font-weight:700; letter-spacing:.01em; line-height:1.6; border-bottom:1px solid #e2e8f0; }",
-      ".tx-drawer .ant-form-item-label > label { color:#64748b; font-size:12px; font-weight:500; }",
       ".tx-drawer .ant-form-item { margin-bottom:10px; }",
       ".tx-drawer .ant-checkbox-inner { border:1px solid #6b7c93; border-radius:3px; }",
       ".tx-drawer { --view-ink:#1e293b; --view-muted:#64748b; --view-line:#e2e8f0; --view-line-strong:#cbd5e1; --view-page:#f4f6fa; --view-brand:#1e4b8f; --view-brand-dark:#15356b; --view-good:#137a4c; --view-bad:#cf1322; }",
       ".tx-drawer .ant-drawer-header { padding:10px 16px; background:#f4f6fa; border-bottom:2px solid #1e4b8f; }",
       ".tx-drawer .ant-drawer-title { color:#15356b; font-size:15px; font-weight:700; }",
       ".tx-drawer .ant-drawer-body { padding:8px; display:flex; flex-direction:column; min-height:0; background:#f4f6fa; }",
+      ".rcv-pdrawer.ant-modal { top:16px; max-width:calc(100vw - 32px); padding-bottom:0; }",
+      ".rcv-pdrawer.ant-modal .ant-modal-content { height:calc(100vh - 32px); display:flex; flex-direction:column; }",
+      ".rcv-pdrawer.ant-modal .ant-modal-body { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; padding:8px; background:#f4f6fa; }",
+      ".rcv-pdrawer.ant-modal .ant-modal-footer { flex:0 0 auto; margin-top:0; padding:8px 16px; }",
       ".tx-drawer .ant-table { color:#183153; font-size:12px; }",
       ".tx-drawer .ant-table-thead > tr > th { padding:6px 8px; background:#bfbfbf; color:#262626; border-bottom:1px solid #cbd1d8; font-weight:700; line-height:1.25; }",
       ".tx-drawer .ant-table-tbody > tr > td { padding:6px 8px; border-bottom:1px solid #e2e8f0; }",
       ".tx-drawer .ant-table-tbody > tr.rcv-prow:hover > td { background:#b7d7ff; }",
       ".tx-drawer .ant-input-number { width:100%; }",
       ".rcv-pp { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; }",
-      ".rcv-pp > .tx-section { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; margin:0; padding:4px 8px 8px; }",
+      ".rcv-pp > .tx-section { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; margin:0; padding:8px; }",
+      ".rcv-pdrawer .rcv-pp .tx-grid { overflow:scroll; }",
       ".rcv-alerts { flex:0 0 auto; display:flex; flex-direction:column; gap:4px; margin:0 0 4px; }",
       ".rcv-alerts .ant-alert { padding:6px 12px; }",
       ".rcv-acts { display:inline-flex; align-items:center; gap:2px; }",
       ".rcv-tot { font-weight:700; font-variant-numeric:tabular-nums; }",
-      ".rcv-tot-ok { color:#137a4c; }",
-      ".rcv-tot-bad { color:#cf1322; }",
       ".rcv-grp-h .rcv-grp-add.ant-btn { height:22px; padding:0 6px; font-size:12px; }",
       ".rcv-picker { display:flex; gap:4px; }",
       ".rcv-picker > .ant-select { flex:1 1 auto; min-width:0; }",
@@ -159,7 +161,13 @@
       ".rcv-wf-pop .ant-alert { width:100%; white-space:normal; }",
       ".rcv-create .ant-radio-group { display:flex; }",
       ".rcv-create .ant-radio-button-wrapper { flex:1 1 0; text-align:center; }",
-      ".rcv-create .ant-picker { width:100%; }"
+      ".rcv-create .ant-radio-button-wrapper:not(.ant-radio-button-wrapper-checked):not(.ant-radio-button-wrapper-disabled) { border-color:#8c9db3; }",
+      ".rcv-create .ant-radio-button-wrapper:not(.ant-radio-button-wrapper-checked) + .ant-radio-button-wrapper:not(.ant-radio-button-wrapper-checked)::before { background-color:#8c9db3; }",
+      ".rcv-create .ant-picker { width:100%; }",
+      ".rcv-col { color:#64748b; font-size:11px; font-weight:400; margin-left:6px; }",
+      ".rcv-lform .ant-form-item { margin-bottom:10px; }",
+      ".rcv-lhint { color:#64748b; font-size:12px; }",
+      ".rcv-lempty { display:flex; flex-direction:column; align-items:flex-start; gap:8px; margin:0 0 8px; }"
     ].join("\n");
 
     // ---- Contratos reales (GetContracts, solo lectura) ----
@@ -197,7 +205,41 @@
     const byText = (a, b) => String(a).localeCompare(String(b));
     const periodLabel = (v) => (PERIODS[v] ? t(PERIODS[v]) : v === null || v === undefined ? '' : String(v));
     const required = () => [{ required: true, message: t('This field is required') }];
-    const pct = (v) => (v === undefined || v === null || v === '' ? '' : Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+    // Group only the integer part. Preserve the sign, decimal point and trailing digits while typing.
+    const numberText = (value) => value === undefined || value === null ? '' : String(value).trim();
+    const ungroupNumber = (value) => numberText(value).replace(/,/g, '');
+    const formatNumber = (value) => {
+      const text = numberText(value);
+      if (!/^[+-]?\d*(?:\.\d*)?$/.test(text)) return text;
+      return text.replace(/^[+-]?\d+/, (whole) => whole.replace(/\B(?=(\d{3})+(?!\d))/g, ','));
+    };
+    const formatPercentNumber = (value) => {
+      const text = numberText(value);
+      if (!text) return '';
+      const n = Number(ungroupNumber(text));
+      return Number.isFinite(n) ? formatNumber(n.toFixed(2)) : formatNumber(text);
+    };
+    function checkNumberPaste(event) {
+      const text = event.clipboardData.getData('text').trim();
+      if (text.includes(',') && !/^[+-]?\d{1,3}(,\d{3})+(\.\d*)?$/.test(text)) {
+        event.preventDefault();
+        A.message.warning(t('Use a decimal point. Example: 1,234.56.'));
+      }
+    }
+    const numberInputProps = {
+      className: 'rcv-num',
+      formatter: formatNumber,
+      parser: ungroupNumber,
+      onPaste: checkNumberPaste
+    };
+    const signedNumber = (value, display) => {
+      const n = Number(value);
+      if (!numberText(value) || !Number.isFinite(n)) return numberText(value);
+      const color = n > 0 ? '#237804' : n < 0 ? '#cf1322' : '#262626';
+      return <span className="rcv-num" style={{ color: color, fontWeight: n === 0 ? 400 : undefined }}>{display}</span>;
+    };
+    const numberCell = (v) => signedNumber(v, formatNumber(v));
+    const pct = (v) => signedNumber(v, Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
     const lineKey = (v) => (v === undefined || v === null ? '' : String(v));
     const parseJson = (s) => {
       try {
@@ -361,86 +403,6 @@
       return p.contract ? btn : <A.Tooltip title={SELECT_PERIOD()}>{btn}</A.Tooltip>;
     };
 
-    // Datos Generales del contrato del formulario de «Editar».
-    const ContractFields = (p) => (
-      <div className="tx-section">
-        <div className="tx-section-title">{t('General Contract Data')}</div>
-        <A.Row gutter={16}>
-          <A.Col span={12}>
-            <A.Form.Item label={t('Contract No.')} name="id">
-              <A.Input disabled />
-            </A.Form.Item>
-          </A.Col>
-          <A.Col span={12}>
-            <A.Form.Item label={t('Code')} name="code" rules={required()}>
-              <A.Input placeholder={t('Contract code')} />
-            </A.Form.Item>
-          </A.Col>
-          <A.Col span={12}>
-            <A.Form.Item label={t('Type')} name="type" rules={required()}>
-              <A.Select options={p.opts.type} placeholder={t('Select the type')} />
-            </A.Form.Item>
-          </A.Col>
-          <A.Col span={12}>
-            <A.Form.Item label={t('Name')} name="name" rules={required()}>
-              <A.Input placeholder={t('Contract name')} />
-            </A.Form.Item>
-          </A.Col>
-          <A.Col span={12}>
-            <A.Form.Item label={t('Period')} name="period" rules={required()}>
-              <A.Select options={p.opts.period} placeholder={t('Select the period')} />
-            </A.Form.Item>
-          </A.Col>
-          <A.Col span={12}>
-            <A.Form.Item label={t('Currency')} name="currency" rules={required()}>
-              <A.Select options={p.opts.currency} placeholder={t('Select the currency')} />
-            </A.Form.Item>
-          </A.Col>
-          <A.Col span={24}>
-            <A.Form.Item name="range" valuePropName="checked">
-              <A.Checkbox>{t('Applies range')}</A.Checkbox>
-            </A.Form.Item>
-          </A.Col>
-          <A.Col span={24}>
-            <A.Form.Item label={t('Observations')} name="obs">
-              <A.Input.TextArea rows={3} placeholder={t('Observations')} />
-            </A.Form.Item>
-          </A.Col>
-        </A.Row>
-      </div>
-    );
-
-    // Formulario de «Editar» (solo lectura si está aprobado en flujo). Sigue siendo esqueleto: no graba contratos.
-    const ContractModal = (p) => {
-      const c = p.contract;
-      const readOnly = isApproved(c);
-      const [form] = A.Form.useForm();
-      const save = () =>
-        form
-          .validateFields()
-          .then(() => {
-            A.message.info(t('Skeleton view: the changes to contract {{id}} were not saved. Editing contracts has no logic yet.', { id: c.id }));
-            p.onClose();
-          })
-          .catch(() => null);
-      const title = readOnly ? t('Contract {{id}} (read only)', { id: c.id }) : t('Edit contract {{id}}', { id: c.id });
-      const values = { id: c.id, code: c.code, type: c.type, name: c.name, period: c.period, currency: c.currency || undefined, range: !!c.range, obs: c.obs };
-      const footer = readOnly
-        ? [<A.Button key="close" className="tx-action" onClick={p.onClose}>{t('Close')}</A.Button>]
-        : [
-            <A.Button key="cancel" className="tx-action" onClick={p.onClose}>{t('Cancel')}</A.Button>,
-            <A.Button key="save" type="primary" className="tx-action" onClick={save}>{t('Save')}</A.Button>
-          ];
-      return (
-        <A.Modal open className="tx-drawer rcv-new" title={title} onCancel={p.onClose} footer={footer} width={680} maskClosable={false}>
-          {readOnly ? <A.Alert type="info" showIcon message={t('Contract approved in the workflow: the general data are read only.')} style={{ marginBottom: 8 }} /> : null}
-          <A.Form form={form} layout="vertical" disabled={readOnly} initialValues={values}>
-            <ContractFields opts={p.opts} />
-          </A.Form>
-        </A.Modal>
-      );
-    };
-
     // ---- MSN-000310 · «New»: los datos de la pestaña «Main» de la pantalla nativa del contrato ----
     // Mismos campos, obligatorios, listas y valores iniciales. Graba como la nativa: AddOrUpdateContract con
     // {operation:'ADD'}; el servidor inicia el flujo que asigna la tabla de flujos (Main.workflowTableId), lo deja
@@ -458,18 +420,113 @@
     // Fechas como día calendario, igual que las vigencias existentes: desde las 00:00:00, hasta las 23:59:59.
     const dayStart = (m) => (m ? m.format('YYYY-MM-DD') + 'T00:00:00' : undefined);
     const dayEnd = (m) => (m ? m.format('YYYY-MM-DD') + 'T23:59:59' : undefined);
-    // Protección de retención: contratos activos (catastróficos para la CAT), «código-nombre-fin» como en la nativa.
-    const protectionOptions = (contracts, cat) =>
+    // Protección de retención: contratos activos (catastróficos para la CAT), «código-nombre-fin» como en la nativa; en
+    // la edición, sin el propio contrato (excludeId de la nativa) y con el ya guardado aunque hoy no califique.
+    const protectionOptions = (contracts, cat, excludeId, current) =>
       contracts
-        .filter((c) => c.active && (!cat || c.catastrophic))
+        .filter((c) => c.id !== excludeId && (c.id === current || (c.active && (!cat || c.catastrophic))))
         .sort((a, b) => byText(a.code, b.code) || b.id - a.id)
         .map((c) => ({ value: c.id, label: c.code + '-' + c.name + (c.to ? '-' + dmy(c.to) : '') }));
+
+    // ---- MSN-000019 · «Edit contract»: el mismo formulario que «New», con los valores del contrato ----
+    // AddOrUpdateContract reemplaza la fila entera (y sus Tags): se lee el contrato completo al abrir y otra vez justo
+    // antes de grabar, se ponen encima los campos del formulario y se manda con {operation:'UPDATE'} (con 'ADD', como
+    // hace la pantalla nativa al editar, la tabla de flujos abre un proceso huérfano). Si otro cambió alguno de estos
+    // campos mientras el formulario estaba abierto, no graba. Enteros y decimales no anulables: vacío = 0, como la nativa.
+    const CONTRACT_FORM_KEYS = ['name', 'contactId', 'code', 'Tags', 'description', 'inward', 'proportional', 'facultive', 'operationalMethod',
+      'accountPeriodicty', 'distributionMode', 'perInsuredDistribution', 'subParticipantLiquidation', 'liquidationMethod',
+      'retentionProtectionContractId', 'retentionProtectionCatContractId', 'operatingAccountId', 'cashCall', 'active', 'catastrophic',
+      'catMinClaimsPerEvent', 'autoReinstatement', 'minDepositPremium', 'currency', 'effectiveDate', 'endDate', 'nextAccountDate', 'configStoreId'];
+    const CONTRACT_DATES = ['effectiveDate', 'endDate', 'nextAccountDate'];
+    const CONTRACT_NOT_NULL = ['operationalMethod', 'accountPeriodicty', 'distributionMode', 'liquidationMethod', 'cashCall', 'catMinClaimsPerEvent', 'minDepositPremium'];
+    const CONTRACT_NULLABLE = ['description', 'currency', 'operatingAccountId', 'retentionProtectionContractId', 'retentionProtectionCatContractId', 'configStoreId'];
+    // Relaciones que GetContracts puede traer: no viajan en el UPDATE (Tags va aparte, como en la nativa).
+    const CONTRACT_RELATIONS = ['Process', 'Contact', 'Form', 'ConfigStore', 'OperatingAccount', 'Cessions', 'Accounts', 'Participants', 'Liquidations', 'Changes', 'Installments'];
+    const errorText = (e) => (e && (e.message || e.msg) ? e.message || e.msg : String(e));
+    async function readContract(id) {
+      const r = await exe('GetContracts', { filter: 'id=' + Number(id), include: ['Tags'] });
+      if (!r || !r.ok) throw new Error(r && r.msg ? r.msg : t('No answer from the server.'));
+      const row = Array.isArray(r.outData) ? r.outData.filter((item) => item.id === Number(id))[0] : null;
+      if (!row) throw new Error(t('The contract could not be read.'));
+      if (!Array.isArray(row.Tags)) throw new Error(t('The complete contract tags could not be read. Saving is disabled to preserve them.'));
+      return row;
+    }
+    // YAML de comportamiento vigente del contrato: el del Config Store vinculado o el propio.
+    async function contractYaml(row) {
+      if (!row.configStoreId) return row.config || '';
+      const r = await exe('RepoConfigStore', { operation: 'GET', filter: 'id=' + Number(row.configStoreId) });
+      if (!r || !r.ok) throw new Error(r && r.msg ? r.msg : t('No answer from the server.'));
+      const store = Array.isArray(r.outData) ? r.outData[0] : null;
+      if (!store || typeof store.config !== 'string') throw new Error(t('The linked Config Store YAML could not be read.'));
+      return store.config;
+    }
+    const tagsOf = (row) => listOr(row.Tags).map((x) => x.tag);
+    const contractFormValues = (row) => {
+      const v = {};
+      CONTRACT_FORM_KEYS.forEach((k) => {
+        v[k] = row[k] === null ? undefined : row[k];
+      });
+      v.Tags = tagsOf(row);
+      // 0 = sin elegir (el servidor guarda 0 cuando «New» los deja vacíos); al grabar vacío vuelve a ser 0.
+      ['operationalMethod', 'accountPeriodicty'].forEach((k) => {
+        if (v[k] === 0) v[k] = undefined;
+      });
+      CONTRACT_DATES.forEach((k) => {
+        v[k] = row[k] ? moment(row[k]) : undefined;
+      });
+      return v;
+    };
+    // Huella de los campos del formulario: si cambió entre la apertura y el guardado, otro editó el contrato.
+    const contractPrint = (row) => JSON.stringify(CONTRACT_FORM_KEYS.map((k) => (k === 'Tags' ? tagsOf(row).slice().sort() : row[k] === undefined ? null : row[k])));
+    // Fecha: si el día no cambió se conserva el valor guardado (con su hora); si cambió, día calendario como en «New».
+    const formDate = (m, saved, toText) => (!m ? null : saved && moment(saved).format('YYYY-MM-DD') === m.format('YYYY-MM-DD') ? saved : toText(m));
+    const isEmpty = (v) => v === undefined || v === null || v === '';
+    // Campos del formulario como los graba la nativa. saved = contrato leído (edición): conserva lo que no se muestra.
+    const contractData = (v, id, saved) => ({
+      name: v.name.trim(),
+      contactId: v.contactId,
+      code: v.code.trim(),
+      Tags: (v.Tags || []).map((tag) => ({ tag: tag, contractId: id })),
+      description: v.description,
+      inward: v.inward,
+      proportional: v.proportional,
+      facultive: v.facultive,
+      operationalMethod: v.operationalMethod,
+      accountPeriodicty: v.accountPeriodicty,
+      distributionMode: v.distributionMode,
+      perInsuredDistribution: !!v.perInsuredDistribution,
+      subParticipantLiquidation: !!v.subParticipantLiquidation,
+      liquidationMethod: v.liquidationMethod,
+      retentionProtectionContractId: v.retentionProtectionContractId,
+      retentionProtectionCatContractId: v.retentionProtectionCatContractId,
+      operatingAccountId: v.operatingAccountId,
+      cashCall: v.cashCall,
+      active: !!v.active,
+      catastrophic: !!v.catastrophic,
+      catMinClaimsPerEvent: v.catastrophic ? v.catMinClaimsPerEvent : saved ? saved.catMinClaimsPerEvent : undefined,
+      autoReinstatement: v.catastrophic ? !!v.autoReinstatement : saved ? saved.autoReinstatement : undefined,
+      minDepositPremium: v.catastrophic ? v.minDepositPremium : saved ? saved.minDepositPremium : undefined,
+      currency: v.currency,
+      effectiveDate: saved ? formDate(v.effectiveDate, saved.effectiveDate, dayStart) : dayStart(v.effectiveDate),
+      endDate: saved ? formDate(v.endDate, saved.endDate, dayEnd) : dayEnd(v.endDate),
+      nextAccountDate: saved ? formDate(v.nextAccountDate, saved.nextAccountDate, dayStart) : dayStart(v.nextAccountDate),
+      configStoreId: v.configStoreId
+    });
 
     // Cuenta operativa: la búsqueda por número de cuenta del selector de cuentas nativo (RepoAccount, 10 resultados).
     const OperatingAccountSelect = (p) => {
       const box = useState(() => ({ q: '' }))[0];
       const [opts, setOpts] = useState([]);
       const [fetching, setFetching] = useState(false);
+      // MSN-000019 · En la edición la cuenta guardada se muestra con su número, no con su id.
+      const [cur, setCur] = useState(null);
+      useEffect(() => {
+        if (!p.value || (cur && cur.value === p.value) || opts.some((o) => o.value === p.value)) return;
+        exe('RepoAccount', { operation: 'GET', filter: 'id=' + Number(p.value), size: 1 }).then((r) => {
+          const a = r && r.ok && Array.isArray(r.outData) ? r.outData[0] : null;
+          setCur({ value: p.value, label: a ? a.accNo + (a.currency ? ' · ' + a.currency : '') : String(p.value) });
+        });
+      }, [p.value]);
       const search = (v) => {
         box.q = v;
         if (!v) {
@@ -491,7 +548,7 @@
           showArrow={false}
           filterOption={false}
           value={p.value === null ? undefined : p.value}
-          options={opts}
+          options={(cur && !opts.some((o) => o.value === cur.value) ? [cur] : []).concat(opts)}
           notFoundContent={fetching ? <A.Spin size="small" /> : null}
           onSearch={search}
           onChange={(v) => p.onChange && p.onChange(v)}
@@ -499,25 +556,58 @@
       );
     };
 
-    const NewContractModal = (p) => {
+    // Creation and editing share the form regardless of workflow state.
+    const ContractFormModal = (p) => {
+      const editId = p.contractId || null;
       const [form] = A.Form.useForm();
+      const box = useState(() => ({ alive: true, loaded: null }))[0];
+      const [tab, setTab] = useState('general');
       const [vals, setVals] = useState({});
       const [currencies, setCurrencies] = useState([]);
       const [stores, setStores] = useState([]);
       const [busy, setBusy] = useState(false);
+      const [loading, setLoading] = useState(!!editId);
+      const [loaded, setLoaded] = useState(!editId);
+      const [stale, setStale] = useState(false);
       const [error, setError] = useState('');
       useEffect(() => {
+        box.alive = true;
         exe('RepoCurrency', { operation: 'GET' }).then((r) => {
           const list = r && r.ok && Array.isArray(r.outData) ? r.outData.filter((c) => c.enabled) : [];
-          setCurrencies(list.map((c) => ({ value: c.code, label: c.name || c.code })));
+          if (box.alive) setCurrencies(list.map((c) => ({ value: c.code, label: c.name || c.code })));
         });
         exe('RepoConfigStore', { operation: 'GET' }).then((r) => {
           const list = r && r.ok && Array.isArray(r.outData) ? r.outData : [];
-          setStores(list.map((s) => ({ value: s.id, label: s.name })));
+          if (box.alive) setStores(list.map((s) => ({ value: s.id, label: s.name })));
         });
+        if (editId) load();
+        return () => {
+          box.alive = false;
+        };
       }, []);
+      function load() {
+        setLoading(true);
+        setError('');
+        setStale(false);
+        readContract(editId)
+          .then((row) => {
+            if (!box.alive) return;
+            const v = contractFormValues(row);
+            box.loaded = row;
+            form.resetFields();
+            form.setFieldsValue(v);
+            setVals(v);
+            setLoaded(true);
+            setLoading(false);
+          })
+          .catch((e) => {
+            if (!box.alive) return;
+            setError(errorText(e));
+            setLoading(false);
+          });
+      }
+      const locked = busy || loading || !loaded;
       const codes = uniq(p.contracts.map((c) => c.code).filter((c) => c !== '')).sort(byText).map((c) => ({ value: c }));
-      const periodicityRequired = !vals.facultive && !!vals.proportional;
       const close = () => {
         if (busy) return;
         if (!form.isFieldsTouched()) {
@@ -526,45 +616,81 @@
         }
         A.Modal.confirm({ title: t('¿Descartar los cambios sin guardar?'), okText: t('Discard'), cancelText: t('Cancel'), onOk: p.onClose });
       };
+      // Campo restringido por FieldRule: el servidor no graba nada y devuelve los campos; como la nativa, se revierten en
+      // el formulario y se ofrece el pedido de cambio (AddContractChange).
+      function askChange(r, sent) {
+        const was = r.outData && !Array.isArray(r.outData) ? r.outData : box.loaded;
+        const before = {};
+        const after = {};
+        listOr(r.unauthorized).forEach((f) => {
+          before[f] = was[f];
+          after[f] = sent[f];
+        });
+        const back = contractFormValues(Object.assign({}, box.loaded, before));
+        const revert = {};
+        listOr(r.unauthorized).forEach((f) => {
+          if (CONTRACT_FORM_KEYS.indexOf(f) >= 0) revert[f] = back[f];
+        });
+        form.setFieldsValue(revert);
+        setVals(Object.assign({}, vals, revert));
+        setError(r.msg);
+        A.Modal.confirm({
+          title: t('Restricted change'),
+          content: r.msg,
+          okText: t('Yes'),
+          cancelText: t('No'),
+          onOk: () =>
+            exe('AddContractChange', { contractId: editId, jBefore: JSON.stringify(before), JAfter: JSON.stringify(after), operation: r.changeOperation }).then((r2) => {
+              if (r2 && r2.ok) A.message.success(r2.msg);
+              else A.message.error(r2 && r2.msg ? r2.msg : t('The change request could not be created.'));
+            })
+        });
+      }
+      async function update(v) {
+        setBusy(true);
+        try {
+          const fresh = await readContract(editId);
+          if (!box.alive) return;
+          if (contractPrint(fresh) !== contractPrint(box.loaded)) {
+            setStale(true);
+            throw new Error(t('El contrato cambió desde que se abrió este formulario. No se guardó nada; use «Recargar» para traer sus valores actuales (se descartan los cambios del formulario).'));
+          }
+          const data = Object.assign({}, fresh, contractData(v, editId, fresh));
+          CONTRACT_RELATIONS.forEach((k) => {
+            delete data[k];
+          });
+          CONTRACT_NOT_NULL.forEach((k) => {
+            if (isEmpty(data[k])) data[k] = 0;
+          });
+          CONTRACT_NULLABLE.forEach((k) => {
+            if (isEmpty(data[k])) data[k] = null;
+          });
+          const r = await exe('AddOrUpdateContract', data, { operation: 'UPDATE' });
+          if (!box.alive) return;
+          if (r && r.ok) {
+            A.message.success(r.msg);
+            p.onSaved(editId, data.code);
+          } else if (r && r.changeRequest) askChange(r, data);
+          else setError(r && r.msg ? r.msg : t('No answer from the server.'));
+        } catch (e) {
+          if (box.alive) setError(errorText(e));
+        } finally {
+          if (box.alive) setBusy(false);
+        }
+      }
       const save = () => {
-        if (busy) return;
+        if (locked) return;
         setError('');
         form
           .validateFields()
           .then((v) => {
-            const data = {
-              id: 0,
-              name: v.name.trim(),
-              contactId: v.contactId,
-              code: v.code.trim(),
-              Tags: (v.Tags || []).map((tag) => ({ tag: tag, contractId: 0 })),
-              description: v.description,
-              inward: v.inward,
-              proportional: v.proportional,
-              facultive: v.facultive,
-              operationalMethod: v.operationalMethod,
-              accountPeriodicty: v.accountPeriodicty,
-              distributionMode: v.distributionMode,
-              perInsuredDistribution: !!v.perInsuredDistribution,
-              subParticipantLiquidation: !!v.subParticipantLiquidation,
-              liquidationMethod: v.liquidationMethod,
-              retentionProtectionContractId: v.retentionProtectionContractId,
-              retentionProtectionCatContractId: v.retentionProtectionCatContractId,
-              operatingAccountId: v.operatingAccountId,
-              cashCall: v.cashCall,
-              active: !!v.active,
-              catastrophic: !!v.catastrophic,
-              catMinClaimsPerEvent: v.catastrophic ? v.catMinClaimsPerEvent : undefined,
-              autoReinstatement: v.catastrophic ? !!v.autoReinstatement : undefined,
-              minDepositPremium: v.catastrophic ? v.minDepositPremium : undefined,
-              currency: v.currency,
-              effectiveDate: dayStart(v.effectiveDate),
-              endDate: dayEnd(v.endDate),
-              nextAccountDate: dayStart(v.nextAccountDate),
-              configStoreId: v.configStoreId
-            };
+            if (editId) {
+              update(v);
+              return;
+            }
+            const data = Object.assign({ id: 0 }, contractData(v, 0, null));
             Object.keys(data).forEach((k) => {
-              if (data[k] === undefined || data[k] === null || data[k] === '') delete data[k];
+              if (isEmpty(data[k])) delete data[k];
             });
             data.config = '';
             setBusy(true);
@@ -573,11 +699,14 @@
               if (r && r.ok) {
                 const row = Array.isArray(r.outData) ? r.outData[0] : r.outData;
                 A.message.success(r.msg);
-                p.onCreated(row && row.id ? row.id : null, row && row.code ? String(row.code) : data.code);
+                p.onSaved(row && row.id ? row.id : null, row && row.code ? String(row.code) : data.code);
               } else setError(r && r.msg ? r.msg : t('No answer from the server.'));
             });
           })
-          .catch(() => null);
+          .catch((e) => {
+            if (e && e.errorFields && e.errorFields.length) setTab('general');
+            else setError(errorText(e));
+          });
       };
       const radio = (yes, no) => (
         <A.Radio.Group buttonStyle="solid">
@@ -585,139 +714,187 @@
           <A.Radio.Button value={false}>{t(no)}</A.Radio.Button>
         </A.Radio.Group>
       );
+      const title = editId ? t('Edit contract {{id}}', { id: editId }) : t('New contract');
+      const footer = [
+        <A.Button key="cancel" className="tx-action" disabled={busy} onClick={close}>{t('Cancel')}</A.Button>,
+        <A.Button key="save" type="primary" className="tx-action" icon={<Ico n="save" />} loading={busy} disabled={loading || !loaded || stale} onClick={save}>{t('Save')}</A.Button>
+      ];
+      const general = (
+        <React.Fragment>
+          <A.Row gutter={16}>
+            <A.Col xs={24} lg={8}>
+              <A.Form.Item label={t('Contract Name')} name="name" rules={requiredText()}>
+                <A.Input />
+              </A.Form.Item>
+              <A.Form.Item label={vals.inward ? t('Cedant') : t('Lead Reinsurer')} name="contactId" rules={required()}>
+                <ContactPicker roles={[]} allowNew disabled={locked} />
+              </A.Form.Item>
+              <A.Form.Item label={t('Code')} name="code" rules={requiredText()}>
+                <A.AutoComplete options={codes} filterOption={(input, o) => norm(o.value).indexOf(norm(input)) >= 0} />
+              </A.Form.Item>
+              <A.Form.Item label={t('Tags')} name="Tags">
+                <A.Select mode="tags" allowClear tokenSeparators={[',']} placeholder={t('Optional categorization tags')} />
+              </A.Form.Item>
+              <A.Form.Item label={t('Description')} name="description">
+                <A.Input.TextArea rows={4} placeholder={t('Free text contact description')} />
+              </A.Form.Item>
+            </A.Col>
+            <A.Col xs={24} lg={8}>
+              <A.Form.Item label={t('Direction')} name="inward" rules={required()}>
+                {radio('Inward', 'Outward')}
+              </A.Form.Item>
+              <A.Form.Item label={t('Type')} name="proportional" rules={required()}>
+                {radio('Proportional', 'Non-Proportional')}
+              </A.Form.Item>
+              <A.Form.Item label={t('Faculty')} name="facultive" rules={required()}>
+                {radio('Facultive', 'Automatic')}
+              </A.Form.Item>
+              <A.Form.Item label={t('Distribution Mode')} name="distributionMode" rules={required()}>
+                <A.Select options={translated(DISTRIBUTION_MODES)} />
+              </A.Form.Item>
+              <A.Row gutter={8}>
+                <A.Col span={12}>
+                  <A.Form.Item label={t('Active')} name="active" valuePropName="checked">
+                    <A.Switch />
+                  </A.Form.Item>
+                </A.Col>
+                <A.Col span={12}>
+                  <A.Form.Item label={t('Catastrophic')} name="catastrophic" valuePropName="checked">
+                    <A.Switch />
+                  </A.Form.Item>
+                </A.Col>
+              </A.Row>
+            </A.Col>
+            <A.Col xs={24} lg={8}>
+              <A.Form.Item label={t('System ID')}>
+                <A.Input disabled value={editId ? String(editId) : undefined} placeholder={t('Assigned when saved')} />
+              </A.Form.Item>
+              <A.Form.Item label={t('Currency')} name="currency">
+                <A.Select allowClear showSearch optionFilterProp="label" placeholder={t('Currency')} options={currencies} />
+              </A.Form.Item>
+              <A.Form.Item label={t('Effective')} name="effectiveDate">
+                <A.DatePicker format="DD/MM/YYYY" />
+              </A.Form.Item>
+              <A.Form.Item label={t('End')} name="endDate">
+                <A.DatePicker format="DD/MM/YYYY" />
+              </A.Form.Item>
+              <A.Form.Item label={t('Account Periodicity')} name="accountPeriodicty" rules={required()}>
+                <A.Select allowClear options={translated(ACCOUNT_PERIODICITIES)} />
+              </A.Form.Item>
+              <A.Form.Item label={t('Next Account Date')} name="nextAccountDate">
+                <A.DatePicker format="DD/MM/YYYY" />
+              </A.Form.Item>
+            </A.Col>
+          </A.Row>
+          {vals.catastrophic ? (
+            <A.Row gutter={16}>
+              <A.Col xs={24} lg={8}>
+                <A.Form.Item label={t('Min Claims Per Event')} name="catMinClaimsPerEvent" rules={required()}>
+                  <A.InputNumber {...numberInputProps} min={0} />
+                </A.Form.Item>
+              </A.Col>
+              <A.Col xs={24} lg={8}>
+                <A.Form.Item label={t('Reinstatement')} name="autoReinstatement" valuePropName="checked">
+                  <A.Switch />
+                </A.Form.Item>
+              </A.Col>
+              <A.Col xs={24} lg={8}>
+                <A.Form.Item label={t('Min Deposit Premium')} name="minDepositPremium" rules={required()}>
+                  <A.InputNumber {...numberInputProps} min={0} />
+                </A.Form.Item>
+              </A.Col>
+            </A.Row>
+          ) : null}
+        </React.Fragment>
+      );
+      const advanced = (
+        <A.Row gutter={16}>
+          <A.Col xs={24} md={12} lg={8}>
+            <A.Form.Item label={t('Operational Method')} name="operationalMethod">
+              <A.Select allowClear options={translated(OPERATIONAL_METHODS)} />
+            </A.Form.Item>
+          </A.Col>
+          <A.Col xs={24} md={12} lg={8}>
+            <A.Form.Item label={t('Liquidation Method')} name="liquidationMethod">
+              <A.Select options={translated(LIQUIDATION_METHODS)} />
+            </A.Form.Item>
+          </A.Col>
+          <A.Col xs={24} md={12} lg={8}>
+            <A.Form.Item label={t('Configuration')} name="configStoreId">
+              <A.Select allowClear showSearch optionFilterProp="label" options={stores} />
+            </A.Form.Item>
+          </A.Col>
+          <A.Col xs={24} md={12} lg={8}>
+            <A.Form.Item label={t('Retention Protection (XOL)')} name="retentionProtectionContractId">
+              <A.Select allowClear showSearch optionFilterProp="label" placeholder={t('Please select contract')} options={protectionOptions(p.contracts, false, editId, vals.retentionProtectionContractId)} />
+            </A.Form.Item>
+          </A.Col>
+          <A.Col xs={24} md={12} lg={8}>
+            <A.Form.Item label={t('Retention Protection (CAT)')} name="retentionProtectionCatContractId">
+              <A.Select allowClear showSearch optionFilterProp="label" placeholder={t('Please select contract')} options={protectionOptions(p.contracts, true, editId, vals.retentionProtectionCatContractId)} />
+            </A.Form.Item>
+          </A.Col>
+          <A.Col xs={24} md={12} lg={8}>
+            <A.Form.Item label={t('Operating Account')} name="operatingAccountId">
+              <OperatingAccountSelect />
+            </A.Form.Item>
+          </A.Col>
+          <A.Col xs={24} md={12} lg={8}>
+            <A.Form.Item label={t('Cash Call')} name="cashCall">
+              <A.InputNumber {...numberInputProps} min={0} />
+            </A.Form.Item>
+          </A.Col>
+          <A.Col xs={24} md={12} lg={8}>
+            <A.Form.Item label={t('Per Insured Distribution')} name="perInsuredDistribution" valuePropName="checked">
+              <A.Switch />
+            </A.Form.Item>
+          </A.Col>
+          <A.Col xs={24} md={24} lg={8}>
+            <A.Form.Item label={t('Liquidate by Sub-Participants')} name="subParticipantLiquidation" valuePropName="checked">
+              <A.Switch />
+            </A.Form.Item>
+          </A.Col>
+        </A.Row>
+      );
       return (
         <A.Modal
           open
           className="tx-drawer rcv-new rcv-create"
-          title={t('New contract')}
+          title={title}
           width={Math.min(1100, window.innerWidth - 32)}
           maskClosable={false}
           closable={!busy}
           keyboard={!busy}
           onCancel={close}
-          footer={[
-            <A.Button key="cancel" className="tx-action" disabled={busy} onClick={close}>{t('Cancel')}</A.Button>,
-            <A.Button key="save" type="primary" className="tx-action" icon={<Ico n="save" />} loading={busy} onClick={save}>{t('Save')}</A.Button>
-          ]}
+          footer={footer}
         >
-          <A.Alert type="info" showIcon message={t('Al guardar, el sistema crea el contrato y le asocia su flujo de trabajo; el contrato queda inactivo hasta que el flujo lo apruebe.')} style={{ marginBottom: 8 }} />
-          {error ? <A.Alert type="error" showIcon message={t('The contract was not created.')} description={error} style={{ marginBottom: 8 }} /> : null}
-          <A.Form form={form} layout="vertical" disabled={busy} initialValues={{ distributionMode: 0, liquidationMethod: 0 }} onValuesChange={(changed, all) => setVals(all)}>
-            <div className="tx-section">
-              <div className="tx-section-title">{t('General Contract Data')}</div>
-              <A.Row gutter={16}>
-                <A.Col span={8}>
-                  <A.Form.Item label={t('Contract Name')} name="name" rules={requiredText()}>
-                    <A.Input />
-                  </A.Form.Item>
-                  <A.Form.Item label={vals.inward ? t('Cedant') : t('Lead Reinsurer')} name="contactId" rules={required()}>
-                    <ContactPicker roles={[]} allowNew disabled={busy} />
-                  </A.Form.Item>
-                  <A.Form.Item label={t('Code')} name="code" rules={requiredText()}>
-                    <A.AutoComplete options={codes} filterOption={(input, o) => norm(o.value).indexOf(norm(input)) >= 0} />
-                  </A.Form.Item>
-                  <A.Form.Item label={t('Tags')} name="Tags">
-                    <A.Select mode="tags" tokenSeparators={[',']} placeholder={t('Optional categorization tags')} />
-                  </A.Form.Item>
-                  <A.Form.Item label={t('Description')} name="description">
-                    <A.Input.TextArea rows={4} placeholder={t('Free text contact description')} />
-                  </A.Form.Item>
-                </A.Col>
-                <A.Col span={8}>
-                  <A.Form.Item label={t('Direction')} name="inward" rules={required()}>
-                    {radio('Inward', 'Outward')}
-                  </A.Form.Item>
-                  <A.Form.Item label={t('Type')} name="proportional" rules={required()}>
-                    {radio('Proportional', 'Non-Proportional')}
-                  </A.Form.Item>
-                  <A.Form.Item label={t('Faculty')} name="facultive" rules={required()}>
-                    {radio('Facultive', 'Automatic')}
-                  </A.Form.Item>
-                  <A.Form.Item label={t('Operational Method')} name="operationalMethod">
-                    <A.Select allowClear options={translated(OPERATIONAL_METHODS)} />
-                  </A.Form.Item>
-                  <A.Form.Item label={t('Account Periodicity')} name="accountPeriodicty" rules={periodicityRequired ? required() : []}>
-                    <A.Select allowClear options={translated(ACCOUNT_PERIODICITIES)} />
-                  </A.Form.Item>
-                  <A.Form.Item label={t('Distribution Mode')} name="distributionMode" rules={required()}>
-                    <A.Select options={translated(DISTRIBUTION_MODES)} />
-                  </A.Form.Item>
-                  <A.Row gutter={8}>
-                    <A.Col span={12}>
-                      <A.Form.Item label={t('Per Insured Distribution')} name="perInsuredDistribution" valuePropName="checked">
-                        <A.Switch />
-                      </A.Form.Item>
-                    </A.Col>
-                    <A.Col span={12}>
-                      <A.Form.Item label={t('Liquidate by Sub-Participants')} name="subParticipantLiquidation" valuePropName="checked">
-                        <A.Switch />
-                      </A.Form.Item>
-                    </A.Col>
-                  </A.Row>
-                  <A.Form.Item label={t('Liquidation Method')} name="liquidationMethod">
-                    <A.Select options={translated(LIQUIDATION_METHODS)} />
-                  </A.Form.Item>
-                  <A.Form.Item label={t('Retention Protection (XOL)')} name="retentionProtectionContractId">
-                    <A.Select allowClear showSearch optionFilterProp="label" placeholder={t('Please select contract')} options={protectionOptions(p.contracts, false)} />
-                  </A.Form.Item>
-                  <A.Form.Item label={t('Retention Protection (CAT)')} name="retentionProtectionCatContractId">
-                    <A.Select allowClear showSearch optionFilterProp="label" placeholder={t('Please select contract')} options={protectionOptions(p.contracts, true)} />
-                  </A.Form.Item>
-                  <A.Form.Item label={t('Operating Account')} name="operatingAccountId">
-                    <OperatingAccountSelect />
-                  </A.Form.Item>
-                  <A.Form.Item label={t('Cash Call')} name="cashCall">
-                    <A.InputNumber className="rcv-num" min={0} />
-                  </A.Form.Item>
-                </A.Col>
-                <A.Col span={8}>
-                  <A.Form.Item label={t('System ID')}>
-                    <A.Input disabled placeholder={t('Assigned when saved')} />
-                  </A.Form.Item>
-                  <A.Row gutter={8}>
-                    <A.Col span={12}>
-                      <A.Form.Item label={t('Active')} name="active" valuePropName="checked">
-                        <A.Switch />
-                      </A.Form.Item>
-                    </A.Col>
-                    <A.Col span={12}>
-                      <A.Form.Item label={t('Catastrophic')} name="catastrophic" valuePropName="checked">
-                        <A.Switch />
-                      </A.Form.Item>
-                    </A.Col>
-                  </A.Row>
-                  {vals.catastrophic ? (
-                    <React.Fragment>
-                      <A.Form.Item label={t('Min Claims Per Event')} name="catMinClaimsPerEvent" rules={required()}>
-                        <A.InputNumber className="rcv-num" min={0} />
-                      </A.Form.Item>
-                      <A.Form.Item label={t('Reinstatement')} name="autoReinstatement" valuePropName="checked">
-                        <A.Switch />
-                      </A.Form.Item>
-                      <A.Form.Item label={t('Min Deposit Premium')} name="minDepositPremium" rules={required()}>
-                        <A.InputNumber className="rcv-num" min={0} />
-                      </A.Form.Item>
-                    </React.Fragment>
-                  ) : null}
-                  <A.Form.Item label={t('Currency')} name="currency">
-                    <A.Select allowClear showSearch optionFilterProp="label" placeholder={t('Currency')} options={currencies} />
-                  </A.Form.Item>
-                  <A.Form.Item label={t('Effective')} name="effectiveDate">
-                    <A.DatePicker format="DD/MM/YYYY" />
-                  </A.Form.Item>
-                  <A.Form.Item label={t('End')} name="endDate">
-                    <A.DatePicker format="DD/MM/YYYY" />
-                  </A.Form.Item>
-                  <A.Form.Item label={t('Next Account Date')} name="nextAccountDate">
-                    <A.DatePicker format="DD/MM/YYYY" />
-                  </A.Form.Item>
-                  <A.Form.Item label={t('Configuration')} name="configStoreId">
-                    <A.Select allowClear showSearch optionFilterProp="label" options={stores} />
-                  </A.Form.Item>
-                </A.Col>
-              </A.Row>
-            </div>
-          </A.Form>
+          {!editId ? (
+            <A.Alert type="info" showIcon message={t('Al guardar, el sistema crea el contrato y le asocia su flujo de trabajo; el contrato queda inactivo hasta que el flujo lo apruebe.')} style={{ marginBottom: 8 }} />
+          ) : (
+            <A.Alert type="info" showIcon message={t('Al guardar se reemplazan los datos generales del contrato por los de este formulario; su Behaviour, sus participantes y su flujo se conservan.')} style={{ marginBottom: 8 }} />
+          )}
+          {error ? (
+            <A.Alert
+              type="error"
+              showIcon
+              message={editId ? t('The contract was not saved.') : t('The contract was not created.')}
+              description={error}
+              action={editId && (stale || !loaded) ? <A.Button size="small" disabled={busy || loading} onClick={load}>{t('Recargar')}</A.Button> : undefined}
+              style={{ marginBottom: 8 }}
+            />
+          ) : null}
+          <A.Spin spinning={loading}>
+            <A.Form form={form} layout="vertical" disabled={locked}
+              initialValues={editId ? undefined : { Tags: [], distributionMode: 0, liquidationMethod: 0 }}
+              onValuesChange={(changed, all) => setVals(all)}>
+              {/* Keep both panels registered so saving an unopened tab preserves its values. */}
+              <A.Tabs activeKey={tab} onChange={setTab} destroyInactiveTabPane={false}
+                items={[
+                  { key: 'general', label: t('General'), forceRender: true, children: general },
+                  { key: 'advanced', label: t('Advanced'), forceRender: true, children: advanced }
+                ]} />
+            </A.Form>
+          </A.Spin>
         </A.Modal>
       );
     };
@@ -732,7 +909,7 @@
       const [moving, setMoving] = useState(false);
       const [refusal, setRefusal] = useState(null);
       const [reason, setReason] = useState(null);
-      if (!pr) return <A.Tag className="rcv-tag">{t('No Workflow')}</A.Tag>;
+      if (!pr) return <A.Tag>{t('No Workflow')}</A.Tag>;
       let userActions = [];
       try {
         userActions = pr.userActions ? JSON.parse(pr.userActions) : [];
@@ -794,7 +971,7 @@
             </A.Button>
           </A.Popover>
           <A.Popover content={detail} onOpenChange={loadReason}>
-            <A.Tag className="rcv-tag" color={ended ? '#87d068' : 'blue'}>{pr.estado}</A.Tag>
+            <A.Tag color={ended ? '#87d068' : 'blue'}>{pr.estado}</A.Tag>
           </A.Popover>
           {!userStep ? (
             <A.Button className="tx-action" loading={moving} disabled={ended} onClick={() => move('_next')}>
@@ -830,7 +1007,7 @@
         { title: t('Type'), key: 'type', width: 140, render: ref((c) => t(c.type)) },
         { title: t('Currency'), key: 'currency', width: 90, align: 'center', render: ref((c) => c.currency) },
         { title: t('Period'), key: 'period', width: 110, align: 'center', render: ref((c) => periodLabel(c.period)) },
-        { title: t('Validity periods'), dataIndex: 'count', width: 130, align: 'center' },
+        { title: t('Validity periods'), dataIndex: 'count', width: 130, align: 'center', render: numberCell },
         { title: t('Workflow state'), key: 'state', width: 160, render: ref((c) => <StateTag state={c.state} entityState={c.entityState} />) }
       ];
       return (
@@ -852,18 +1029,9 @@
       );
     };
 
-    const SummaryItem = (p) => (
-      <div className="rcv-sum-item">
-        <span className="rcv-sum-label">{p.label}</span>
-        <span className="rcv-sum-value">{p.children}</span>
-      </div>
-    );
-
     // Sección inferior: vigencias (contratos) del código seleccionado. La vigencia seleccionada es el contrato sobre el
     // que actúan Editar, Eliminar, Participants, Behaviour y Límite por edificio.
     const ValidityPeriods = (p) => {
-      const g = p.group;
-      const ref = g.ref;
       const [boxRef, bodyH] = useBoxHeight();
       const cols = [
         { title: '', key: 'pick', width: 44, align: 'center', render: (v, r) => <A.Radio checked={r.id === p.selId} aria-label={t('Contract No.') + ' ' + r.id} /> },
@@ -879,27 +1047,14 @@
         { title: t('Validity'), key: 'validity', width: 110, render: (v, r) => <PeriodTag contract={r} /> }
       ];
       return (
-        <div className="tx-section rcv-sec rcv-bottom">
-          <div className="tx-section-title rcv-sec-title">
-            <span>{t('Contract validity periods')}</span>
-            <span className="rcv-sec-sub">{t('Total') + ': ' + g.items.length}</span>
-          </div>
-          <div className="rcv-sum">
-            <SummaryItem label={t('Selected contract')}>
-              <Ico n="doc" /> {codeLabel(g.code) + (ref && ref.name ? ' – ' + ref.name : '')}
-            </SummaryItem>
-            <SummaryItem label={t('Type')}>{ref ? t(ref.type) : ''}</SummaryItem>
-            <SummaryItem label={t('Currency')}>{ref ? ref.currency : ''}</SummaryItem>
-            <SummaryItem label={t('Period')}>{ref ? periodLabel(ref.period) : ''}</SummaryItem>
-            <SummaryItem label={t('Workflow state')}>{ref ? <StateTag state={ref.state} entityState={ref.entityState} /> : null}</SummaryItem>
-          </div>
+        <div className="tx-section rcv-sec rcv-bottom" role="region" aria-label={t('Contract validity periods')}>
           <div className="tx-toolbar">{p.actions}</div>
           <div className="tx-grid rcv-grid" ref={boxRef}>
             <A.Table
               size="small"
               rowKey="id"
               columns={cols}
-              dataSource={g.items}
+              dataSource={p.rows}
               pagination={false}
               tableLayout="fixed"
               scroll={{ x: 1240, y: bodyH }}
@@ -1132,22 +1287,22 @@
                 </A.Col>
                 <A.Col span={12}>
                   <A.Form.Item label={t('Split %')} name="split" rules={required()}>
-                    <A.InputNumber className="rcv-num" />
+                    <A.InputNumber {...numberInputProps} />
                   </A.Form.Item>
                 </A.Col>
                 <A.Col span={12}>
                   <A.Form.Item label={t('Commission %')} name="commissionRate" rules={required()}>
-                    <A.InputNumber className="rcv-num" disabled={!commissionEditable} />
+                    <A.InputNumber {...numberInputProps} disabled={!commissionEditable} />
                   </A.Form.Item>
                 </A.Col>
                 <A.Col span={12}>
                   <A.Form.Item label={t('Withholding tax %')} name="taxRate" rules={required()}>
-                    <A.InputNumber className="rcv-num" disabled={!taxEditable} />
+                    <A.InputNumber {...numberInputProps} disabled={!taxEditable} />
                   </A.Form.Item>
                 </A.Col>
                 <A.Col span={12}>
                   <A.Form.Item label={t('Fee %')} name="feeRate">
-                    <A.InputNumber className="rcv-num" disabled={!feeEditable} />
+                    <A.InputNumber {...numberInputProps} disabled={!feeEditable} />
                   </A.Form.Item>
                 </A.Col>
                 <A.Col span={12}>
@@ -1211,17 +1366,17 @@
                 </A.Col>
                 <A.Col span={8}>
                   <A.Form.Item label={t('Split %')} name="split" rules={required()}>
-                    <A.InputNumber className="rcv-num" />
+                    <A.InputNumber {...numberInputProps} />
                   </A.Form.Item>
                 </A.Col>
                 <A.Col span={8}>
                   <A.Form.Item label={t('Commission %')} name="commissionRate" rules={required()}>
-                    <A.InputNumber className="rcv-num" />
+                    <A.InputNumber {...numberInputProps} />
                   </A.Form.Item>
                 </A.Col>
                 <A.Col span={8}>
                   <A.Form.Item label={t('Withholding tax %')} name="taxRate" rules={required()}>
-                    <A.InputNumber className="rcv-num" />
+                    <A.InputNumber {...numberInputProps} />
                   </A.Form.Item>
                 </A.Col>
                 <A.Col span={24}>
@@ -1315,13 +1470,12 @@
 
     const LineHeader = (p) => {
       const r = p.row;
-      const ok = Math.abs(r.total - 100) <= 0.000001;
       return (
         <span className="rcv-grp-h">
           <Ico n={p.collapsed ? 'right' : 'down'} />
           <b>{t('Line ID') + ': ' + (r.lineId === '' ? t('None') : r.lineId)}</b>
-          <A.Tag>{t('Participants') + ': ' + r.count}</A.Tag>
-          {r.count ? <span className={'rcv-tot ' + (ok ? 'rcv-tot-ok' : 'rcv-tot-bad')}>{t('Total') + ': ' + pct(r.total) + ' %'}</span> : null}
+          <A.Tag>{t('Participants') + ': '}{numberCell(r.count)}</A.Tag>
+          {r.count ? <span className="rcv-tot">{t('Total') + ': '}{pct(r.total)} %</span> : null}
           <A.Button
             size="small"
             type="link"
@@ -1473,12 +1627,20 @@
         </span>
       );
       return (
-        <A.Drawer open placement="right" width={Math.min(1310, window.innerWidth - 40)} className="tx-drawer rcv-pdrawer" title={title} onClose={p.onClose}>
+        <A.Modal
+          open
+          className="tx-drawer rcv-pdrawer"
+          title={title}
+          width={Math.min(1310, window.innerWidth - 32)}
+          maskClosable={false}
+          onCancel={p.onClose}
+          footer={[<A.Button key="close" className="tx-action" onClick={p.onClose}>{t('Close')}</A.Button>]}
+        >
           <div className="rcv-pp">
             <div className="tx-section">
               <div className="tx-section-title rcv-sec-title">
                 <span>{t('Contract Participants')}</span>
-                <span className="rcv-sec-sub">{t('Participants') + ': ' + rows.length + ' · ' + t('Lines') + ': ' + order.length}</span>
+                <span className="rcv-sec-sub">{t('Participants') + ': '}{numberCell(rows.length)}{' · ' + t('Lines') + ': '}{numberCell(order.length)}</span>
               </div>
               <div className="tx-toolbar">
                 <A.Button type="primary" className="tx-action" icon={<Ico n="plus" />} onClick={() => setEdit({ row: null })}>
@@ -1539,7 +1701,7 @@
             />
           ) : null}
           {subOf ? <SubParticipantsModal participant={subOf} contractId={c.id} roles={roles.contact} onClose={() => setSubOf(null)} /> : null}
-        </A.Drawer>
+        </A.Modal>
       );
     };
 
@@ -1620,50 +1782,274 @@
       surplus: "#Surplus 20 lines, retention 1 000 000\nLines:\n  - ced: Math.min(_cov.limit,1000000)\n    re: Math.min(_rsi,20000000)\n    commission: 0.15*_re\n    id: Layer 0 QS",
       mixed: "#Retention=1 0000 000, Quota Share 10-90 limit=9 000 0000 , 1st surplus 10 lines, 2nd surplus 10 lines, fac-man 5 000 000\nLines:\n  - ced: Math.min(_cov.limit*0.1,1000000)\n    re: Math.min(_cov.limit*0.9,9000000)\n    commission: 0.15*_re\n    id: Layer 0 QS\n  - ced: 0\n    re: Math.min(_rsi,10000000)\n    commission: 0.15*_re\n    id: Layer 1 1st surplus\n  - ced: 0\n    re: Math.min(_rsi,10000000)\n    commission: 0.15*_re\n    id: Layer 2 2nd surplus\n  - ced: 0\n    re: Math.min(_rsi,5000000)\n    commission: 0.15*_re\n    id: Layer 3 Facultative-Mandatory"
     };
+    // ---- MSN-000019 · Filas del contrato en cfgLimiteContratoReaseguro: lista de solo lectura + formulario modal ----
+    // Los valores viajan como texto, como en la tabla; los números se graban canónicos (punto decimal, sin miles).
+    const LIMIT_FIELDS = ['CodigoContrato', 'IdContrato', 'productCode', 'Moneda', 'RangoSumaInicial', 'RangoSumaFinal', 'Limite', 'TasaRiesgo', 'PorcentajeRet', 'PorcentajeCP', 'PorcentajeFAC', 'PorcentajeComision', 'PorcentajeImpuesto'];
+    const LIMIT_PERCENTAGES = ['PorcentajeRet', 'PorcentajeCP', 'PorcentajeFAC', 'PorcentajeComision', 'PorcentajeImpuesto'];
+    const LIMIT_RANGES = ['RangoSumaInicial', 'RangoSumaFinal'];
+    const LIMIT_LABELS = {
+      productCode: 'Producto',
+      Moneda: 'Moneda',
+      RangoSumaInicial: 'Suma asegurada desde',
+      RangoSumaFinal: 'Suma asegurada hasta',
+      Limite: 'Límite',
+      TasaRiesgo: 'Tasa de riesgo (por mil)',
+      PorcentajeRet: '% Retención',
+      PorcentajeCP: '% Cuota parte',
+      PorcentajeFAC: '% Facultativo',
+      PorcentajeComision: '% Comisión',
+      PorcentajeImpuesto: '% Impuesto'
+    };
+    const limitText = (value) => String(value === undefined || value === null ? '' : value);
+    // Limit rows store decimal strings. Never round them through a JS number when editing.
+    function limitInputValue(event) {
+      const input = event.target;
+      const text = input.value;
+      const raw = ungroupNumber(text);
+      const display = formatNumber(raw);
+      if (display !== text && input.selectionStart !== null) {
+        const digits = ungroupNumber(text.slice(0, input.selectionStart)).length;
+        let caret = 0;
+        let seen = 0;
+        while (caret < display.length && seen < digits) {
+          if (display[caret] !== ',') seen++;
+          caret++;
+        }
+        requestAnimationFrame(() => {
+          if (document.activeElement === input && input.value === display) input.setSelectionRange(caret, caret);
+        });
+      }
+      return raw;
+    }
+    function limitNumeric(value) {
+      const text = limitText(value).trim();
+      return /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(text) && Number.isFinite(Number(text)) ? Number(text) : NaN;
+    }
+    function limitCanonical(value) {
+      let text = limitText(value).trim();
+      if (!text) return '';
+      const negative = text[0] === '-';
+      text = text.replace(/^[+-]/, '');
+      const parts = text.split('.');
+      const whole = (parts[0] || '0').replace(/^0+(?=\d)/, '');
+      const fraction = (parts[1] || '').replace(/0+$/, '');
+      return (negative && (whole !== '0' || fraction) ? '-' : '') + whole + (fraction ? '.' + fraction : '');
+    }
+    // «*» y vacío son lo mismo para el lector (cmdConfiguracionContratoReaseguro): cualquier producto / moneda.
+    const limitKey = (row) => JSON.stringify([row.productCode, row.Moneda].map((value) => {
+      const text = limitText(value).trim().toUpperCase();
+      return text === '*' ? '' : text;
+    }));
+    const limitTitle = (field) => (
+      <span>
+        {t(LIMIT_LABELS[field] || field)}
+        {' (' + field + ')'}
+      </span>
+    );
+    // Problemas de la fila target frente a sí misma y a las demás filas del contrato (las que ya existían y no la
+    // involucran no bloquean). mode: simple (sin rangos, sin repetir producto + moneda), bands (rangos por producto +
+    // moneda, contiguos y sin solapes) o limit (solo Limite).
+    function limitIssues(rows, target, mode) {
+      const issues = [];
+      if (mode === 'limit') return issues;
+      const row = rows[target];
+      const shares = limitNumeric(row.PorcentajeRet) + limitNumeric(row.PorcentajeCP) + limitNumeric(row.PorcentajeFAC);
+      if (Number.isFinite(shares) && Math.abs(shares - 100) > 0.000001)
+        issues.push(t('% Retención + % Cuota parte + % Facultativo debe ser 100 (hoy suma {{sum}}).', { sum: Number(shares.toFixed(6)) }));
+      if (mode === 'simple')
+        rows.forEach((other, index) => {
+          if (index !== target && limitKey(other) === limitKey(row))
+            issues.push(t('Producto y Moneda repetidos con la fila {{row}}; «*» y vacío se consideran iguales.', { row: index + 1 }));
+        });
+      if (mode === 'bands') {
+        const own = { from: limitNumeric(row.RangoSumaInicial), to: limitNumeric(row.RangoSumaFinal) };
+        if (Number.isFinite(own.from) && Number.isFinite(own.to) && own.from > own.to) issues.push(t('«Suma asegurada desde» debe ser menor o igual que «hasta».'));
+        const bands = rows
+          .map((item, index) => ({ index: index, key: limitKey(item), from: limitNumeric(item.RangoSumaInicial), to: limitNumeric(item.RangoSumaFinal) }))
+          .filter((band) => band.key === limitKey(row) && Number.isFinite(band.from) && Number.isFinite(band.to) && band.from <= band.to)
+          .sort((a, b) => a.from - b.from || a.to - b.to);
+        let previous = null;
+        bands.forEach((band) => {
+          if (previous && (band.index === target || previous.index === target)) {
+            const other = band.index === target ? previous.index : band.index;
+            const difference = band.from - previous.to;
+            if (difference <= 0) issues.push(t('El rango se solapa con el de la fila {{row}}.', { row: other + 1 }));
+            else if (difference > 0.010001) issues.push(t('Hay un hueco con el rango de la fila {{row}}: el rango siguiente debe empezar a lo sumo 0.01 después del final del anterior.', { row: other + 1 }));
+          }
+          if (!previous || band.to > previous.to) previous = band;
+        });
+      }
+      return issues;
+    }
+
+    // Formulario de una fila: Agregar (p.index < 0) o Editar. En modo limit solo se edita Limite.
+    const LimitRowModal = (p) => {
+      const [form] = A.Form.useForm();
+      const [issues, setIssues] = useState([]);
+      const mode = p.mode;
+      const limitOnly = mode === 'limit';
+      const adding = p.index < 0;
+      const numberRules = (required, check, text) => [
+        { required: required, whitespace: true, message: t('This field is required') },
+        {
+          validator: (rule, value) => {
+            if (!limitText(value).trim()) return Promise.resolve();
+            const number = limitNumeric(value);
+            return Number.isFinite(number) && check(number) ? Promise.resolve() : Promise.reject(new Error(text + ' ' + t('Use a decimal point. Example: 1,234.56.')));
+          }
+        }
+      ];
+      const percentRules = numberRules(true, (n) => n >= 0 && n <= 100, t('Debe ser un número entre 0 y 100 (35 = 35 %).'));
+      const close = () => {
+        if (p.busy) return;
+        if (!form.isFieldsTouched()) {
+          p.onClose();
+          return;
+        }
+        A.Modal.confirm({ title: t('¿Descartar los cambios sin guardar?'), okText: t('Discard'), cancelText: t('Cancel'), onOk: p.onClose });
+      };
+      const ok = () => {
+        if (p.busy) return;
+        form
+          .validateFields()
+          .then((v) => {
+            const next = Object.assign({}, p.row);
+            Object.keys(v).forEach((field) => {
+              if (!limitOnly || field === 'Limite') next[field] = limitText(v[field]).trim();
+            });
+            const rows = p.rows.slice();
+            const target = adding ? rows.length : p.index;
+            rows[target] = next;
+            const found = limitIssues(rows, target, mode);
+            setIssues(found);
+            if (!found.length) p.onSave(next);
+          })
+          .catch(() => null);
+      };
+      const text = (field, extra) => (
+        <A.Form.Item label={limitTitle(field)} name={field} extra={extra}>
+          <A.Input disabled={limitOnly} data-limit-field={field} />
+        </A.Form.Item>
+      );
+      const number = (field, rules, extra) => (
+        <A.Form.Item label={limitTitle(field)} name={field} rules={rules} extra={extra}
+          getValueProps={(value) => ({ value: LIMIT_PERCENTAGES.indexOf(field) >= 0 ? formatPercentNumber(value) : formatNumber(value) })}
+          getValueFromEvent={limitInputValue}>
+          <A.Input
+            className="rcv-num"
+            onPaste={checkNumberPaste}
+            onBlur={(event) => {
+              if (LIMIT_PERCENTAGES.indexOf(field) >= 0) form.setFieldsValue({ [field]: ungroupNumber(event.target.value) });
+            }}
+            disabled={limitOnly && field !== 'Limite'}
+            data-limit-field={field}
+          />
+        </A.Form.Item>
+      );
+      const title = (adding ? t('Agregar registro') : t('Editar fila {{row}}', { row: p.index + 1 })) + ' · ' + p.contract.code + ' · ' + p.contract.id;
+      return (
+        <A.Modal
+          open
+          className="tx-drawer rcv-new rcv-lform"
+          title={title}
+          width={Math.min(760, window.innerWidth - 32)}
+          maskClosable={false}
+          closable={!p.busy}
+          keyboard={!p.busy}
+          onCancel={close}
+          footer={[
+            <A.Button key="cancel" className="tx-action" disabled={p.busy} onClick={close}>{t('Cancel')}</A.Button>,
+            <A.Button key="save" type="primary" className="tx-action" icon={<Ico n="save" />} loading={p.busy} disabled={p.blocked} onClick={ok}>{t('Save')}</A.Button>
+          ]}
+        >
+          {issues.length || p.errors.length ? (
+            <A.Alert type="error" showIcon message={t('Revise los datos')} description={<ul>{issues.concat(p.errors).map((issue, index) => <li key={index}>{issue}</li>)}</ul>} style={{ marginBottom: 8 }} />
+          ) : null}
+          <A.Form form={form} layout="vertical" disabled={p.busy} initialValues={p.row} onValuesChange={() => setIssues([])}>
+            <div className="tx-section">
+              <div className="tx-section-title">{t('Aplica a')}</div>
+              <A.Row gutter={16}>
+                <A.Col span={12}>{text('productCode', limitOnly ? undefined : t('«*» o vacío: cualquier producto.'))}</A.Col>
+                <A.Col span={12}>{text('Moneda', limitOnly ? undefined : t('«*» o vacío: cualquier moneda.'))}</A.Col>
+                {mode === 'bands' ? (
+                  <React.Fragment>
+                    <A.Col span={12}>{number('RangoSumaInicial', numberRules(true, () => true, t('Debe ser un número.')))}</A.Col>
+                    <A.Col span={12}>{number('RangoSumaFinal', numberRules(true, () => true, t('Debe ser un número.')))}</A.Col>
+                  </React.Fragment>
+                ) : null}
+              </A.Row>
+            </div>
+            <div className="tx-section">
+              <div className="tx-section-title">{t('Valores')}</div>
+              <A.Row gutter={16}>
+                <A.Col span={12}>
+                  {number(
+                    'Limite',
+                    limitOnly ? numberRules(true, (n) => n > 0, t('Debe ser un número mayor que cero.')) : numberRules(false, (n) => n > 0, t('Debe estar vacío o ser un número mayor que cero.')),
+                    limitOnly ? t('Límite de suma asegurada por edificio.') : mode === 'bands' ? t('Capacidad de la banda.') : undefined
+                  )}
+                </A.Col>
+                {limitOnly ? null : (
+                  <React.Fragment>
+                    <A.Col span={12}>{number('TasaRiesgo', numberRules(false, (n) => n >= 0, t('Debe estar vacío o ser un número mayor o igual a cero.')))}</A.Col>
+                    <A.Col span={8}>{number('PorcentajeRet', percentRules)}</A.Col>
+                    <A.Col span={8}>{number('PorcentajeCP', percentRules)}</A.Col>
+                    <A.Col span={8}>{number('PorcentajeFAC', percentRules)}</A.Col>
+                    <A.Col span={8}>{number('PorcentajeComision', percentRules)}</A.Col>
+                    <A.Col span={8}>{number('PorcentajeImpuesto', percentRules)}</A.Col>
+                  </React.Fragment>
+                )}
+              </A.Row>
+              {limitOnly ? null : <div className="rcv-lhint">{t('Porcentajes en escala 0–100 (35 = 35 %). % Retención + % Cuota parte + % Facultativo = 100.')}</div>}
+            </div>
+          </A.Form>
+        </A.Modal>
+      );
+    };
+
+    // Panel de las filas del contrato (Behaviour › Parameters, «Configuración de límites» y, con limitOnly, «Límite por
+    // edificio»). Cada Agregar / Editar / Quitar / Copiar graba al confirmar: relee la tabla, exige que las filas de este
+    // contrato sigan como se cargaron, reemplaza solo esas filas en su lugar y verifica con una lectura posterior.
     const ParametersPanel = (p) => {
       const c = p.contract;
-      const lifecycle = useState(() => ({ alive: true, busy: false, dirty: false, modal: null }))[0];
+      const lifecycle = useState(() => ({ alive: true, busy: false, modal: null }))[0];
       const [busy, setBusy] = useState('');
       const [snapshot, setSnapshot] = useState(null);
-      const [rows, setRows] = useState([]);
       const [sourceId, setSourceId] = useState(undefined);
       const [errors, setErrors] = useState([]);
       const [notice, setNotice] = useState('');
       const [needsRefresh, setNeedsRefresh] = useState(false);
-      const fields = ['CodigoContrato', 'IdContrato', 'productCode', 'Moneda', 'RangoSumaInicial', 'RangoSumaFinal', 'Limite', 'TasaRiesgo', 'PorcentajeRet', 'PorcentajeCP', 'PorcentajeFAC', 'PorcentajeComision', 'PorcentajeImpuesto'];
-      const percentages = ['PorcentajeRet', 'PorcentajeCP', 'PorcentajeFAC', 'PorcentajeComision', 'PorcentajeImpuesto'];
+      const [editing, setEditing] = useState(null);
       // MSN-000127 · limitOnly (modal «Límite por edificio»): solo Limite, sin depender del modo de la Configuration.
       const limitOnly = !!p.limitOnly;
-      let mode = limitOnly ? 'limit' : 'none';
-      let modeError = '';
-      if (!limitOnly) try {
-        const cfg = readBehaviourYaml(p.savedYaml, t('Configuration'));
-        if (cfg.Calculations !== undefined && !Array.isArray(cfg.Calculations)) throw new Error(t('Calculations debe ser una lista.'));
-        const formulas = (cfg.Calculations || []).map((item) => item && typeof item.formula === 'string' ? item.formula : '').join('\n');
-        // Preserve quoted command arguments while removing line and block comments.
-        const executable = formulas.replace(/("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/g, (match, quoted) => quoted || '');
-        function calls(name) {
-          return new RegExp('(?:(?:\\b(?:chain|cmd)|["\\\'](?:chain|cmd)["\\\'])\\s*:\\s*["\\\']' + name + '["\\\']|\\b' + name + '\\s*\\()').test(executable);
+      let reads = 'none';
+      // MSN-000019 · configError: la Configuration no se pudo leer (el modo sale entonces de las filas guardadas).
+      let modeError = limitOnly ? '' : p.configError || '';
+      if (!limitOnly && !modeError && limitText(p.savedYaml).trim())
+        try {
+          const cfg = readBehaviourYaml(p.savedYaml, t('Configuration'));
+          if (cfg.Calculations !== undefined && !Array.isArray(cfg.Calculations)) throw new Error(t('Calculations debe ser una lista.'));
+          const formulas = (cfg.Calculations || []).map((item) => (item && typeof item.formula === 'string' ? item.formula : '')).join('\n');
+          // Preserve quoted command arguments while removing line and block comments.
+          const executable = formulas.replace(/("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/g, (match, quoted) => quoted || '');
+          const calls = (name) => new RegExp('(?:(?:\\b(?:chain|cmd)|["\\\'](?:chain|cmd)["\\\'])\\s*:\\s*["\\\']' + name + '["\\\']|\\b' + name + '\\s*\\()').test(executable);
+          if (calls('cmdConfiguracionReaseguroPorSuma')) reads = 'bands';
+          else if (calls('cmdConfiguracionContratoReaseguro')) reads = 'simple';
+        } catch (e) {
+          modeError = e.message || String(e);
         }
-        if (calls('cmdConfiguracionReaseguroPorSuma')) mode = 'bands';
-        else if (calls('cmdConfiguracionContratoReaseguro')) mode = 'simple';
-      } catch (e) {
-        modeError = e.message || String(e);
-      }
-      const locked = !!p.disabled || !!busy || !snapshot || needsRefresh || mode === 'none' || !!modeError;
-      const dirty = !!snapshot && JSON.stringify(rows) !== JSON.stringify(snapshot.selected);
-      function report(draftDirty, working) {
-        lifecycle.dirty = draftDirty;
-        p.onState({ dirty: draftDirty, busy: working });
-      }
-      function draft(next) {
-        setRows(next);
-        setErrors([]);
-        setNotice('');
-        report(!!snapshot && JSON.stringify(next) !== JSON.stringify(snapshot.selected), lifecycle.busy);
-      }
-      function messageOf(e) {
-        return e && (e.message || e.msg) ? e.message || e.msg : String(e);
+      const rows = snapshot ? snapshot.selected.map((row) => {
+        const item = {};
+        LIMIT_FIELDS.forEach((field) => {
+          item[field] = limitText(row[snapshot.header.indexOf(field)]);
+        });
+        return item;
+      }) : [];
+      // Sin una Configuration que lea la tabla, el modo sale de las filas guardadas: con rangos, bandas.
+      const mode = limitOnly ? 'limit' : reads !== 'none' ? reads : rows.some((row) => LIMIT_RANGES.some((field) => row[field].trim())) ? 'bands' : 'simple';
+      const locked = !!p.disabled || !!busy || !snapshot || needsRefresh;
+      function report(working) {
+        p.onBusy(working);
       }
       async function command(name, data) {
         const result = await exe(name, data);
@@ -1680,41 +2066,41 @@
         const data = typeof table.data === 'string' ? JSON.parse(table.data) : null;
         if (!Array.isArray(data) || !data.length || !data.every((row) => Array.isArray(row))) throw new Error(t('La tabla de parámetros no tiene un formato válido.'));
         const header = data[0];
-        if (fields.some((field) => header.indexOf(field) < 0 || header.indexOf(field) !== header.lastIndexOf(field)))
+        if (LIMIT_FIELDS.some((field) => header.indexOf(field) < 0 || header.indexOf(field) !== header.lastIndexOf(field)))
           throw new Error(t('Faltan columnas requeridas o hay columnas duplicadas en la tabla de parámetros.'));
         return { id: table.id, name: table.name, data: data, header: header, selected: data.slice(1).filter((row) => belongs(row, header)) };
       }
       function accept(table) {
         if (!lifecycle.alive) return;
         setSnapshot(table);
-        setRows(table.selected.map((row) => row.slice()));
         setSourceId(undefined);
         setNeedsRefresh(false);
         setErrors([]);
-        report(false, lifecycle.busy);
       }
       async function run(label, action) {
         if (!lifecycle.alive || lifecycle.busy || p.disabled) return;
         lifecycle.busy = true;
-        report(lifecycle.dirty, true);
+        report(true);
         setBusy(label);
         setErrors([]);
         setNotice('');
         try {
           await action();
         } catch (e) {
-          if (lifecycle.alive) setErrors([messageOf(e)]);
+          if (lifecycle.alive) setErrors([e && (e.message || e.msg) ? e.message || e.msg : String(e)]);
         } finally {
           lifecycle.busy = false;
           if (lifecycle.alive) {
             setBusy('');
-            report(lifecycle.dirty, false);
+            report(false);
           }
         }
       }
       useEffect(() => {
         lifecycle.alive = true;
-        run(t('Loading'), async function () { accept(await readTable()); });
+        run(t('Loading'), async function () {
+          accept(await readTable());
+        });
         return () => {
           lifecycle.alive = false;
           if (lifecycle.modal) lifecycle.modal.destroy();
@@ -1726,153 +2112,80 @@
       }
       function refresh() {
         if (lifecycle.busy || p.disabled) return;
-        const reload = () => run(t('Loading'), async function () { accept(await readTable()); });
-        if (!lifecycle.dirty) { reload(); return; }
-        confirm({
-          title: t('¿Descartar los cambios de Parameters y actualizar?'),
-          content: t('Se reemplazará el borrador por los valores actuales de la tabla.'),
-          okText: t('Discard'), cancelText: t('Cancel'), onOk: reload
+        setEditing(null);
+        run(t('Loading'), async function () {
+          accept(await readTable());
         });
       }
-      function cell(row, field) {
-        const value = row[snapshot.header.indexOf(field)];
-        return value === null || value === undefined ? '' : String(value);
-      }
-      function change(index, field, value) {
-        if (locked || (limitOnly && field !== 'Limite')) return;
-        const next = rows.map((row) => row.slice());
-        next[index][snapshot.header.indexOf(field)] = value;
-        draft(next);
-      }
-      function add() {
-        if (locked) return;
-        const row = snapshot.header.map(() => '');
-        row[snapshot.header.indexOf('IdContrato')] = String(c.id);
-        row[snapshot.header.indexOf('CodigoContrato')] = String(c.code);
-        draft(rows.concat([row]));
-      }
-      function normalized(value) {
-        const text = value.trim().toUpperCase();
-        return text === '*' ? '' : text;
-      }
-      function numeric(value) {
-        const text = value.trim();
-        return /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(text) && Number.isFinite(Number(text)) ? Number(text) : NaN;
-      }
-      function canonical(value) {
-        let text = value.trim();
-        if (!text) return '';
-        const negative = text[0] === '-';
-        text = text.replace(/^[+-]/, '');
-        const parts = text.split('.');
-        const whole = (parts[0] || '0').replace(/^0+(?=\d)/, '');
-        const fraction = (parts[1] || '').replace(/0+$/, '');
-        return (negative && (whole !== '0' || fraction) ? '-' : '') + whole + (fraction ? '.' + fraction : '');
-      }
-      function validateRows() {
-        const issues = [];
-        if (!rows.length) issues.push(t('Debe existir al menos una fila para este contrato.'));
-        const groups = {};
-        function issue(index, text) { issues.push(t('Fila') + ' ' + (index + 1) + ': ' + text); }
-        rows.forEach((row, index) => {
-          if (limitOnly) {
-            const value = numeric(cell(row, 'Limite'));
-            if (!cell(row, 'Limite').trim()) issue(index, 'Limite: ' + t('es obligatorio.'));
-            else if (!Number.isFinite(value) || value <= 0) issue(index, 'Limite: ' + t('debe ser un número mayor que cero.') + ' ' + t('Use punto decimal y no use separadores de miles.'));
-            return;
-          }
-          const values = {};
-          percentages.forEach((field) => {
-            const value = numeric(cell(row, field));
-            values[field] = value;
-            if (!Number.isFinite(value) || value < 0 || value > 100) issue(index, field + ': ' + t('debe ser un número entre 0 y 100, con punto decimal y sin separadores de miles.'));
-          });
-          const shares = values.PorcentajeRet + values.PorcentajeCP + values.PorcentajeFAC;
-          if (Number.isFinite(shares) && Math.abs(shares - 100) > 0.000001) issue(index, t('PorcentajeRet + PorcentajeCP + PorcentajeFAC debe ser 100.'));
-          ['Limite', 'TasaRiesgo'].forEach((field) => {
-            const text = cell(row, field).trim();
-            const value = numeric(text);
-            if (text && (!Number.isFinite(value) || (field === 'Limite' ? value <= 0 : value < 0)))
-              issue(index, field + ': ' + (field === 'Limite' ? t('debe estar vacío o ser un número mayor que cero.') : t('debe estar vacío o ser un número mayor o igual a cero.')) + ' ' + t('Use punto decimal y no use separadores de miles.'));
-          });
-          const key = JSON.stringify([normalized(cell(row, 'productCode')), normalized(cell(row, 'Moneda'))]);
-          if (!groups[key]) groups[key] = [];
-          if (mode === 'simple' && groups[key].length) issue(index, t('productCode y Moneda duplicados con la fila') + ' ' + (groups[key][0].index + 1) + t('; "*" y vacío se consideran iguales.'));
-          const from = numeric(cell(row, 'RangoSumaInicial'));
-          const to = numeric(cell(row, 'RangoSumaFinal'));
-          if (mode === 'bands') {
-            if (!Number.isFinite(from) || !Number.isFinite(to)) issue(index, t('RangoSumaInicial y RangoSumaFinal deben ser números finitos con punto decimal y sin separadores de miles.'));
-            else if (from > to) issue(index, t('RangoSumaInicial debe ser menor o igual que RangoSumaFinal.'));
-          }
-          groups[key].push({ index: index, from: from, to: to });
+      // Fila de la tabla (en el orden de su cabecera) a partir de la del formulario; base = la fila guardada, si existe.
+      function tableRow(base, item) {
+        const header = snapshot.header;
+        const next = base ? base.slice() : header.map(() => '');
+        const editable = limitOnly ? ['Limite'] : ['productCode', 'Moneda'].concat(mode === 'bands' ? LIMIT_RANGES : [], ['Limite', 'TasaRiesgo'], LIMIT_PERCENTAGES);
+        if (!limitOnly) {
+          next[header.indexOf('IdContrato')] = String(c.id);
+          next[header.indexOf('CodigoContrato')] = String(c.code);
+        }
+        editable.forEach((field) => {
+          next[header.indexOf(field)] = field === 'productCode' || field === 'Moneda' ? limitText(item[field]).trim() : limitCanonical(item[field]);
         });
-        if (mode === 'bands') Object.keys(groups).forEach((key) => {
-          const sorted = groups[key].filter((band) => Number.isFinite(band.from) && Number.isFinite(band.to) && band.from <= band.to).sort((a, b) => a.from - b.from || a.to - b.to);
-          let previous = null;
-          sorted.forEach((band) => {
-            if (previous) {
-              const difference = band.from - previous.to;
-              if (difference <= 0) issue(band.index, t('La banda se solapa con la fila') + ' ' + (previous.index + 1) + '.');
-              else if (difference > 0.010001) issue(band.index, t('Hay un hueco respecto a la fila') + ' ' + (previous.index + 1) + t('; la banda siguiente debe comenzar como máximo 0.01 después del final anterior.'));
-            }
-            if (!previous || band.to > previous.to) previous = band;
-          });
-        });
-        setErrors(issues);
-        setNotice(issues.length ? '' : limitOnly ? t('El límite es válido.') : t('Los parámetros son válidos.'));
-        return issues.length === 0;
+        return next;
       }
-      function savedRows() {
-        const numbers = limitOnly ? ['Limite'] : percentages.concat(['Limite', 'TasaRiesgo'], mode === 'bands' ? ['RangoSumaInicial', 'RangoSumaFinal'] : []);
-        return rows.map((row) => {
-          const next = row.slice();
-          if (!limitOnly) {
-            next[snapshot.header.indexOf('IdContrato')] = String(c.id);
-            next[snapshot.header.indexOf('CodigoContrato')] = String(c.code);
-          }
-          numbers.forEach((field) => { next[snapshot.header.indexOf(field)] = canonical(cell(row, field)); });
-          return next;
-        });
-      }
-      function save() {
-        if (locked || !dirty || !validateRows()) return;
-        confirm({
-          title: limitOnly ? t('¿Guardar el límite por edificio del contrato?') : t('¿Guardar los parámetros del contrato?'),
-          content: limitOnly ? (snapshot.selected.length ? t('Solo cambia la columna Limite de las filas de este contrato.') : t('Se agregan a la tabla las filas copiadas para este contrato.')) + ' ' + t('Afecta los cálculos de las próximas cesiones de este contrato.')
-            : t('Estos cambios afectan los cálculos de las próximas cesiones de este contrato. No se modifica Configuration.'),
-          okText: t('Save'), cancelText: t('Cancel'),
-          onOk: () => run(t('Saving'), async function () {
-            const replacement = savedRows();
-            const fresh = await readTable();
-            if (!lifecycle.alive) return;
-            if (fresh.id !== snapshot.id || fresh.name !== snapshot.name || JSON.stringify(fresh.header) !== JSON.stringify(snapshot.header) || JSON.stringify(fresh.selected) !== JSON.stringify(snapshot.selected)) {
-              setNeedsRefresh(true);
-              throw new Error(t('La tabla o las filas de este contrato cambiaron desde la carga. No se guardó nada. Su borrador se conserva; use Actualizar para cargar los valores vigentes.'));
-            }
-            // Merge into the just-read table; never restore an earlier full-table snapshot.
-            const merged = [fresh.header];
-            let position = 0;
-            let remaining = fresh.selected.length;
-            fresh.data.slice(1).forEach((row) => {
-              if (!belongs(row, fresh.header)) { merged.push(row); return; }
-              if (position < replacement.length) merged.push(replacement[position++]);
-              remaining -= 1;
-              if (!remaining) while (position < replacement.length) merged.push(replacement[position++]);
-            });
-            if (!fresh.selected.length) replacement.forEach((row) => merged.push(row));
-            // A failed write/readback can be ambiguous: require a fresh read before another save.
+      function write(label, replacement, done) {
+        return run(label, async function () {
+          const fresh = await readTable();
+          if (!lifecycle.alive) return;
+          if (fresh.id !== snapshot.id || fresh.name !== snapshot.name || JSON.stringify(fresh.header) !== JSON.stringify(snapshot.header) || JSON.stringify(fresh.selected) !== JSON.stringify(snapshot.selected)) {
             setNeedsRefresh(true);
-            await command('AddOrUpdateTable', { id: fresh.id, name: fresh.name, data: JSON.stringify(merged) });
-            if (!lifecycle.alive) return;
-            p.onSaved();
-            const readback = await readTable();
-            if (!lifecycle.alive) return;
-            if (JSON.stringify(readback.header) !== JSON.stringify(fresh.header) || JSON.stringify(readback.selected) !== JSON.stringify(replacement))
-              throw new Error(t('El guardado fue enviado, pero la lectura posterior no coincide. El borrador se conserva; use Actualizar y revise los valores vigentes.'));
-            accept(readback);
-            setNotice(limitOnly ? t('Límite guardado y actualizado.') : t('Parámetros guardados y actualizados.'));
-          })
+            throw new Error(t('La tabla o las filas de este contrato cambiaron desde la carga. No se guardó nada; use Actualizar para cargar los valores vigentes.'));
+          }
+          // Merge into the just-read table; never restore an earlier full-table snapshot.
+          const merged = [fresh.header];
+          let position = 0;
+          let remaining = fresh.selected.length;
+          fresh.data.slice(1).forEach((row) => {
+            if (!belongs(row, fresh.header)) {
+              merged.push(row);
+              return;
+            }
+            if (position < replacement.length) merged.push(replacement[position++]);
+            remaining -= 1;
+            if (!remaining) while (position < replacement.length) merged.push(replacement[position++]);
+          });
+          if (!fresh.selected.length) replacement.forEach((row) => merged.push(row));
+          // A failed write/readback can be ambiguous: require a fresh read before another save.
+          setNeedsRefresh(true);
+          await command('AddOrUpdateTable', { id: fresh.id, name: fresh.name, data: JSON.stringify(merged) });
+          if (!lifecycle.alive) return;
+          p.onSaved();
+          const readback = await readTable();
+          if (!lifecycle.alive) return;
+          if (JSON.stringify(readback.header) !== JSON.stringify(fresh.header) || JSON.stringify(readback.selected) !== JSON.stringify(replacement))
+            throw new Error(t('El guardado fue enviado, pero la lectura posterior no coincide. Use Actualizar y revise los valores vigentes.'));
+          accept(readback);
+          setEditing(null);
+          setNotice(done);
         });
+      }
+      function saveRow(item) {
+        if (locked || !editing) return;
+        const replacement = snapshot.selected.slice();
+        if (editing.index < 0) replacement.push(tableRow(null, item));
+        else replacement[editing.index] = tableRow(snapshot.selected[editing.index], item);
+        write(t('Saving'), replacement, editing.index < 0 ? t('Registro agregado a la tabla.') : limitOnly ? t('Límite guardado y actualizado.') : t('Registro actualizado en la tabla.'));
+      }
+      function remove(index) {
+        if (locked) return;
+        write(t('Saving'), snapshot.selected.filter((row, at) => at !== index), t('Registro quitado de la tabla.'));
+      }
+      function blank() {
+        const item = {};
+        LIMIT_FIELDS.forEach((field) => {
+          item[field] = '';
+        });
+        item.productCode = '*';
+        item.Moneda = c.currency || '*';
+        return item;
       }
       const copySources = snapshot && !snapshot.selected.length ? snapshot.data.slice(1).reduce((ids, row) => {
         const id = String(row[snapshot.header.indexOf('IdContrato')]).trim();
@@ -1883,55 +2196,121 @@
         if (locked || !sourceId || snapshot.selected.length) return;
         confirm({
           title: t('¿Copiar los parámetros de otra generación?'),
-          content: t('Se reemplazará el borrador con las filas de la generación seleccionada del mismo código, asignadas a este contrato. Debe guardar después para aplicarlas.'),
-          okText: t('Copy'), cancelText: t('Cancel'),
+          content: t('Se agregan a la tabla, para este contrato, las filas de la generación seleccionada del mismo código.') + ' ' + t('Afecta los cálculos de las próximas cesiones de este contrato.'),
+          okText: t('Copy'),
+          cancelText: t('Cancel'),
           onOk: () => {
-            if (!lifecycle.alive || lifecycle.busy || p.disabled) return;
             const copied = snapshot.data.slice(1).filter((row) => String(row[snapshot.header.indexOf('CodigoContrato')]) === String(c.code) && String(row[snapshot.header.indexOf('IdContrato')]).trim() === sourceId).map((row) => {
               const next = row.slice();
               next[snapshot.header.indexOf('IdContrato')] = String(c.id);
               next[snapshot.header.indexOf('CodigoContrato')] = String(c.code);
               return next;
             });
-            draft(copied);
+            write(t('Saving'), copied, t('Filas copiadas y guardadas.'));
           }
         });
       }
-      const visibleFields = limitOnly ? ['Moneda', 'productCode', 'Limite'] : fields.filter((field) => mode === 'bands' || (field !== 'RangoSumaInicial' && field !== 'RangoSumaFinal'));
-      const columns = [{ title: t('Fila'), key: 'number', width: 65, fixed: 'left', render: (value, row, index) => index + 1 }].concat(visibleFields.map((field) => ({
-        title: field === 'TasaRiesgo' ? t('TasaRiesgo (tasa por mil)') : field === 'Limite' && mode === 'bands' ? t('Limite (capacidad de banda)') : field,
-        key: field, width: field.indexOf('Porcentaje') === 0 || field === 'TasaRiesgo' ? 180 : 150,
-        render: (value, row, index) => <A.Input data-param-field={field} data-param-row={index + 1} aria-label={t('Fila') + ' ' + (index + 1) + ' ' + field}
-          value={field === 'IdContrato' ? String(c.id) : field === 'CodigoContrato' ? String(c.code) : cell(row, field)}
-          readOnly={field === 'IdContrato' || field === 'CodigoContrato' || (limitOnly && field !== 'Limite')} disabled={locked} onChange={(event) => change(index, field, event.target.value)} />
-      })), limitOnly ? [] : [{ title: t('Actions'), key: 'actions', width: 110, render: (value, row, index) => <A.Button danger className="tx-action" data-param-remove={index + 1} disabled={locked} onClick={() => draft(rows.filter((item, at) => at !== index))}>{t('Remove')}</A.Button> }]);
+      const visible = limitOnly ? ['productCode', 'Moneda', 'Limite'] : ['productCode', 'Moneda'].concat(mode === 'bands' ? LIMIT_RANGES : [], ['Limite', 'TasaRiesgo'], LIMIT_PERCENTAGES);
+      const columns = [{ title: t('Fila'), key: 'number', width: 55, render: (value, row, index) => formatNumber(index + 1) }]
+        .concat(
+          visible.map((field) => ({
+            title: limitTitle(field),
+            key: field,
+            className: field === 'productCode' || field === 'Moneda' ? undefined : 'rcv-num',
+            render: (value, row) => {
+              const isText = field === 'productCode' || field === 'Moneda';
+              if (!row[field].trim()) return <span className="rcv-col">{isText ? t('(cualquiera)') : '—'}</span>;
+              return isText ? row[field] : signedNumber(row[field], LIMIT_PERCENTAGES.indexOf(field) >= 0 ? formatPercentNumber(row[field]) : formatNumber(row[field]));
+            }
+          }))
+        )
+        .concat([
+          {
+            title: t('Actions'),
+            key: 'actions',
+            width: limitOnly ? 70 : 100,
+            render: (value, row, index) => (
+              <span className="rcv-acts">
+                <A.Tooltip title={t('Edit')}>
+                  <A.Button size="small" type="text" icon={<Ico n="edit" />} aria-label={t('Edit')} data-param-edit={index + 1} disabled={locked} onClick={() => setEditing({ index: index })} />
+                </A.Tooltip>
+                {limitOnly ? null : (
+                  <A.Popconfirm
+                    title={rows.length === 1 ? t('¿Quitar la única fila? El contrato quedará sin configuración en la tabla y sus cesiones no podrán calcularse con ella.') : t('¿Quitar la fila {{row}} de la tabla?', { row: index + 1 })}
+                    okText={t('Remove')}
+                    cancelText={t('Cancel')}
+                    okButtonProps={{ danger: true }}
+                    disabled={locked}
+                    onConfirm={() => remove(index)}
+                  >
+                    <A.Button size="small" type="text" danger icon={<Ico n="trash" />} aria-label={t('Remove')} data-param-remove={index + 1} disabled={locked} />
+                  </A.Popconfirm>
+                )}
+              </span>
+            )
+          }
+        ]);
+      columns.unshift(columns.pop());
+      const addButton = limitOnly ? null : (
+        <A.Button className="tx-action" icon={<Ico n="plus" />} disabled={locked} data-param-add="1" onClick={() => setEditing({ index: -1 })}>{t('Agregar registro')}</A.Button>
+      );
       return (
         <div className="tx-section">
-          <div className="tx-section-title">{(limitOnly ? t('Filas del contrato en cfgLimiteContratoReaseguro') : t('Parameters')) + (dirty ? ' · ' + t('Unsaved changes') : '')}</div>
-          {limitOnly ? <A.Alert type="info" showIcon style={{ marginBottom: 8 }} message={t('Solo es editable Limite (límite de suma asegurada por edificio): obligatorio, mayor que cero, con punto decimal y sin separadores de miles.')} />
-            : <A.Alert type="info" showIcon style={{ marginBottom: 8 }} message={t('El modo de Parameters se determina con la Configuration guardada; los porcentajes se editan en escala 0–100 (35 = 35 %).')} />}
-          {limitOnly ? null : modeError ? <A.Alert type="error" showIcon message={modeError} /> : mode === 'none' ? <A.Alert type="info" showIcon message={t('Este contrato no usa la tabla de parámetros. Edite su comportamiento en Configuration.')} /> : <A.Alert type="info" message={mode === 'bands' ? t('Modo bandas: rangos por producto y moneda, con capacidad por banda.') : t('Modo simple: una fila por producto y moneda, sin rangos.')} />}
-          {limitOnly && snapshot && !rows.length ? <A.Alert type="warning" showIcon message={t('Este contrato no tiene límite configurado')}
-            description={copySources.length ? t('Puede copiar las filas de otra generación del mismo código y después guardarlas.') : t('No hay otra generación del mismo código con filas para copiar.')} /> : null}
-          {errors.length ? <A.Alert type="error" showIcon message={limitOnly ? t('Revise el límite') : t('Revise los parámetros')} description={<ul>{errors.map((error, index) => <li key={index}>{error}</li>)}</ul>} /> : null}
-          {needsRefresh ? <A.Alert type="warning" showIcon message={t('Es necesario actualizar la tabla antes de volver a guardar. El borrador no se ha descartado.')} /> : null}
-          {notice ? <A.Alert type="success" showIcon message={notice} /> : null}
-          <div className="tx-toolbar"><A.Button className="tx-action" disabled={!!busy || p.disabled} onClick={refresh}>{t('Actualizar')}</A.Button></div>
-          {mode !== 'none' && !modeError && snapshot ? (
-            <div>
-              {copySources.length ? <div className="tx-toolbar">
-                <A.Select aria-label={t('Generación del mismo contrato')} placeholder={t('Generación del mismo contrato')} value={sourceId} style={{ width: 280 }} disabled={locked} onChange={setSourceId} options={copySources.map((id) => ({ value: id, label: c.code + ' · ' + id }))} />
-                <A.Button className="tx-action" disabled={locked || !sourceId} onClick={copy}>{t('Copiar parámetros')}</A.Button>
-              </div> : null}
-              <A.Table size="small" rowKey={(row, index) => String(index)} dataSource={rows} columns={columns} pagination={false} scroll={limitOnly ? undefined : { x: mode === 'bands' ? 2300 : 2000 }} />
-              <div className="tx-toolbar">
-                {limitOnly ? null : <A.Button className="tx-action" disabled={locked} onClick={add}>{t('Agregar fila')}</A.Button>}
-                <A.Button className="tx-action" disabled={locked} onClick={validateRows}>{t('Validate')}</A.Button>
-                <A.Button type="primary" className="tx-action" disabled={locked || !dirty} loading={busy === t('Saving')} onClick={save}>{t('Save')}</A.Button>
-              </div>
+          <div className="tx-section-title">{limitOnly ? t('Filas del contrato en cfgLimiteContratoReaseguro') : t('Parameters') + ' · cfgLimiteContratoReaseguro'}</div>
+          {limitOnly ? (
+            <A.Alert type="info" showIcon style={{ marginBottom: 8 }} message={t('Solo se puede editar el límite de suma asegurada por edificio. Es obligatorio y debe ser mayor que cero. Ejemplo: 1,234.56.')} />
+          ) : (
+            <A.Alert type="info" showIcon style={{ marginBottom: 8 }} message={t('Filas de este contrato en la tabla. Agregar, Editar y Quitar abren un formulario y graban la tabla al confirmar; los porcentajes van en escala 0–100 (35 = 35 %).')} />
+          )}
+          {limitOnly ? null : modeError ? (
+            <A.Alert type="warning" showIcon message={t('No se pudo leer la Configuration guardada; los rangos se piden según las filas existentes.')} description={modeError} />
+          ) : reads === 'none' ? (
+            <A.Alert type="warning" showIcon message={t('La Configuration guardada de este contrato no lee esta tabla: las filas se guardan, pero no afectan sus cesiones mientras no la use.')} />
+          ) : (
+            <A.Alert type="info" message={mode === 'bands' ? t('Modo bandas: rangos por producto y moneda, con capacidad por banda.') : t('Modo simple: una fila por producto y moneda, sin rangos.')} />
+          )}
+          {snapshot && !rows.length ? (
+            <div className="rcv-lempty">
+              <A.Alert
+                type="warning"
+                showIcon
+                message={limitOnly ? t('Este contrato no tiene límite configurado') : t('Este contrato no tiene filas en la tabla.')}
+                description={copySources.length ? t('Puede copiar las filas de otra generación del mismo código.') + (limitOnly ? '' : ' ' + t('O agregar un registro nuevo.')) : limitOnly ? t('No hay otra generación del mismo código con filas para copiar.') : t('Agregue un registro nuevo para este contrato.')}
+              />
             </div>
           ) : null}
-          {busy ? <A.Spin spinning tip={busy}><div style={{ minHeight: 35 }} /></A.Spin> : null}
+          {errors.length && !editing ? <A.Alert type="error" showIcon message={t('No se pudo completar la operación')} description={<ul>{errors.map((error, index) => <li key={index}>{error}</li>)}</ul>} /> : null}
+          {needsRefresh ? <A.Alert type="warning" showIcon message={t('Es necesario actualizar la tabla antes de volver a guardar.')} /> : null}
+          {notice ? <A.Alert type="success" showIcon message={notice} /> : null}
+          <div className="tx-toolbar">
+            {snapshot ? addButton : null}
+            {copySources.length ? (
+              <React.Fragment>
+                <A.Select aria-label={t('Generación del mismo contrato')} placeholder={t('Generación del mismo contrato')} value={sourceId} style={{ width: 280 }} disabled={locked} onChange={setSourceId} options={copySources.map((id) => ({ value: id, label: c.code + ' · ' + id }))} />
+                <A.Button className="tx-action" disabled={locked || !sourceId} onClick={copy}>{t('Copiar parámetros')}</A.Button>
+              </React.Fragment>
+            ) : null}
+            <A.Button className="tx-action" icon={<Ico n="reload" />} disabled={!!busy || p.disabled} onClick={refresh}>{t('Actualizar')}</A.Button>
+          </div>
+          {snapshot && rows.length ? <A.Table size="small" rowKey={(row, index) => String(index)} dataSource={rows} columns={columns} pagination={false} scroll={{ x: 'max-content' }} /> : null}
+          {busy && !editing ? <A.Spin spinning tip={busy}><div style={{ minHeight: 35 }} /></A.Spin> : null}
+          {editing ? (
+            <LimitRowModal
+              contract={c}
+              mode={mode}
+              index={editing.index}
+              row={editing.index < 0 ? blank() : rows[editing.index]}
+              rows={rows}
+              busy={!!busy}
+              blocked={needsRefresh || !!p.disabled}
+              errors={errors}
+              onSave={saveRow}
+              onClose={() => {
+                setEditing(null);
+                setErrors([]);
+              }}
+            />
+          ) : null}
         </div>
       );
     };
@@ -1957,13 +2336,10 @@
       const [contextStarted, setContextStarted] = useState(false);
       const [results, setResults] = useState(null);
       const [resultNote, setResultNote] = useState('');
-      const [paramsDirty, setParamsDirty] = useState(false);
       const [paramsBusy, setParamsBusy] = useState(false);
-      const [onParametersState] = useState(() => (state) => {
-        lifecycle.paramsDirty = state.dirty;
-        lifecycle.paramsBusy = state.busy;
-        setParamsDirty(state.dirty);
-        setParamsBusy(state.busy);
+      const [onParametersBusy] = useState(() => (working) => {
+        lifecycle.paramsBusy = working;
+        setParamsBusy(working);
       });
       function parametersSaved() {
         setResults(null);
@@ -1978,20 +2354,6 @@
         const result = await exe(name, data, options);
         if (!result || !result.ok) throw new Error(result && result.msg ? result.msg : t('No answer from the server.'));
         return result;
-      }
-      async function fullContract(id) {
-        const result = await command('GetContracts', { filter: 'id=' + id, include: ['Tags'] });
-        const row = Array.isArray(result.outData) ? result.outData.filter((item) => item.id === id)[0] : null;
-        if (!row) throw new Error(t('The contract could not be read.'));
-        if (!Array.isArray(row.Tags)) throw new Error(t('The complete contract tags could not be read. Saving is disabled to preserve them.'));
-        return row;
-      }
-      async function effectiveYaml(row) {
-        if (!row.configStoreId) return row.config || '';
-        const result = await command('RepoConfigStore', { operation: 'GET', filter: 'id=' + Number(row.configStoreId) });
-        const store = Array.isArray(result.outData) ? result.outData[0] : null;
-        if (!store || typeof store.config !== 'string') throw new Error(t('The linked Config Store YAML could not be read.'));
-        return store.config;
       }
       async function run(label, action) {
         if (lifecycle.busy || lifecycle.paramsBusy || !lifecycle.alive) return;
@@ -2025,8 +2387,8 @@
       useEffect(() => {
         lifecycle.alive = true;
         run(t('Loading'), async function () {
-          const row = await fullContract(c.id);
-          const current = await effectiveYaml(row);
+          const row = await readContract(c.id);
+          const current = await contractYaml(row);
           if (!lifecycle.alive) return;
           setLinked(row.configStoreId || null);
           setText(current);
@@ -2058,9 +2420,9 @@
       function loadFromContract() {
         if (!sourceId || locked || linked) return;
         replaceEditor(() => run(t('Loading'), async function () {
-          const row = await fullContract(sourceId);
+          const row = await readContract(sourceId);
           if (!row.active) throw new Error(t('The source contract is no longer active.'));
-          const current = await effectiveYaml(row);
+          const current = await contractYaml(row);
           if (lifecycle.alive) editText(current);
         }));
       }
@@ -2077,11 +2439,11 @@
         }
       }
       function save() {
-        if (locked || linked || lifecycle.paramsDirty) return;
+        if (locked || linked) return;
         run(t('Saving'), async function () {
           const cfg = validateBehaviour(text);
           // AddOrUpdateContract replaces the entity (and its Tags), not a patch. Read immediately before UPDATE.
-          const fresh = await fullContract(c.id);
+          const fresh = await readContract(c.id);
           if (fresh.configStoreId) {
             setLinked(fresh.configStoreId);
             throw new Error(t('This contract is now linked to a Config Store. Nothing was saved. Close and reopen Behaviour to load its current configuration.'));
@@ -2161,39 +2523,32 @@
       }
       function close() {
         if (lifecycle.busy || lifecycle.paramsBusy) return;
-        if (!dirty && !lifecycle.paramsDirty) { p.onClose(); return; }
+        if (!dirty) { p.onClose(); return; }
         A.Modal.confirm({
           title: t('¿Descartar los cambios sin guardar?'),
-          content: t('Hay cambios sin guardar en Configuration o Parameters.'),
+          content: t('Hay cambios sin guardar en Configuration.'),
           okText: t('Discard'), cancelText: t('Cancel'), onOk: () => { if (!lifecycle.busy && !lifecycle.paramsBusy) p.onClose(); }
         });
       }
-      const simulationMoneyFormatters = {};
       function simulationMoney(value, row) {
-        if (value === undefined || value === null) return '';
-        const currency = String(row.currency || 'USD').substring(0, 3);
-        if (!simulationMoneyFormatters[currency]) {
-          try {
-            simulationMoneyFormatters[currency] = new Intl.NumberFormat(localStorage.isoCode || 'en-US', { style: 'currency', currency: currency, minimumFractionDigits: 2, maximumFractionDigits: 2 });
-          } catch (e) {
-            // Match the native money formatter's USD fallback for an invalid currency/locale.
-            simulationMoneyFormatters[currency] = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 });
-          }
-        }
-        return simulationMoneyFormatters[currency].format(value);
+        const code = String(row.currency || 'USD').substring(0, 3);
+        const currency = /^[a-z]{3}$/i.test(code) ? code : 'USD';
+        return signedNumber(value, Number(value).toLocaleString('en-US', {
+          style: 'currency', currency: currency, minimumFractionDigits: 2, maximumFractionDigits: 2
+        }));
       }
-      const simulationPercent = (value) => value === undefined || value === null ? '' : Math.round(Number(value) * 10000) / 100 + '%';
+      const simulationPercent = (value) => signedNumber(value, formatNumber(Math.round(Number(value) * 10000) / 100) + '%');
       const columns = [
         { title: t('Line'), dataIndex: 'lineId', width: 150, fixed: 'left' },
         { title: t('Cedant'), children: [
-          { title: t('Sum Insured'), dataIndex: 'sumInsuredCedant', width: 140, render: (value, row) => <span style={{ color: 'blue' }}>{simulationMoney(value, row)}</span> },
+          { title: t('Sum Insured'), dataIndex: 'sumInsuredCedant', width: 140, render: simulationMoney },
           { title: '%', dataIndex: 'proportionCed', width: 90, render: simulationPercent },
           { title: t('Premium'), dataIndex: 'premiumCedant', width: 130, render: simulationMoney },
           { title: t('Commission'), dataIndex: 'comissionCedant', width: 130, render: simulationMoney },
           { title: t('Commission Extra'), dataIndex: 'comissionCedantExtra', width: 140, render: simulationMoney }
         ] },
         { title: t('Reinsurer'), children: [
-          { title: t('Sum Insured'), dataIndex: 'sumInsuredRe', width: 140, render: (value, row) => <span style={{ color: 'blue' }}>{simulationMoney(value, row)}</span> },
+          { title: t('Sum Insured'), dataIndex: 'sumInsuredRe', width: 140, render: simulationMoney },
           { title: '%', dataIndex: 'proportionRe', width: 90, render: simulationPercent },
           { title: t('Premium'), dataIndex: 'premiumRe', width: 130, render: simulationMoney }
         ] },
@@ -2214,9 +2569,8 @@
           <BehaviourYamlEditor label={t('Behaviour YAML')} value={text} onChange={editText} readOnly={locked || !!linked} height={420} />
           <div className="tx-toolbar">
             <A.Button className="tx-action" disabled={locked} onClick={validate}>{t('Validate')}</A.Button>
-            <A.Button type="primary" className="tx-action" disabled={locked || !!linked || !dirty || paramsDirty} loading={busy === t('Saving')} onClick={save}>{t('Save')}</A.Button>
+            <A.Button type="primary" className="tx-action" disabled={locked || !!linked || !dirty} loading={busy === t('Saving')} onClick={save}>{t('Save')}</A.Button>
           </div>
-          {paramsDirty ? <A.Alert type="info" message={t('Guarde los parámetros o descarte su borrador con Actualizar en Parameters antes de guardar Configuration.')} /> : null}
         </div>
       );
       const simulation = (
@@ -2230,8 +2584,8 @@
           </div>
           {mode === 'basic' ? (
             <A.Form layout="vertical"><A.Row gutter={16}>
-              <A.Col span={12}><A.Form.Item label={t('Sum insured')} required><A.InputNumber aria-label={t('Sum insured')} value={insuredSum} disabled={locked} onChange={(value) => { setInsuredSum(value); setError(''); setResults(null); setResultNote(''); }} /></A.Form.Item></A.Col>
-              <A.Col span={12}><A.Form.Item label={t('Premium')} required><A.InputNumber aria-label={t('Premium')} value={premium} disabled={locked} onChange={(value) => { setPremium(value); setError(''); setResults(null); setResultNote(''); }} /></A.Form.Item></A.Col>
+              <A.Col span={12}><A.Form.Item label={t('Sum insured')} required><A.InputNumber {...numberInputProps} aria-label={t('Sum insured')} value={insuredSum} disabled={locked} onChange={(value) => { setInsuredSum(value); setError(''); setResults(null); setResultNote(''); }} /></A.Form.Item></A.Col>
+              <A.Col span={12}><A.Form.Item label={t('Premium')} required><A.InputNumber {...numberInputProps} aria-label={t('Premium')} value={premium} disabled={locked} onChange={(value) => { setPremium(value); setError(''); setResults(null); setResultNote(''); }} /></A.Form.Item></A.Col>
             </A.Row></A.Form>
           ) : <BehaviourYamlEditor label={t('Simulation context YAML')} value={contextText} onChange={(value) => { setContextText(value); setError(''); setResults(null); setResultNote(''); }} readOnly={locked} height={220} />}
           <div className="tx-toolbar"><A.Button type="primary" className="tx-action" disabled={locked} loading={busy === t('Simulating')} onClick={simulate}>{t('Simulate')}</A.Button></div>
@@ -2256,7 +2610,7 @@
                 items={[{ key: 'simulation', label: t('Simulation'), children: simulation }, { key: 'configuration', label: t('Configuration'), children: configuration },
                   { key: 'parameters', label: t('Parameters'), disabled: !loaded || !!busy, children: loaded ? <div>
                     {dirty ? <A.Alert type="warning" showIcon message={t('Configuration tiene cambios sin guardar. Parameters usa únicamente la Configuration guardada, no el borrador del editor.')} /> : null}
-                    <ParametersPanel key={c.id} contract={c} savedYaml={savedText} disabled={!!busy || !loaded} onState={onParametersState} onSaved={parametersSaved} />
+                    <ParametersPanel key={c.id} contract={c} savedYaml={savedText} disabled={!!busy || !loaded} onBusy={onParametersBusy} onSaved={parametersSaved} />
                   </div> : null }]} />
             </A.Spin>
           </div>
@@ -2264,34 +2618,53 @@
       );
     };
 
-    // MSN-000127 · «Límite por edificio»: modal tx-drawer sobre ParametersPanel en modo limitOnly (solo contratos CP1).
+    // MSN-000127 · «Límite por edificio» (limitOnly, solo contratos CP1) y MSN-000019 · «Configuración de límites» (toda
+    // vigencia): modal tx-drawer sobre ParametersPanel. La configuración completa lee antes la Configuration vigente del
+    // contrato, de la que sale el modo (simple o bandas).
     const LimitModal = (p) => {
       const c = p.contract;
-      const lifecycle = useState(() => ({ busy: false, dirty: false }))[0];
+      const limitOnly = !!p.limitOnly;
+      const lifecycle = useState(() => ({ alive: true, busy: false }))[0];
       const [busy, setBusy] = useState(false);
-      const [onState] = useState(() => (state) => {
-        lifecycle.dirty = state.dirty;
-        lifecycle.busy = state.busy;
-        setBusy(state.busy);
+      const [yaml, setYaml] = useState(limitOnly ? '' : null);
+      const [yamlError, setYamlError] = useState('');
+      const [onBusy] = useState(() => (working) => {
+        lifecycle.busy = working;
+        setBusy(working);
       });
+      useEffect(() => {
+        lifecycle.alive = true;
+        if (!limitOnly)
+          readContract(c.id)
+            .then(contractYaml)
+            .then((text) => {
+              if (lifecycle.alive) setYaml(text);
+            })
+            .catch((e) => {
+              if (!lifecycle.alive) return;
+              setYamlError(errorText(e));
+              setYaml('');
+            });
+        return () => {
+          lifecycle.alive = false;
+        };
+      }, [c.id]);
       function close() {
-        if (lifecycle.busy) return;
-        if (!lifecycle.dirty) { p.onClose(); return; }
-        A.Modal.confirm({
-          title: t('¿Descartar los cambios sin guardar?'),
-          content: t('Hay cambios sin guardar en el límite por edificio.'),
-          okText: t('Discard'), cancelText: t('Cancel'), onOk: () => { if (!lifecycle.busy) p.onClose(); }
-        });
+        if (!lifecycle.busy) p.onClose();
       }
       return (
-        <A.Modal open className="tx-drawer rcv-limit" width={720} maskClosable={false} closable={!busy} keyboard={!busy} onCancel={close}
-          title={<span className="rcv-sec-title"><span>{t('Límite por edificio')}</span><span className="rcv-sec-sub">{t('Contract No.') + ' ' + c.id + ' · ' + c.code + ' · ' + c.name}</span></span>}
+        <A.Modal open className="tx-drawer rcv-limit" width={limitOnly ? 720 : Math.min(1200, window.innerWidth - 32)} maskClosable={false} closable={!busy} keyboard={!busy} onCancel={close}
+          title={<span className="rcv-sec-title"><span>{limitOnly ? t('Límite por edificio') : t('Configuración de límites')}</span><span className="rcv-sec-sub">{t('Contract No.') + ' ' + c.id + ' · ' + c.code + ' · ' + c.name}</span></span>}
           footer={[<A.Button key="close" className="tx-action" disabled={busy} onClick={close}>{t('Close')}</A.Button>]}>
           <div className="tx-toolbar">
             <span>CodigoContrato</span><A.Input readOnly aria-label="CodigoContrato" data-limit-field="CodigoContrato" value={String(c.code)} style={{ width: 120 }} />
             <span>IdContrato</span><A.Input readOnly aria-label="IdContrato" data-limit-field="IdContrato" value={String(c.id)} style={{ width: 120 }} />
           </div>
-          <ParametersPanel key={c.id} contract={c} limitOnly onState={onState} onSaved={() => undefined} />
+          {yaml === null ? (
+            <A.Spin spinning tip={t('Loading')}><div style={{ minHeight: 60 }} /></A.Spin>
+          ) : (
+            <ParametersPanel key={c.id} contract={c} limitOnly={limitOnly} savedYaml={yaml} configError={yamlError} onBusy={onBusy} onSaved={() => undefined} />
+          )}
         </A.Modal>
       );
     };
@@ -2310,7 +2683,8 @@
       const [modal, setModal] = useState(null);
       const [panel, setPanel] = useState(false);
       const [behaviourContract, setBehaviourContract] = useState(null);
-      const [limitContract, setLimitContract] = useState(null);
+      // Modal de filas de cfgLimiteContratoReaseguro: { contract, limitOnly }.
+      const [limit, setLimit] = useState(null);
 
       const load = (notify) => {
         setLoading(true);
@@ -2343,16 +2717,11 @@
           const items = periodsOf(code);
           return { key: 'G' + code, code: code, ref: referenceOf(items), count: items.length };
         });
-      const group = selCode === null ? null : (() => {
-        const items = periodsOf(selCode);
-        return items.length ? { code: selCode, items: items, ref: referenceOf(items) } : null;
-      })();
-      const selected = group ? group.items.filter((c) => c.id === selId)[0] || null : null;
+      const periods = selCode === null ? [] : periodsOf(selCode);
+      const selected = periods.filter((c) => c.id === selId)[0] || null;
       const opts = {
         type: uniq(contracts.map((c) => c.type)).sort(byText).map((v) => ({ value: v, label: t(v) })),
-        flow: uniq(contracts.map((c) => c.state).filter((v) => !!v)).sort(byText).map((v) => ({ value: v, label: v })),
-        period: uniq(contracts.map((c) => c.period).filter((v) => v !== null && v !== undefined)).sort((a, b) => a - b).map((v) => ({ value: v, label: periodLabel(v) })),
-        currency: uniq(contracts.map((c) => c.currency).filter((v) => !!v)).sort(byText).map((v) => ({ value: v, label: v }))
+        flow: uniq(contracts.map((c) => c.state).filter((v) => !!v)).sort(byText).map((v) => ({ value: v, label: v }))
       };
       const search = () => setApplied({ text: text, type: type, flow: flow });
       const refresh = () => load(true);
@@ -2362,8 +2731,8 @@
         setSelCode(code);
         setSelId(ref ? ref.id : null);
       };
-      // MSN-000310 · Tras crear el contrato: releer y dejar seleccionados su código y su vigencia.
-      const created = (id, code) => {
+      // MSN-000310 / MSN-000019 · Tras crear o editar el contrato: releer y dejar seleccionados su código y su vigencia.
+      const saved = (id, code) => {
         setModal(null);
         load(false).then(() => {
           setSelCode(code);
@@ -2380,9 +2749,9 @@
           <A.Tooltip title={!selected ? SELECT_PERIOD() : ''}>
             <A.Button className="tx-action" icon={<Ico n="edit" />} disabled={!selected} onClick={() => setBehaviourContract(selected)}>{t('Behaviour')}</A.Button>
           </A.Tooltip>
-          {selected && selected.code.trim() === 'CP1' ? (
-            <A.Button className="tx-action" icon={<Ico n="building" />} onClick={() => setLimitContract(selected)}>{t('Límite por edificio')}</A.Button>
-          ) : null}
+          <A.Tooltip title={!selected ? SELECT_PERIOD() : ''}>
+            <A.Button className="tx-action" icon={<Ico n="doc" />} disabled={!selected} onClick={() => setLimit({ contract: selected, limitOnly: false })}>{t('Configuración de límites')}</A.Button>
+          </A.Tooltip>
           <span className="rcv-push" />
           {selected ? <WorkflowStatus key={selected.id} process={selected.process} onMoved={() => load(false)} /> : null}
         </React.Fragment>
@@ -2397,17 +2766,15 @@
             </div>
             <div className="tx-body">
               <div className="tx-section rcv-sec rcv-top">
-                <div className="tx-section-title rcv-sec-title">
-                  <span>{t('Contracts')}</span>
-                  <span className="rcv-sec-sub">{t('Total') + ': ' + codeRows.length}</span>
-                </div>
                 <div className="tx-toolbar">
+                  <span className="tx-section-title">{t('Contracts')}</span>
                   <A.Button type="primary" className="tx-action" icon={<Ico n="plus" />} onClick={() => setModal({ id: null })}>
                     {t('New')}
                   </A.Button>
                   <A.Button className="tx-action" icon={<Ico n="reload" />} onClick={refresh}>
                     {t('Refresh')}
                   </A.Button>
+                  <span className="rcv-sec-sub">{t('Total') + ': '}{numberCell(codeRows.length)}</span>
                   <span className="rcv-push" />
                   <A.Input className="rcv-q" allowClear placeholder={t('Code or name')} value={text} onChange={(e) => setText(e.target.value)} onPressEnter={search} />
                   <A.Select className="rcv-filter" allowClear placeholder={t('Contract type')} options={opts.type} value={type} onChange={(v) => setType(v)} />
@@ -2419,13 +2786,10 @@
                 {err ? <A.Alert type="error" showIcon message={t('The contracts could not be read.')} description={err} style={{ margin: '0 0 4px' }} /> : null}
                 <CodeGrid rows={codeRows} loading={loading} selCode={selCode} onSelect={selectCode} />
               </div>
-              {group ? (
-                <ValidityPeriods group={group} selId={selId} onSelect={(id) => setSelId(id)} actions={actions} />
+              {periods.length ? (
+                <ValidityPeriods rows={periods} selId={selId} onSelect={(id) => setSelId(id)} actions={actions} />
               ) : (
                 <div className="tx-section rcv-sec rcv-bottom">
-                  <div className="tx-section-title rcv-sec-title">
-                    <span>{t('Contract validity periods')}</span>
-                  </div>
                   <div className="rcv-empty">
                     <A.Empty description={t('Select a contract from the list to see its validity periods.')} />
                   </div>
@@ -2433,11 +2797,11 @@
               )}
             </div>
           </div>
-          {modal && modal.id === null ? <NewContractModal contracts={contracts} onClose={() => setModal(null)} onCreated={created} /> : null}
-          {editing ? <ContractModal contract={editing} opts={opts} onClose={() => setModal(null)} /> : null}
+          {modal && modal.id === null ? <ContractFormModal contracts={contracts} onClose={() => setModal(null)} onSaved={saved} /> : null}
+          {editing ? <ContractFormModal key={editing.id} contractId={editing.id} contracts={contracts} onClose={() => setModal(null)} onSaved={saved} /> : null}
           {panel && selected ? <ParticipantsPanel key={selected.id} contract={selected} onClose={() => setPanel(false)} /> : null}
           {behaviourContract ? <BehaviourPanel key={behaviourContract.id} contract={behaviourContract} onClose={() => setBehaviourContract(null)} onSaved={refresh} /> : null}
-          {limitContract ? <LimitModal key={limitContract.id} contract={limitContract} onClose={() => setLimitContract(null)} /> : null}
+          {limit ? <LimitModal key={limit.contract.id + (limit.limitOnly ? '-L' : '-C')} contract={limit.contract} limitOnly={limit.limitOnly} onClose={() => setLimit(null)} /> : null}
         </div>
       );
     };

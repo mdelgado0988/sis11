@@ -412,7 +412,8 @@
             try {
                 if(!policyId) return;
                 setLoadingCov(true)
-                const response = await exe('RepoLifePolicy',{ operation:'GET', filter:`id=${ policyId }`, include:['Coverages.Loadings.RiskType','Product']})
+                // MSN-000018: without 'Product' (434 KB of the 451 KB answer on 740625); the view never reads it.
+                const response = await exe('RepoLifePolicy',{ operation:'GET', filter:`id=${ policyId }`, include:['Coverages.Loadings.RiskType']})
                 const policy = response.outData && response.outData[0];
                 if(!policy) throw 'No fue posible cargar la póliza.';
                 const { Coverages, active, start } = policy;
@@ -430,7 +431,9 @@
                     exe('RepoCession', { operation:'GET', filter:'lifePolicyId=' + policyId + ' AND overwritten=0', size:0 }).catch(function(){ return { outData: [] }; }),
                     exe('RepoCoCession', { operation:'GET', filter:'lifePolicyId=' + policyId + ' AND parentCoCession IS NULL AND overwritten=0', include:['Contact'], size:0 }).catch(function(){ return { outData: [] }; }),
                     exe('LoadEntities', { entity:'Contact', fields:'id,name,middlename,surname1,surname2,isPerson', filter:"exists (select 1 from contactRole r where r.contactId = contact.id and r.role = 'REI')" }).catch(function(){ return { outData: [] }; }),
-                    exe('LoadEntities', { entity:'Contact', fields:'id,name,middlename,surname1,surname2,isPerson' }).catch(function(){ return { outData: [] }; }),
+                    // MSN-000018: only contacts with a reinsurance role (REI/RIN, as Reinsurance.contactRoles). Without a filter this
+                    // loaded every contact of the environment (541,114) and the view stayed loading for minutes.
+                    exe('LoadEntities', { entity:'Contact', fields:'id,name,middlename,surname1,surname2,isPerson', filter:"exists (select 1 from contactRole r where r.contactId = contact.id and r.role in ('REI','RIN'))" }).catch(function(){ return { outData: [] }; }),
                     exe('LoadEntities', { entity:'Contact', fields:'id,name,middlename,surname1,surname2,isPerson', filter:"exists (select 1 from contactRole r where r.contactId = contact.id and r.role = 'COI')" }).catch(function(){ return { outData: [] }; })
                 ]);
                 const formatContact = function(contact){
