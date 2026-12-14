@@ -26,6 +26,7 @@ Este registro inicia el **14 de diciembre de 2026**. Las migraciones anteriores 
 | Vista | `viewConsultaContactos` | UAT → DEV | 30 | 2026-12-14 |
 | Vista | `ChangeCoverageSuretyEndorsement` | UAT → DEV | 54 | 2026-12-14 |
 | Vista | `ChangeInsuredSumEndorsement` | UAT → DEV | 57 | 2026-12-14 |
+| Vista | `LoadingEndorsementManager` | UAT → DEV | 31 | 2026-12-14 |
 | Tabla dinámica | `CommissionSchemeTbl` | UAT → DEV | 1350 | 2026-12-14 |
 
 ## Cambios sincronizados
@@ -39,6 +40,7 @@ Este registro inicia el **14 de diciembre de 2026**. Las migraciones anteriores 
 - `viewConsultaContactos`: ajustes en la búsqueda y presentación de contactos.
 - `ChangeCoverageSuretyEndorsement`: actualización de la vista de extensión o reducción de vigencia por cobertura.
 - `ChangeInsuredSumEndorsement`: actualización de la vista de endoso de cambio de suma asegurada detectada entre los cambios locales.
+- `LoadingEndorsementManager`: actualización de la administración de endosos de recargos y descuentos.
 - `CommissionSchemeTbl`: contenido completo actualizado desde el archivo local.
 
 ## Verificación
@@ -56,3 +58,15 @@ El **14 de diciembre de 2026** se sincronizaron y verificaron en DEV:
 - `ChangeInsuredSumEndorsement` → DEV ID `57`.
 
 Ambas vistas coincidieron con los archivos locales mediante longitud y hash SHA-256.
+
+## Nueva sincronización de comandos y vistas
+
+El **14 de diciembre de 2026** se sincronizaron desde UAT hacia DEV los cambios locales de:
+
+- `cmdDocumentoRamoTecnicoDTO` → DEV ID `782`.
+- `cmdGenertFormatoEmdoso` → DEV ID `740`.
+- `ChangeCoverageSuretyEndorsement` → DEV ID `54`.
+- `ChangeInsuredSumEndorsement` → DEV ID `57`.
+- `LoadingEndorsementManager` → DEV ID `31`.
+
+La verificación confirmó coincidencia de longitud y hash SHA-256 entre DEV y los archivos locales.

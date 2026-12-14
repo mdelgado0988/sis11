@@ -79,6 +79,7 @@
   const [covCode, setCovCode] = useState(null);
   const [coverageInputs, setCoverageInputs] = useState({});
   const [autoSumSelectors, setAutoSumSelectors] = useState({});
+  const [carFixedSumCodes, setCarFixedSumCodes] = useState({});
   const [effectiveDate, setEffectiveDate] = useState(null);
   const [payPlanPreview, setPayPlanPreview] = useState([]);
   const [surcharge, setSurcharge] = useState(0);
@@ -245,9 +246,42 @@
   // A (20), B (21), C (22), D (23), E/F (24) y G (25). Las demas (equipo, maquinaria, clausulas
   // y endosos) no se dibujan, pero siguen en el calculo, en el endoso y en la ejecucion.
   const carMainCoverageCodes = ['20', '21', '22', '23', '24', '25'];
+  const isCarPolicy = function () {
+    return !!(policy && txt(policy.lob) === '96' && txt(policy.productCode).toUpperCase() === 'CAR');
+  };
   const isCoverageShown = function (code) {
-    if (!(policy && txt(policy.lob) === '96' && txt(policy.productCode).toUpperCase() === 'CAR')) return true;
+    if (!isCarPolicy()) return true;
     return carMainCoverageCodes.indexOf(txt(code)) >= 0;
+  };
+  // MSN-000006: aumento de suma del CAR. Las coberturas se piden en el orden A, B, C, D, E/F, G; se digitan A y D.
+  // B, C, E/F y G siguen la suma nueva de A con la regla de emision: conservan la proporcion que hoy tienen con A.
+  // E/F conserva su monto cuando es un limite fijo: no es un porcentaje entero de A, o el objeto asegurado trae una
+  // opcion de suma fija. D no depende de A. La grilla del calculo muestra solo las coberturas que se mueven.
+  const carDerivedCoverageCodes = ['21', '22', '24', '25'];
+  const isCarDerivedCoverage = function (code) {
+    return isCarPolicy() && carDerivedCoverageCodes.indexOf(txt(code)) >= 0;
+  };
+  const carCoverageRank = function (code) {
+    const index = carMainCoverageCodes.indexOf(txt(code));
+    return index >= 0 ? index : carMainCoverageCodes.length;
+  };
+  // 'share' = misma proporcion con A; 'fixed' = conserva su monto.
+  const carDerivedRule = function (code, limit, mainLimit) {
+    const key = txt(code);
+    if (key !== '24') return 'share';
+    if (carFixedSumCodes[key]) return 'fixed';
+    const percentage = Number(limit) * 100 / Number(mainLimit);
+    return Number.isFinite(percentage) && Math.abs(percentage - Math.round(percentage)) <= 0.005 ? 'share' : 'fixed';
+  };
+  const carRuleLabel = function (row) {
+    const code = txt(row && row.code);
+    if (code === '20') return t('Suma principal');
+    if (code === '23') return t('Independiente');
+    const main = (eligible || []).find(function (item) { return txt(item.code) === '20'; });
+    if (!main || !(money(main.limit) > 0) || carDerivedCoverageCodes.indexOf(code) < 0) return '-';
+    if (carDerivedRule(code, row.limit, main.limit) === 'fixed') return t('Monto fijo');
+    const percentage = Math.round(Number(row.limit) * 10000 / Number(main.limit)) / 100;
+    return percentage === 100 ? t('Igual a A') : percentage + ' % ' + t('de A');
   };
   const fmt = function (v) {
     const n = Number(v || 0);
@@ -1473,6 +1507,7 @@
           setLoading(false); setError(t('No se encontro la poliza') + ' ' + id); return null;
         }
         const p = r.outData[0];
+        const isCar = txt(p.lob) === '96' && txt(p.productCode).toUpperCase() === 'CAR';
         const cfgTableByLob = {
           '96': 'cfgCoberturaProductoReaTecnicos',
           '20': 'cfgCoberturaProductoReaVidaColectivo',
@@ -1510,7 +1545,7 @@
           txt(p.lob) === '6'
             ? exe('GetFullTable', { table: 'cfgCobtarAuto' }).catch(function () { return { outData: [] }; })
             : Promise.resolve({ outData: [] }),
-          txt(p.lob) === '6'
+          txt(p.lob) === '6' || isCar
             ? exe('RepoInsuredObject', { operation: 'GET', filter: 'lifePolicyId=' + id, include: ['ObjectDefinition'], size: 0 }).catch(function () { return { outData: [] }; })
             : Promise.resolve({ outData: [] })
         ]).then(function (responses) {
@@ -1580,6 +1615,23 @@
             });
           }
           setAutoSumSelectors(selectorMap);
+          // MSN-000006: E/F del CAR con una opcion de suma fija (500000 / 100000 / 1000000) no sigue a la suma de A.
+          const carFixedSums = {};
+          if (isCar) {
+            const carObject = ((responses[8] && responses[8].outData) || []).find(function (item) {
+              return txt(item && item.ObjectDefinition && item.ObjectDefinition.code).toUpperCase() === 'DT_RAMO_TECNICO';
+            });
+            let carFields = [];
+            let carRows = [];
+            try { carFields = JSON.parse((carObject && carObject.jValues) || '[]'); } catch (e) { carFields = []; }
+            const carHidden = carFields.find(function (field) { return field && field.name === 'hiddenCobtar'; });
+            try { carRows = JSON.parse(carHidden && Array.isArray(carHidden.userData) ? carHidden.userData[0] : (carHidden && carHidden.userData) || '[]'); } catch (e) { carRows = []; }
+            (Array.isArray(carRows) ? carRows : []).forEach(function (row) {
+              const option = Number(txt(row && (row.Opcion !== undefined ? row.Opcion : row.OPCION)).replace(/,/g, ''));
+              if (Number.isFinite(option) && option > 0) carFixedSums[txt(row.coverageCode)] = true;
+            });
+          }
+          setCarFixedSumCodes(carFixedSums);
           loadReaHist(p.id);
           setLoading(false);
           let rows = (tr && tr.outData) || [];
@@ -1614,6 +1666,8 @@
             });
           }
           list.sort(function (a, b) { return (b.principal ? 1 : 0) - (a.principal ? 1 : 0); });
+          // MSN-000006: en el CAR las coberturas van en el orden A, B, C, D, E/F, G.
+          if (isCar) list.sort(function (a, b) { return carCoverageRank(a.code) - carCoverageRank(b.code); });
           setEligible(list);
           const sumEligible = list.filter(function (item) { return money(item.limit) > 0 && item.changeable !== false; });
           setCovCode(sumEligible.length ? sumEligible[0].code : null);
@@ -1711,16 +1765,34 @@
       const key = txt(code);
       if (value === null || value === undefined || value === '') {
         next[key] = { difference: null, final: null };
-        return next;
+      } else {
+        const amount = money(Number(value));
+        if (!Number.isFinite(amount)) return current;
+        next[key] = field === 'difference'
+          ? { difference: amount, final: money(Number(currentSum || 0) + amount) }
+          : { difference: money(amount - Number(currentSum || 0)), final: amount };
       }
-      const amount = money(Number(value));
-      if (!Number.isFinite(amount)) return current;
-      next[key] = field === 'difference'
-        ? { difference: amount, final: money(Number(currentSum || 0) + amount) }
-        : { difference: money(amount - Number(currentSum || 0)), final: amount };
+      if (key === '20' && isCarPolicy()) applyCarDerivedSums(next);
       return next;
     });
     invalidate();
+  }
+
+  // MSN-000006: con la suma nueva de A se recalculan B, C, E/F y G (carDerivedRule). Sin suma nueva de A quedan vacias.
+  function applyCarDerivedSums(inputs) {
+    const main = (eligible || []).find(function (item) { return txt(item.code) === '20'; });
+    const mainInput = inputs['20'] || {};
+    const oldMain = money(main && main.limit);
+    const newMain = Number(mainInput.final);
+    const hasNewMain = oldMain > 0 && mainInput.final !== null && mainInput.final !== undefined && mainInput.final !== '' && Number.isFinite(newMain);
+    sumEditableRows.forEach(function (item) {
+      const code = txt(item.code);
+      if (carDerivedCoverageCodes.indexOf(code) < 0) return;
+      const oldSum = money(item.limit);
+      if (!hasNewMain) { inputs[code] = { difference: null, final: null, derived: true }; return; }
+      const final = carDerivedRule(code, oldSum, oldMain) === 'fixed' ? oldSum : money(oldSum * newMain / oldMain);
+      inputs[code] = { difference: money(final - oldSum), final: final, derived: true };
+    });
   }
 
   function updateAutoSumOption(code, value) {
@@ -3782,7 +3854,7 @@
     { title: t('Nuevo'), dataIndex: 'after', align: 'right', render: function (v) { return <span className="axx-nuevo">{fmt(v)}</span>; } }
   ];
 
-  const filasResumen = calc ? [
+  const filasResumen = (calc ? [
     // Calculado representa la porción del endoso. La prima base no incluye
     // el ajuste, que se muestra por separado en la fila Ajustes.
     { key: 'p', label: t('Prima'), before: calc.billing.premium.before, calculated: calc.billing.premium.calculated - calc.billing.premium.before, after: calc.billing.premium.calculated },
@@ -3790,7 +3862,20 @@
     { key: 'g', label: t('Gasto'), before: calc.billing.fee.before, calculated: calc.billing.fee.after - calc.billing.fee.before, after: calc.billing.fee.after },
     { key: 'i', label: t('Impuesto'), before: calc.billing.tax.before, calculated: calc.billing.tax.after - calc.billing.tax.before, after: calc.billing.tax.after },
     { key: 'T', label: t('Total'), before: calc.billing.total.before, calculated: calc.billing.total.after - calc.billing.total.before, after: calc.billing.total.after }
-  ] : [];
+  ] : []).filter(function (row) {
+    // MSN-000006: en el CAR no se muestran los conceptos sin movimiento (Ajustes y Gasto en cero).
+    if (!isCarPolicy() || (row.key !== 'a' && row.key !== 'g')) return true;
+    return [row.before, row.calculated, row.after].some(function (value) { return Math.abs(Number(value || 0)) >= 0.005; });
+  });
+
+  // MSN-000006: en el CAR la grilla del calculo muestra solo las coberturas A-G que cambian de suma o de prima, en orden.
+  const calcRowsShown = function () {
+    const rows = calc ? calc.rows.filter(function (row) { return isCoverageShown(row.code); }) : [];
+    if (!isCarPolicy()) return rows;
+    return rows.filter(function (row) {
+      return Math.abs(Number(row.newSum || 0) - Number(row.oldSum || 0)) >= 0.005 || Math.abs(Number(row.variation || 0)) >= 0.005;
+    }).sort(function (a, b) { return carCoverageRank(a.code) - carCoverageRank(b.code); });
+  };
 
   const colsAceptantes = [
     { title: t('Corredor de reaseguro'), dataIndex: 'brokerId', width: 170, render: function (v, row) {
@@ -4788,6 +4873,10 @@
                           render: function (value, row) {
                             const selector = isAutoPolicy() && autoSumSelectors[txt(row.code)];
                             if (selector) return <span>-</span>;
+                            if (isCarDerivedCoverage(row.code)) {
+                              const derived = coverageInputs[txt(row.code)] || {};
+                              return <span id={'txtDiferencia-' + row.code} className={signo(derived.difference)}>{derived.difference === null || derived.difference === undefined ? '' : conSigno(derived.difference)}</span>;
+                            }
                             const input = coverageInputs[txt(row.code)] || {};
                             return <InputNumber id={'numDiferencia-' + row.code} precision={2} step={0.01} style={{ width: 140 }} value={input.difference}
                               formatter={function (v) { return v === undefined || v === null || v === '' ? '' : String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }}
@@ -4798,16 +4887,20 @@
                           render: function (value, row) {
                             const selector = isAutoPolicy() && autoSumSelectors[txt(row.code)];
                             if (selector) return <span>{t('Calculada según opción')}</span>;
+                            if (isCarDerivedCoverage(row.code)) {
+                              const derived = coverageInputs[txt(row.code)] || {};
+                              return <span id={'txtSumaFinal-' + row.code}>{derived.final === null || derived.final === undefined ? t('Se calcula con la suma de A') : fmt(derived.final)}</span>;
+                            }
                             const input = coverageInputs[txt(row.code)] || {};
                             return <InputNumber id={'numSumaFinal-' + row.code} precision={2} step={0.01} style={{ width: 140 }} value={input.final}
                               formatter={function (v) { return v === undefined || v === null || v === '' ? '' : String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }}
                               parser={parseSumInput}
                               onChange={function (v) { updateCoverageInput(row.code, 'final', v, row.limit); }} />;
                           } },
-                        { title: t('Opción de suma'), key: 'autoOption', width: 220,
+                        { title: isCarPolicy() ? t('Regla de suma') : t('Opción de suma'), key: 'autoOption', width: 220,
                           render: function (value, row) {
                             const selector = isAutoPolicy() && autoSumSelectors[txt(row.code)];
-                            if (!selector) return '-';
+                            if (!selector) return isCarPolicy() ? carRuleLabel(row) : '-';
                             const input = coverageInputs[txt(row.code)] || {};
                             return <div>
                               <div className="axx-antes" style={{ marginBottom: 4 }}>{t('Actual') + ': ' + (selector.options.find(function (item) { return txt(item.value) === txt(selector.current); }) || { label: selector.current }).label}</div>
@@ -4831,7 +4924,7 @@
                       {calc ? (
                         <div>
                           <Table className="axx-grilla axx-coverage-result-grid" size="small" pagination={false} rowKey="code"
-                            dataSource={calc.rows.filter(function (row) { return isCoverageShown(row.code); })} columns={colsGrid} scroll={{ x: 1200, y: altoGrilla }}
+                            dataSource={calcRowsShown()} columns={colsGrid} scroll={{ x: 1200, y: altoGrilla }}
                             summary={function () {
                               const total = function (field, onlyConfiguredSums) {
                                 // Los totales siguen sumando todas las coberturas, tambien las que no se muestran.

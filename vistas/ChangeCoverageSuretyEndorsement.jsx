@@ -115,6 +115,15 @@
     if (!(policy && txt(policy.lob) === '96' && up(policy.productCode) === 'CAR')) return true;
     return carMainCoverageCodes.indexOf(txt(code)) >= 0;
   };
+  // MSN-000006: en el CAR la grilla del calculo lista las coberturas en el orden A, B, C, D, E/F, G, y el resumen de
+  // facturacion oculta Ajustes y Gasto cuando no tienen movimiento (anterior, calculado y nuevo en cero).
+  const isCarPolicy = function () {
+    return !!(policy && txt(policy.lob) === '96' && up(policy.productCode) === 'CAR');
+  };
+  const carCoverageRank = function (code) {
+    const index = carMainCoverageCodes.indexOf(txt(code));
+    return index >= 0 ? index : carMainCoverageCodes.length;
+  };
   const fmt = function (v) {
     const n = Number(v || 0);
     return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -2646,7 +2655,13 @@
     { key: 'g', label: t('Gasto'), before: calc.billing.fee.before, calculated: calc.billing.fee.after - calc.billing.fee.before, after: calc.billing.fee.after },
     { key: 'i', label: t('Impuesto'), before: calc.billing.tax.before, calculated: calc.billing.tax.after - calc.billing.tax.before, after: calc.billing.tax.after },
     { key: 'T', label: t('Total'), before: calc.billing.total.before, calculated: calc.billing.total.after - calc.billing.total.before, after: calc.billing.total.after }
-  ] : [];
+  ].filter(function (row) {
+    if (!isCarPolicy() || (row.key !== 'a' && row.key !== 'g')) return true;
+    return [row.before, row.calculated, row.after].some(function (v) { return Math.abs(Number(v || 0)) >= 0.005; });
+  }) : [];
+  const filasGrilla = calc ? calc.rows.filter(function (row) { return isCoverageShown(row.code); }).sort(function (a, b) {
+    return isCarPolicy() ? carCoverageRank(a.code) - carCoverageRank(b.code) : 0;
+  }) : [];
 
   const colsAceptantes = [
     { title: t('Corredor de reaseguro'), dataIndex: 'brokerId', width: 170, render: function (v, row) {
@@ -3507,7 +3522,7 @@
                       {calc ? (
                         <div>
                           <Table className="axx-grilla" size="small" pagination={false} rowKey="code"
-                            dataSource={calc.rows.filter(function (row) { return isCoverageShown(row.code); })} columns={colsGrid} scroll={{ y: altoGrilla }} />
+                            dataSource={filasGrilla} columns={colsGrid} scroll={{ y: altoGrilla }} />
                           <div style={{ height: 8 }} />
                           <Table className="axx-resumen" size="small" pagination={false} rowKey="key"
                             dataSource={filasResumen} columns={colsResumen}

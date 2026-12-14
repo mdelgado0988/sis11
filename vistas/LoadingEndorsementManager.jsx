@@ -6,6 +6,10 @@
  * @description
  * Manages the creation and modification of loadings (extra premiums or discounts)
  * for an issued life insurance policy through an endorsement process.
+ *
+ * MSN-000014 (globaluat, 2026-12-14): on an offer the lines last the whole policy term (duration 0, so issuance schedules
+ * no automatic removal endorsement at the first anniversary) and the offer is re-quoted after saving them; option
+ * «Distribuir monto global» spreads an amount over all coverages by base premium.
  */
 ()=>{
     const PlusIcon  =()=><span role='img' aria-label='plus'   class='anticon anticon-plus'><svg viewBox='64 64 896 896' focusable='false' data-icon='plus' width='1em' height='1em' fill='currentColor' aria-hidden='true'><path d='M482 152h60q8 0 8 8v704q0 8-8 8h-60q-8 0-8-8V160q0-8 8-8z'></path><path d='M192 474h672q8 0 8 8v60q0 8-8 8H160q-8 0-8-8v-60q0-8 8-8z'></path></svg></span>
@@ -186,7 +190,8 @@
                     surchargeAmount,
                     discountAmount,
                     byAmount,
-                    applyAll
+                    applyAll,
+                    distributeGlobal
                 } = await form.validateFields();
 
                 const covloadingId =
@@ -277,12 +282,21 @@
 
                 if(applyAll){
 
+                    const loadingIds = {};
                     tempCoverages.forEach(function(cov){
-
-                        const id =
+                        loadingIds[cov.id] =
                             cov.id === selectedCov.id
                                 ? newLoading.id
                                 : crypto.randomUUID();
+                    });
+                    // MSN-000014: «Distribuir monto global» spreads the amount over the coverages by base premium.
+                    const globalShares = byAmount && distributeGlobal
+                        ? distributeGlobalAmount(tempCoverages, signedFixedAmount, loadingIds)
+                        : null;
+
+                    tempCoverages.forEach(function(cov){
+
+                        const id = loadingIds[cov.id];
 
                         const covloadings =
                             cov.Loadings.filter(function(item){
@@ -292,7 +306,13 @@
                         let loadingToApply =
                             JSON.parse(JSON.stringify(newLoading));
 
-                        if(byAmount){
+                        if(globalShares){
+
+                            const share = globalShares[cov.id];
+                            loadingToApply.loading = share ? share.loading : 0;
+                            loadingToApply.fixedAmount = share ? share.amount : 0;
+
+                        } else if(byAmount){
 
                             const basePremium =
                                 Number(cov.basePremium || 0);
@@ -1644,7 +1664,7 @@
                 setLoadingCov(true);
 
                 await updatePolicy();
-                showSuccess('Poliza Actualizada');
+                showSuccess('Recargos y descuentos aplicados: la oferta quedó recotizada.');
                 window.location.replace('#/lifePolicy/' + policyId);
 
             } catch (error) {
@@ -1678,11 +1698,19 @@
             `          
             const response = await exe('DoQuery',{ sql: updateQuery });
             if(!response || response.ok === false) throw errorText(response, 'No fue posible actualizar los recargos y descuentos.');
+            // MSN-000014: re-quote the offer so premium, taxes and payment plan carry the lines; the base premium keeps the tariff.
+            const quote = await exe('QuotePolicy',{ policyId: Number(policyId), dbMode: true, save: true, action: 'QUOTE' });
+            if(!quote || quote.ok === false){
+                throw 'Los recargos y descuentos quedaron guardados, pero no fue posible recotizar la oferta: '
+                    + errorText(quote, 'sin detalle') + '. Cotice la oferta desde la póliza.';
+            }
         }
         async function createLoadings(loadings){
             if(loadings.length === 0) return;
+            // MSN-000014: duration 0 = the line lasts the whole policy term. With 1, issuance creates the first anniversary and
+            // schedules on it an automatic LoadingChange (code AUTO) that removes the line: a future-dated endorsement.
             const values = loadings.map( 
-                load => `(${ load.lifeCoverageId }, ${ load.loading }, '${load.riskType}', '${ load.start.slice(0,10) }', '${ load.end.slice(0,10)}', 1, 0, 0, 1)`
+                load => `(${ load.lifeCoverageId }, ${ load.loading }, '${load.riskType}', '${ load.start.slice(0,10) }', '${ load.end.slice(0,10)}', 1, 0, 0, 0)`
             );
             const insertQuery = `
                 BEGIN TRY
@@ -3317,7 +3345,8 @@ body:has(.loading-endorsement-manager) .ant-page-header-heading { padding-bottom
                     discount: null,
                     surchargeAmount: null,
                     discountAmount: null,
-                    applyAll: false
+                    applyAll: false,
+                    distributeGlobal: true
                 });
                 return;
             }
@@ -3334,7 +3363,8 @@ body:has(.loading-endorsement-manager) .ant-page-header-heading { padding-bottom
                 surcharge: !byAmount && storedValue > 0 ? storedValue : null,
                 discount: !byAmount && storedValue < 0 ? Math.abs(storedValue) : null,
                 surchargeAmount: byAmount && storedValue > 0 ? storedValue : null,
-                discountAmount: byAmount && storedValue < 0 ? Math.abs(storedValue) : null
+                discountAmount: byAmount && storedValue < 0 ? Math.abs(storedValue) : null,
+                distributeGlobal: true
             });
         },[ selected ])
 
@@ -3343,6 +3373,11 @@ body:has(.loading-endorsement-manager) .ant-page-header-heading { padding-bottom
             layout='vertical'
             initialValues={{riskType:'COMMERCIAL'}}
             onFieldsChange={function(){ setHasPendingLoadingChanges(true); }}
+            onValuesChange={function(changed, all){
+                if(('applyAll' in changed || 'byAmount' in changed) && all.applyAll && all.byAmount){
+                    form.setFieldsValue({ distributeGlobal: true });
+                }
+            }}
         >
         <Row gutter={ 16 }>
             <Col span={24}>
@@ -3432,7 +3467,17 @@ body:has(.loading-endorsement-manager) .ant-page-header-heading { padding-bottom
                     }}
                 </Form.Item>
 
-                <Col span={24}>
+                <Form.Item
+                    noStyle
+                    shouldUpdate={function(prev, curr){
+                        return prev.applyAll !== curr.applyAll || prev.byAmount !== curr.byAmount;
+                    }}
+                >
+                    {function({ getFieldValue }){
+                        const showDistribute = !!getFieldValue('applyAll') && !!getFieldValue('byAmount');
+
+                        return <>
+                <Col span={showDistribute ? 12 : 24}>
                     <Form.Item
                         name='applyAll'
                         valuePropName='checked'
@@ -3442,6 +3487,21 @@ body:has(.loading-endorsement-manager) .ant-page-header-heading { padding-bottom
                         </Checkbox>
                     </Form.Item>
                 </Col>
+                {showDistribute ? <Col span={12}>
+                    <Form.Item
+                        name='distributeGlobal'
+                        valuePropName='checked'
+                    >
+                        <Checkbox>
+                            <Tooltip title='Distribuye el monto indicado como un total entre las coberturas, en proporción a la prima base de cada una, hasta sumar exactamente ese monto. Sin esta opción el monto completo se aplica a cada cobertura.'>
+                                <span>Distribuir monto global</span>
+                            </Tooltip>
+                        </Checkbox>
+                    </Form.Item>
+                </Col> : null}
+                        </>;
+                    }}
+                </Form.Item>
 
             </Row>
             </Col>
@@ -3462,6 +3522,94 @@ body:has(.loading-endorsement-manager) .ant-page-header-heading { padding-bottom
      */
     function getTotalLoading(Loadings){
         return (Loadings || []).map(load => load.loading).reduce((a,b) => a + (Number(b) || 0), 0)
+    }
+
+    /**
+     * MSN-000014 «Distribuir monto global»: splits a surcharge (+) or discount (-) amount over the coverages in proportion
+     * to their base premium so that the quote adds up to exactly that amount. Returns { [coverageId]: { loading, amount } }.
+     * A line keeps 4 decimals of percentage and the quote rounds each coverage to the cent: a cent a large coverage cannot
+     * reproduce carries to the next one, largest base first.
+     */
+    function distributeGlobalAmount(covs, amount, loadingIds){
+        const rows = (covs || []).map(function(cov){
+            const existing = (cov.Loadings || [])
+                .filter(function(item){
+                    return item.id != loadingIds[cov.id] && !item.toRemove;
+                })
+                .reduce(function(total, item){
+                    return total + (Number(item.loading) || 0);
+                }, 0);
+            return { id: cov.id, base: Number(cov.basePremium || 0), existing: existing };
+        }).filter(function(row){
+            return row.base > 0;
+        });
+        const totalBase = rows.reduce(function(total, row){ return total + row.base; }, 0);
+        if(!rows.length || totalBase <= 0){
+            throw 'Las coberturas no tienen prima base para distribuir el monto.';
+        }
+        if(amount < 0 && Math.abs(amount) > totalBase + 0.000001){
+            throw 'El descuento global (' + formatMoney(Math.abs(amount)) + ') no puede ser mayor que la suma de las primas base de las coberturas ('
+                + formatMoney(totalBase) + ').';
+        }
+        const totalCents = Math.round(Math.abs(amount) * 100) * (amount < 0 ? -1 : 1);
+        // Cents in proportion to the base premium; the ones truncation leaves go to the largest remainders.
+        let assigned = 0;
+        const shares = rows.map(function(row){
+            const exact = totalCents * row.base / totalBase;
+            const cents = exact < 0 ? Math.ceil(exact) : Math.floor(exact);
+            assigned += cents;
+            return { row: row, cents: cents, rest: Math.abs(exact - cents) };
+        });
+        let left = totalCents - assigned;
+        shares.slice().sort(function(a, b){ return (b.rest - a.rest) || (b.row.base - a.row.base); }).forEach(function(share){
+            if(left === 0) return;
+            const step = left > 0 ? 1 : -1;
+            share.cents += step;
+            left -= step;
+        });
+        const result = {};
+        let carry = 0;
+        shares.sort(function(a, b){ return b.row.base - a.row.base; }).forEach(function(share){
+            const row = share.row;
+            const before = quotedLoadingCents(row.base, row.existing);
+            const target = before + share.cents + carry;
+            const existing4 = Math.round(row.existing * 10000);
+            const guess = Math.round((target / row.base) * 10000) - existing4;
+            let best = guess;
+            let bestGap = Infinity;
+            // nearest percentage first, never below -100 % on the coverage
+            [0, -1, 1, -2, 2, -3, 3].forEach(function(step){
+                const total4 = existing4 + guess + step;
+                if(total4 < -1000000) return;
+                const gap = Math.abs(quotedLoadingCents(row.base, total4 / 10000) - target);
+                if(gap < bestGap){
+                    best = guess + step;
+                    bestGap = gap;
+                }
+            });
+            const got = quotedLoadingCents(row.base, (existing4 + best) / 10000);
+            carry = target - got;
+            result[row.id] = { loading: best / 10000, amount: (got - before) / 100 };
+        });
+        if(carry !== 0){
+            message.warning('El monto distribuido difiere en ' + formatMoney(carry / 100) + ' por el redondeo de los porcentajes.');
+        }
+        return result;
+    }
+
+    // Cents the quote gives a coverage for a total loading %: base × loading / 100 rounded to the cent, half away from zero.
+    function quotedLoadingCents(base, loading){
+        const product = BigInt(Math.round(Number(base) * 100000)) * BigInt(Math.round(Number(loading) * 10000));
+        const negative = product < BigInt(0);
+        const absolute = negative ? -product : product;
+        const unit = BigInt(1000000000);
+        let cents = absolute / unit;
+        if((absolute % unit) * BigInt(2) >= unit) cents = cents + BigInt(1);
+        return Number(negative ? -cents : cents);
+    }
+
+    function formatMoney(value){
+        return Number(value || 0).toLocaleString('en-us', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     }
 
     function validateDiscountPercentage(value) {

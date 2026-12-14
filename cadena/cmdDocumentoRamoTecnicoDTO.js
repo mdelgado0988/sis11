@@ -15,6 +15,7 @@
   *@Changes: MSN-000315 - ramo 96: la columna de límite imprime el texto de la opción de sumas elegida en la pestaña Riesgo (tabla cfgRamoTecnicoLimiteOpcion: Producto, Cobertura, Opcion, Texto), p. ej. la RC de CAR con la segregación por propietario, persona y accidente. Sin fila para la opción (o con MONTO), el monto.
   *@Changes: MSN-000314 - ramo 96: sin plan de pagos (oferta), las cuotas siguen la «Duración del pago» personalizada, como el plan del convenio.
   *@Changes: MSN-000002 - CAR: la oferta y la póliza listan las coberturas en el orden del producto (Coverages[].number y, a igual número, la posición en la lista) en vez de por nombre. Los demás productos no cambian.
+  *@Changes: MSN-000010 - CAR: el Endoso 004 imprime el período de mantenimiento en meses (EDS004_<cobertura>_Meses, de Parametro1 desde y Parametro2 hasta; una fracción de mes cuenta como mes), el Endoso 005 las semanas sin decimales, y FechaLetras ("02 de julio de 2026") para el Endoso 200 Acreedor Hipotecario. En EndososOferta, un endoso cuya condición no depende de una cobertura (el 200) sale con su propio nombre, sin parámetros y al final.
 */
 
 const policyId = context.policyId;
@@ -255,6 +256,8 @@ resultado.DiaFecha = dia;
 resultado.MesFecha = mes;
 resultado.AnioFecha = anio;
 resultado.FechaActual = toFecha(hoy);
+// MSN-000010: fecha del documento en letras, para la firma del Endoso 200 (Acreedor Hipotecario y/o Beneficiario).
+resultado.FechaLetras = `${String(dia).padStart(2, "0")} de ${mes.toLowerCase()} de ${anio}`;
 
 resultado.DiaVigenciaIni = diaIni;
 resultado.MesVigenciaIni = mesIni;
@@ -292,7 +295,13 @@ function agregarAdendosAlResultado() {
         const numeroParametro = key.replace(/\D/g, "");
         const nombreAtributo = `${codigoAnexo}_${codigoCobertura}_${numeroParametro}`;
         resultado[nombreAtributo] = formatearParametroAdendo(adendo[key]);
+        // MSN-000010: CAR, el Endoso 005 imprime la desviación en semanas sin decimales ("4 semanas").
+        if (esOfertaCompleta && vEqual(codigoAnexo) == "EDS005") resultado[nombreAtributo] = sinCerosDecimales(resultado[nombreAtributo]);
       });
+
+    // MSN-000010: CAR, el Endoso 004 imprime el total de meses del período de mantenimiento en lugar de las fechas.
+    if (esOfertaCompleta && vEqual(codigoAnexo) == "EDS004")
+      resultado[`${codigoAnexo}_${codigoCobertura}_Meses`] = mesesDelPeriodo(parametroAdendo(adendo, 1), parametroAdendo(adendo, 2));
   });
 }
 
@@ -405,8 +414,11 @@ function endososQueSeEmiten() {
   const endosos = [];
   documentos.forEach(documento => {
     if (!cumpleCondicionDocumento(documento.condition, coberturasDocumento)) return;
-    const cobertura = coberturasDocumento.find(c => cumpleCondicionDocumento(documento.condition, [c]));
-    const adendo = adendos.find(a => vEqual(a?.coverageCode ?? a?.codigoCobertura) == vEqual(cobertura?.code));
+    // MSN-000010: un endoso que no depende de una cobertura (el 200 Acreedor Hipotecario: su condición se cumple sin coberturas)
+    // sale con su propio nombre, sin parámetros y al final de la lista.
+    const cobertura = cumpleCondicionDocumento(documento.condition, []) ? undefined
+      : coberturasDocumento.find(c => cumpleCondicionDocumento(documento.condition, [c]));
+    const adendo = cobertura ? adendos.find(a => vEqual(a?.coverageCode ?? a?.codigoCobertura) == vEqual(cobertura?.code)) : undefined;
     const etiquetas = definiciones.filter(x => vEqual(x.cramo) == vEqual(policy.lob)
       && vEqual(x.cplan) == vEqual(policy.productCode) && vEqual(x.ccober) == vEqual(cobertura?.code));
     const parametros = Object.keys(adendo ?? {})
@@ -420,7 +432,7 @@ function endososQueSeEmiten() {
     endosos.push({
       Codigo: String(documento.template).trim().replace(/\.docx$/i, ""),
       Endoso: String(cobertura?.name ?? adendo?.description ?? documento.name ?? "").trim(),
-      Orden: Number(cobertura?.code ?? 0),
+      Orden: cobertura ? Number(cobertura.code ?? 0) : Number.MAX_SAFE_INTEGER,
       Parametros: parametros.map((p, i) => ({ Etiqueta: p.Etiqueta, Valor: p.Valor, Salto: i < parametros.length - 1 }))
     });
   });
@@ -710,6 +722,30 @@ function formatearParametroAdendo(value) {
   }
 
   return /^-?\d+(?:[.,]\d+)?$/.test(text) ? n(text) : value;
+}
+
+function parametroAdendo(adendo, numero) {
+  const key = Object.keys(adendo ?? {}).find(k => /^Parametro\d+$/i.test(k) && Number(k.replace(/\D/g, "")) == numero);
+  return key ? adendo[key] : undefined;
+}
+
+// MSN-000010: meses entre dos fechas de parámetro (como se imprimen, dd/mm/aaaa); una fracción de mes cuenta como mes
+// completo: del 15/08/2019 al 15/08/2020 son 12 meses, del 01/11/2028 al 30/11/2029 son 13. Sin fechas válidas, "".
+function mesesDelPeriodo(desde, hasta) {
+  const partes = value => /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(String(fechaDocumento(value) ?? "").trim());
+  const inicio = partes(desde);
+  const fin = partes(hasta);
+  if (!inicio || !fin) return "";
+  let meses = (Number(fin[3]) - Number(inicio[3])) * 12 + (Number(fin[2]) - Number(inicio[2]));
+  if (Number(fin[1]) > Number(inicio[1])) meses++;
+  if (meses <= 0) return "";
+  return `${meses} ${meses == 1 ? "mes" : "meses"}`;
+}
+
+// MSN-000010: "4.00" -> "4", "2.50" -> "2.5"; lo que no es un número formateado queda igual.
+function sinCerosDecimales(value) {
+  const text = String(value ?? "");
+  return /^-?[\d,]+\.\d+$/.test(text) ? text.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "") : value;
 }
 
 function getHora(fecha) {

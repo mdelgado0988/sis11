@@ -16,6 +16,7 @@
  * @changes MSN-000334 - ramo 96, producto CAR: la orden de proceder (PROCEEDORDER) imprime la descripción del bien asegurado línea por línea, como se registró en el objeto asegurado (Riesgo.DescripcionLineas), y la descripción del endoso con la observación, la vigencia anterior y la nueva (Endoso.DetalleLineas, de jAdditional.proceedOrder que manda la vista 42). Los demás endosos, productos y ramos no cambian.
  * @changes MSN-000338 - ramo 96, producto CAR: el recuadro «Proyecto» de la extensión de vigencia (EndosoExtensionVigenciaCAR) muestra sólo el proyecto: sin los tramos UBICACIÓN, LOCALIZACIÓN, PROPIETARIO, DUEÑO ni PERÍODO DE EJECUCIÓN/MANTENIMIENTO de la descripción del riesgo, en su propia línea o seguidos en la misma. Los demás endosos, productos y ramos no cambian.
  * @changes MSN-000002 - ramo 96, producto CAR: los documentos de endoso (extensión y reducción de vigencia, aumento y disminución de suma asegurada y los demás) muestran sólo las coberturas principales A–G, en el orden de Coverages[].number del producto; una inclusión o exclusión muestra además la cobertura que incluye o excluye. El endoso sigue aplicándose a todas las coberturas. Los demás productos y ramos no cambian.
+ * @changes MSN-000006 - ramo 96, producto CAR: el aumento de suma asegurada (CHANGE_INSURED_SUM_SURETY que sube la cobertura A) usa la plantilla EndosoAumentoSumaCAR del modelo del cliente: «A PARTIR DEL … SE AUMENTA LA SUMA ASEGURADA EN …» y «NUEVA SUMA ASEGURADA: …». La disminución y los cambios que no suben A siguen con FormatoEndososRT. Montos en letras: 600-999 decían la centena siguiente (faltaba SEISCIENTOS) y las centenas cerradas dejaban un espacio doble («NOVECIENTOS  MIL»), en todos los documentos de esta cadena.
 */
 
 const changeId = context.changeId;
@@ -64,7 +65,8 @@ const reportesEndoso = {
   ramoTecnico: {
     conPrima: 'FormatoEndososRT.docx',
     sinPrima: 'FormatoEndososSinCoberturaRT.docx',
-    extensionVigenciaCAR: 'EndosoExtensionVigenciaCAR.docx'
+    extensionVigenciaCAR: 'EndosoExtensionVigenciaCAR.docx',
+    aumentoSumaCAR: 'EndosoAumentoSumaCAR.docx'
   },
   ramoDiverso: {
     conPrima: 'FormatoEndososRD.docx',
@@ -718,6 +720,8 @@ function seleccionarReporteEndoso(policy, change, billDiff, reportes) {
   if (isTechnicalPolicy(policy)) {
     // MSN-000333: la extensión de vigencia del CAR tiene su propio formato.
     if (extensionVigenciaCAR(policy, change)) return reportes.ramoTecnico.extensionVigenciaCAR;
+    // MSN-000006: el aumento de suma asegurada del CAR tiene su propio formato.
+    if (aumentoSumaCAR(policy, change)) return reportes.ramoTecnico.aumentoSumaCAR;
     return esCambioCoberturaActual || hasEndorsementPremium(billDiff, change)
       ? reportes.ramoTecnico.conPrima
       : reportes.ramoTecnico.sinPrima;
@@ -1483,7 +1487,8 @@ function suretyNumberToWords(value) {
   const units = ['', 'UNO', 'DOS', 'TRES', 'CUATRO', 'CINCO', 'SEIS', 'SIETE', 'OCHO', 'NUEVE'];
   const tens = ['', 'DIEZ', 'VEINTE', 'TREINTA', 'CUARENTA', 'CINCUENTA', 'SESENTA', 'SETENTA', 'OCHENTA', 'NOVENTA'];
   const special = ['DIEZ', 'ONCE', 'DOCE', 'TRECE', 'CATORCE', 'QUINCE', 'DIECISÉIS', 'DIECISIETE', 'DIECIOCHO', 'DIECINUEVE'];
-  const hundreds = ['', 'CIENTO', 'DOSCIENTOS', 'TRESCIENTOS', 'CUATROCIENTOS', 'QUINIENTOS', 'SETECIENTOS', 'OCHOCIENTOS', 'NOVECIENTOS'];
+  // MSN-000006: faltaba SEISCIENTOS; 600-999 salían con la centena siguiente (800 «NOVECIENTOS», 900 «UNDEFINED»).
+  const hundreds = ['', 'CIENTO', 'DOSCIENTOS', 'TRESCIENTOS', 'CUATROCIENTOS', 'QUINIENTOS', 'SEISCIENTOS', 'SETECIENTOS', 'OCHOCIENTOS', 'NOVECIENTOS'];
   const belowThousand = number => {
     if (!number) return '';
     if (number === 100) return 'CIEN';
@@ -1491,7 +1496,7 @@ function suretyNumberToWords(value) {
     number %= 100;
     if (number >= 10 && number < 20) return text + special[number - 10];
     if (number >= 20) return text + (number === 20 ? 'VEINTE' : (number < 30 ? 'VEINTI' + units[number % 10].toLowerCase() : tens[Math.floor(number / 10)] + (number % 10 ? ' Y ' + units[number % 10] : '')));
-    return text + units[number];
+    return (text + units[number]).trim(); // MSN-000006: «NOVECIENTOS MIL», no «NOVECIENTOS  MIL»
   };
   const numeric = Number(value || 0);
   const whole = Math.floor(Math.abs(numeric));
@@ -1980,6 +1985,10 @@ function buildCustomForTemplate({ policy, row, change, coverages, primas, billDi
   const extensionCAR = extensionVigenciaCAR(policy, change);
   if (extensionCAR) aplicarExtensionVigenciaCAR(custom, extensionCAR, insuredData, billDiff);
 
+  // MSN-000006: aumento de suma asegurada del CAR.
+  const aumentoCAR = aumentoSumaCAR(policy, change);
+  if (aumentoCAR) aplicarAumentoSumaCAR(custom, aumentoCAR, insuredData, billDiff);
+
   // MSN-000334: orden de proceder del CAR.
   const ordenProcederCAR = vigenciaOrdenProcederCAR(policy, change);
   if (ordenProcederCAR) aplicarOrdenProcederCAR(custom, ordenProcederCAR, insuredData, change);
@@ -2069,6 +2078,54 @@ function aplicarExtensionVigenciaCAR(custom, extension, insuredData, billDiff) {
   custom.MantenimientoVigencia = mantenimiento && mantenimiento.newStart && mantenimiento.newEnd
     ? [{ Desde: larga(mantenimiento.newStart), Hasta: larga(mantenimiento.newEnd) }]
     : [];
+  const proyecto = lineasTexto(soloProyectoCAR(datos.txtDescripcion || datos.txtProyecto))
+    .filter(linea => !/^\s*PER[IÍ]ODO\s+DE\s+EJECUCI[OÓ]N\b/i.test(linea));
+  custom.ProyectoLineas = proyecto.map((Linea, indice) => ({ Linea, Salto: indice < proyecto.length - 1 }));
+  const prima = numericValue(diferencia.annualPremium);
+  const tasa = prima ? Math.round(numericValue(diferencia.tax) / prima * 1000) / 10 : 0;
+  custom.EtiquetaImpuestoExtension = tasa > 0 ? `Impuesto ${tasa}%` : 'Impuesto';
+  const firma = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(String(custom.FechaImpresion || ''));
+  custom.FechaFirmaTexto = firma ? `${firma[1]} de ${meses[Number(firma[2]) - 1].toLowerCase()} de ${firma[3]}` : '';
+}
+
+// MSN-000006: aumento de suma asegurada del CAR (ramo 96). La suma asegurada de la póliza es la de la cobertura A (20).
+// Devuelve la suma anterior, la nueva, el aumento y la fecha efectiva; null si el endoso no es un cambio de suma del CAR
+// que sube A. Las sumas salen de jAdditional.changes, que la pantalla del endoso manda en ChangeCoverage ADD (el documento
+// se genera dentro de ese ADD); sin ellas, del límite de A en jOldCoverages / jNewCoverages.
+function aumentoSumaCAR(policy, change) {
+  const texto = valor => (valor === null || valor === undefined ? '' : String(valor).trim());
+  if (!policy || !change || texto(policy.lob) !== '96' || texto(policy.productCode).toUpperCase() !== 'CAR') return null;
+  if (tipoCambioCobertura(change).endorsementType !== 'CHANGE_INSURED_SUM_SURETY') return null;
+  const detalle = safeJson(change.jAdditional, {}) || {};
+  const cambioA = (Array.isArray(detalle.changes) ? detalle.changes : []).find(item => texto(item && item.code) === '20');
+  const limiteA = lista => {
+    const coberturas = safeJson(lista, []);
+    const cobertura = (Array.isArray(coberturas) ? coberturas : []).find(item => texto(item && item.code) === '20');
+    return cobertura ? numericValue(cobertura.limit) : null;
+  };
+  const anterior = cambioA ? numericValue(cambioA.oldSum) : limiteA(change.jOldCoverages);
+  const nueva = cambioA ? numericValue(cambioA.newSum) : limiteA(change.jNewCoverages);
+  if (anterior === null || nueva === null || !(nueva - anterior > 0.005)) return null;
+  const efectiva = texto(change.effectiveDate).slice(0, 10);
+  return { anterior, nueva, aumento: Math.round((nueva - anterior) * 100) / 100, efectiva: /^\d{4}-\d{2}-\d{2}$/.test(efectiva) ? efectiva : '' };
+}
+
+// MSN-000006: datos de la plantilla EndosoAumentoSumaCAR (modelo del cliente): fecha efectiva, aumento y nueva suma en
+// cifras y en letras; el proyecto, la etiqueta del impuesto y la fecha de firma como en la extensión de vigencia.
+function aplicarAumentoSumaCAR(custom, aumento, insuredData, billDiff) {
+  const meses = ['ENERO', 'FEBRERO', 'MARZO', 'ABRIL', 'MAYO', 'JUNIO', 'JULIO', 'AGOSTO', 'SEPTIEMBRE', 'OCTUBRE', 'NOVIEMBRE', 'DICIEMBRE'];
+  const larga = dia => (dia ? `${dia.slice(8, 10)} DE ${meses[Number(dia.slice(5, 7)) - 1]} DEL ${dia.slice(0, 4)}` : '');
+  // «UN» delante de MIL, MILLONES y BALBOAS (no «UNO»), como en el modelo.
+  const letras = valor => suretyNumberToWords(valor).toUpperCase()
+    .replace(/VEINTIUNO(?= (?:MIL\b|MILLONES\b|CON \d{2}\/100$))/g, 'VEINTIÚN')
+    .replace(/\bUNO(?= (?:MIL\b|MILLONES\b|CON \d{2}\/100$))/g, 'UN')
+    .replace(/\s+CON\s+(\d{2}\/100)$/, ' BALBOAS CON $1');
+  const monto = valor => `B/.${n(valor)} (${letras(valor)})`;
+  const datos = insuredData || {};
+  const diferencia = billDiff || {};
+  custom.AumentoSumaDesde = larga(aumento.efectiva);
+  custom.AumentoSumaTexto = monto(aumento.aumento);
+  custom.NuevaSumaTexto = monto(aumento.nueva);
   const proyecto = lineasTexto(soloProyectoCAR(datos.txtDescripcion || datos.txtProyecto))
     .filter(linea => !/^\s*PER[IÍ]ODO\s+DE\s+EJECUCI[OÓ]N\b/i.test(linea));
   custom.ProyectoLineas = proyecto.map((Linea, indice) => ({ Linea, Salto: indice < proyecto.length - 1 }));
