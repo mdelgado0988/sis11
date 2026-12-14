@@ -14,6 +14,7 @@
   *@Changes: MSN-000290 - los endosos de la oferta también toman las entradas ISSUE_PACKAGE: los documentos de emisión de CAR ahora los genera, en orden, el paquete documental de emisión (cmdPaqueteDocumentalEmision).
   *@Changes: MSN-000315 - ramo 96: la columna de límite imprime el texto de la opción de sumas elegida en la pestaña Riesgo (tabla cfgRamoTecnicoLimiteOpcion: Producto, Cobertura, Opcion, Texto), p. ej. la RC de CAR con la segregación por propietario, persona y accidente. Sin fila para la opción (o con MONTO), el monto.
   *@Changes: MSN-000314 - ramo 96: sin plan de pagos (oferta), las cuotas siguen la «Duración del pago» personalizada, como el plan del convenio.
+  *@Changes: MSN-000002 - CAR: la oferta y la póliza listan las coberturas en el orden del producto (Coverages[].number y, a igual número, la posición en la lista) en vez de por nombre. Los demás productos no cambian.
 */
 
 const policyId = context.policyId;
@@ -180,9 +181,11 @@ const tarifaEntrada = JSON.parse(oaUserData.hiddenCobtar)
 doCmd({"cmd":"GetFullTable","data":{"table":"cfgCobtarRamoTecnico"}});
 const configCobtar = mapearTablaConfig(GetFullTable.outData ?? []);
 const coberturasDocumento = esOfertaCompleta ? coberturasCotizadas() : policy.Coverages;
+// MSN-000002: CAR ordena sus coberturas como el producto; los demás productos siguen por nombre.
+const ordenProducto = ordenCoberturasProductoCAR();
 resultado.Coberturas = coberturasDocumento
   .filter(cov => !esCoberturaClausula(cov))
-  .sort((a, b) => String(a.name ?? "").localeCompare(String(b.name ?? ""), "es", { sensitivity: "base" }))
+  .sort((a, b) => compararCoberturasDocumento(a, b, ordenProducto))
   .map(({ code, name, limit, premium, deductible }) => {
     const findCoverage = tarifaEntrada.find(x => x.coverageCode == code);
     const resultadoTarifa = cotizacionRamoTecnico.find(x => vEqual(x.code) == vEqual(code));
@@ -435,6 +438,30 @@ function cumpleCondicionDocumento(condicion, coberturas) {
   } catch (error) {
     return false;
   }
+}
+
+// MSN-000002: orden de las coberturas del producto CAR: código → Coverages[].number y, a igual número, la posición en la
+// lista. null para los demás productos o si la configuración no se puede leer.
+function ordenCoberturasProductoCAR() {
+  if (vEqual(policy.productCode) != "CAR") return null;
+  const coberturas = configProducto()?.Coverages;
+  if (!Array.isArray(coberturas)) return null;
+  const orden = new Map();
+  coberturas.forEach((cobertura, posicion) => {
+    const numero = Number(cobertura?.number);
+    orden.set(vEqual(cobertura?.code), (numero > 0 ? numero : 1000000) * 1000 + posicion);
+  });
+  return orden;
+}
+
+// MSN-000002: con orden de producto, por ese orden (las que no están en el producto, al final); a igual orden, por nombre.
+function compararCoberturasDocumento(a, b, orden) {
+  if (orden) {
+    const posicion = cov => orden.get(vEqual(cov?.code)) ?? Number.MAX_SAFE_INTEGER;
+    const diferencia = posicion(a) - posicion(b);
+    if (diferencia) return diferencia;
+  }
+  return String(a.name ?? "").localeCompare(String(b.name ?? ""), "es", { sensitivity: "base" });
 }
 
 function configProducto() {

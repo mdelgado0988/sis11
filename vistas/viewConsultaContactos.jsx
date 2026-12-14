@@ -50,6 +50,9 @@ function FilterDrawer({ form, isOpen, onClose, onFilterClick }) {
       return <Select              
             mode="multiple" 
             allowClear 
+            showSearch
+            optionFilterProp="label"
+            filterOption={(input, option) => String(option && option.label || '').toLowerCase().indexOf(String(input || '').toLowerCase()) >= 0}
             loading={ loading }
             defaultActiveFirstOption={ false }
             value={value || []} 

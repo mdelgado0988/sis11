@@ -4,9 +4,11 @@
 /*
 Name: cmdMassiveNotification
 Description: Renders and sends one notification from a validated batch row.
+Test mode: MSN-000003 (2026-12-14) reads whether test mode is on and the test address from table
+cfgConfiguracionCorreoMasivo (managed from view 39). An explicit usarCorreoPrueba in the row or the context still wins.
 */
 
-const TEST_RECIPIENT = "Linneth.zuleta@aseguradoraglobal.com.pa";
+const CONFIG_TABLE = "cfgConfiguracionCorreoMasivo";
 const TEST_MODE_ALLOWED_RECIPIENTS = [
   "lzuleta02@hotmail.com",
   "lzuleta1977@gmail.com",
@@ -27,11 +29,6 @@ const estadoEnvio = String(row.estadoEnvio || "").trim();
 const rawTestFlag = row.usarCorreoPrueba !== undefined
   ? row.usarCorreoPrueba
   : (context && context.usarCorreoPrueba);
-const usarCorreoPrueba = rawTestFlag === undefined
-  ? true
-  : ![false, 0, "0", "false", "no", "off"].includes(
-    typeof rawTestFlag === "string" ? rawTestFlag.trim().toLowerCase() : rawTestFlag
-  );
 
 try {
   if (!tipoPlantilla) return { ok: false, msg: "La fila no contiene una plantilla de notificación." };
@@ -81,6 +78,24 @@ try {
     });
 
     return { ok: true, enviado: false, estadoEnvio: "Sin correo", msg: skipMessage };
+  }
+
+  // MSN-000003: modo de prueba y correo de prueba desde la tabla cfgConfiguracionCorreoMasivo (vista 39).
+  // Un valor explícito en la fila o el contexto tiene prioridad; si falta, manda la tabla.
+  // Con el modo de prueba activo y sin un correo de prueba válido no se envía nada.
+  const testConfig = readTestMailConfig();
+  const usarCorreoPrueba = rawTestFlag !== undefined
+    ? parseFlag(rawTestFlag)
+    : (testConfig.ok ? testConfig.enabled : true);
+  const testRecipient = usarCorreoPrueba && testConfig.ok ? testConfig.email : "";
+  if (usarCorreoPrueba && !isValidEmail(testRecipient)) {
+    return {
+      ok: false,
+      msg: "No se envió la notificación de la póliza " + poliza + ": el modo de prueba está activo y "
+        + (testConfig.ok
+          ? "el correo de prueba de la tabla " + CONFIG_TABLE + " no es válido."
+          : testConfig.msg)
+    };
   }
 
   doCmd({
@@ -141,7 +156,7 @@ try {
 
   const recipients = usarCorreoPrueba
     ? clientEmails.map(function (email) {
-      return isTestModeAllowedRecipient(email) ? email : TEST_RECIPIENT;
+      return isTestModeAllowedRecipient(email) ? email : testRecipient;
     })
     : clientEmails;
   for (let i = 0; i < recipients.length; i++) {
@@ -171,7 +186,7 @@ try {
     + " enviada correctamente a " + clientEmails.length + " correo(s). Plantilla: "
     + tipoPlantilla
     + ". Correo(s) de la fila: " + clientEmails.join(", ")
-    + (usarCorreoPrueba ? ". Destinatario de prueba: " + TEST_RECIPIENT : "")
+    + (usarCorreoPrueba ? ". Destinatario de prueba: " + testRecipient : "")
     + (usuario ? ". Usuario de carga: " + usuario : "")
     + ".";
 
@@ -194,7 +209,7 @@ try {
     ok: true,
     enviado: true,
     estadoEnvio: estadoEnvio || "Con correo",
-    msg: (usarCorreoPrueba ? "Correos de prueba enviados únicamente a " + TEST_RECIPIENT : "Correos enviados a los contactos")
+    msg: (usarCorreoPrueba ? "Correos de prueba enviados únicamente a " + testRecipient : "Correos enviados a los contactos")
       + " (" + clientEmails.length + ")"
       + " y comentario registrado en la póliza " + poliza + "."
   };
@@ -207,6 +222,44 @@ try {
 
 function isValidEmail(value) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value || "").trim());
+}
+
+function parseFlag(value) {
+  if (value === undefined || value === null) return true;
+  const text = typeof value === "string" ? value.trim().toLowerCase() : value;
+  if (text === "") return true;
+  return [false, 0, "0", "false", "no", "n", "off"].indexOf(text) === -1;
+}
+
+function readTestMailConfig() {
+  doCmd({ cmd: "GetFullTable", data: { table: CONFIG_TABLE } });
+  const matrix = GetFullTable && GetFullTable.ok !== false && Array.isArray(GetFullTable.outData)
+    ? GetFullTable.outData
+    : null;
+  if (!matrix || !matrix.length) {
+    return { ok: false, msg: "no se pudo leer la tabla " + CONFIG_TABLE + "." };
+  }
+  const header = (Array.isArray(matrix[0]) ? matrix[0] : []).map(function (name) {
+    return String(name || "").trim().toLowerCase();
+  });
+  const enabledIndex = header.indexOf("correopruebahabilitado");
+  const emailIndex = header.indexOf("correoprueba");
+  if (enabledIndex < 0 || emailIndex < 0) {
+    return { ok: false, msg: "la tabla " + CONFIG_TABLE + " no tiene las columnas correoPruebaHabilitado y correoPrueba." };
+  }
+  let values = null;
+  for (let i = 1; i < matrix.length && !values; i++) {
+    const candidate = matrix[i];
+    if (Array.isArray(candidate) && candidate.some(function (cell) {
+      return cell !== null && cell !== undefined && String(cell).trim() !== "";
+    })) values = candidate;
+  }
+  if (!values) return { ok: false, msg: "la tabla " + CONFIG_TABLE + " no tiene la fila de configuración." };
+  return {
+    ok: true,
+    enabled: parseFlag(values[enabledIndex]),
+    email: String(values[emailIndex] === null || values[emailIndex] === undefined ? "" : values[emailIndex]).trim()
+  };
 }
 
 function isTestModeAllowedRecipient(value) {

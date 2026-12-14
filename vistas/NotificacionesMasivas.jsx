@@ -5,6 +5,8 @@
  * @name NotificacionesMasivas
  * @version 1.0
  * @purpose: Manage massive notification batches, including file import, validation, tracking, and execution.
+ * MSN-000003 (2026-12-14): button «Correo de prueba» to manage test mode and the test address
+ * (table cfgConfiguracionCorreoMasivo, chain cmdConfiguracionCorreoMasivo; chain 814 reads it when sending).
  */
 () => {
   const actionIconStyle = {
@@ -74,6 +76,12 @@
     </ActionIcon>
   );
 
+  const MailIcon = () => (
+    <ActionIcon label="mail">
+      <path d="M928 160H96c-17.7 0-32 14.3-32 32v640c0 17.7 14.3 32 32 32h832c17.7 0 32-14.3 32-32V192c0-17.7-14.3-32-32-32zm-40 110.8V792H136V270.8l-27.6-21.5 39.3-50.5 42.8 33.3h643.1l42.8-33.3 39.3 50.5-27.7 21.5zM833.6 232L512 482 190.4 232l-42.8-33.3-39.3 50.5 27.6 21.5 341.6 265.6a55.99 55.99 0 0 0 68.7 0L888 270.8l27.6-21.5-39.3-50.5-42.7 33.2z" />
+    </ActionIcon>
+  );
+
   const Table      = A.Table;
   const Form       = A.Form;
   const Select     = A.Select;
@@ -89,11 +97,16 @@
   const Tooltip    = A.Tooltip;
   const Tag        = A.Tag;
   const message    = A.message;
+  const Checkbox   = A.Checkbox;
+  const Alert      = A.Alert;
+  const Spin       = A.Spin;
 
   const PAGE_SIZE = 50;
   const EMPTY_VALUE = '—';
   const IMPORT_CONFIG_NAME = 'Notificaciones MASIVAS';
   const PREPROCESSOR_CHAIN = 'cmdImportPreloadMassiveNotification';
+  const TEST_MAIL_CHAIN = 'cmdConfiguracionCorreoMasivo';
+  const TEST_MAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
   const [form] = Form.useForm();
   const [rows, setRows] = React.useState([]);
@@ -121,6 +134,13 @@
   const [processingFile, setProcessingFile] = React.useState(false);
   const [processingBatchId, setProcessingBatchId] = React.useState(null);
   const [deletingBatchId, setDeletingBatchId] = React.useState(null);
+  const [testMailConfig, setTestMailConfig] = React.useState(null);
+  const [testMailOpen, setTestMailOpen] = React.useState(false);
+  const [testMailLoading, setTestMailLoading] = React.useState(false);
+  const [testMailSaving, setTestMailSaving] = React.useState(false);
+  const [testMailEnabledDraft, setTestMailEnabledDraft] = React.useState(true);
+  const [testMailAddressDraft, setTestMailAddressDraft] = React.useState('');
+  const [testMailAddressError, setTestMailAddressError] = React.useState('');
   const [pagination, setPagination] = React.useState({
     current: 1,
     pageSize: PAGE_SIZE,
@@ -1074,10 +1094,11 @@
       return;
     }
 
-    Modal.confirm({
+    loadTestMailConfig().catch(() => null).then((testConfig) => Modal.confirm({
       title: 'Ejecutar lote ' + batchId,
-      content: 'Se enviarán ' + Number(batch.records || 0)
-        + ' notificaciones a los correos de los clientes previamente validados. ¿Desea continuar?',
+      content: 'Se procesarán ' + Number(batch.records || 0)
+        + ' notificaciones de clientes previamente validados. '
+        + testMailModeText(testConfig) + ' ¿Desea continuar?',
       okText: 'Ejecutar',
       cancelText: 'Cancelar',
       onOk: () => {
@@ -1119,7 +1140,84 @@
             setProcessingBatchId((currentId) => Number(currentId) === batchId ? null : currentId);
           });
       }
+    }));
+  };
+
+  // MSN-000003: modo de prueba y correo de prueba administrables (tabla cfgConfiguracionCorreoMasivo).
+  const callTestMailChain = (chainContext) => exe('ExeChain', {
+    chain: TEST_MAIL_CHAIN,
+    context: JSON.stringify(chainContext)
+  }).then((result) => {
+    const payload = result && result.outData && !Array.isArray(result.outData)
+      ? result.outData
+      : result;
+    if (!result || result.ok === false || !payload || payload.ok === false) {
+      throw new Error(payload && payload.msg
+        ? payload.msg
+        : (result && result.msg ? result.msg : 'No se pudo consultar la configuración del correo de prueba.'));
+    }
+    return payload;
+  });
+
+  const loadTestMailConfig = () => callTestMailChain({ accion: 'leer' })
+    .then((payload) => {
+      const config = payload && payload.outData ? payload.outData : null;
+      setTestMailConfig(config);
+      return config;
     });
+
+  const validateTestMailAddress = (enabled, address) => {
+    const value = String(address || '').trim();
+    if (enabled && !value) return 'Con el correo de prueba habilitado debe indicar el correo de prueba.';
+    if (value && !TEST_MAIL_PATTERN.test(value)) return 'Ingrese un correo con formato válido, por ejemplo nombre@dominio.com.';
+    return '';
+  };
+
+  const openTestMail = () => {
+    setTestMailOpen(true);
+    setTestMailAddressError('');
+    setTestMailLoading(true);
+    loadTestMailConfig()
+      .then((config) => {
+        setTestMailEnabledDraft(config ? config.habilitado !== false : true);
+        setTestMailAddressDraft(config && config.correo ? String(config.correo) : '');
+      })
+      .catch((error) => {
+        message.error(error && error.message ? error.message : 'No se pudo consultar la configuración del correo de prueba.');
+      })
+      .then(() => setTestMailLoading(false));
+  };
+
+  const closeTestMail = () => {
+    if (testMailSaving) return;
+    setTestMailOpen(false);
+    setTestMailAddressError('');
+  };
+
+  const saveTestMail = () => {
+    const address = String(testMailAddressDraft || '').trim();
+    const validationError = validateTestMailAddress(testMailEnabledDraft, address);
+    setTestMailAddressError(validationError);
+    if (validationError) return;
+
+    setTestMailSaving(true);
+    callTestMailChain({ accion: 'guardar', habilitado: testMailEnabledDraft, correo: address })
+      .then((payload) => {
+        setTestMailConfig(payload && payload.outData ? payload.outData : { habilitado: testMailEnabledDraft, correo: address });
+        message.success(payload && payload.msg ? payload.msg : 'Configuración del correo de prueba guardada.');
+        setTestMailOpen(false);
+      })
+      .catch((error) => {
+        message.error(error && error.message ? error.message : 'No se pudo guardar la configuración del correo de prueba.');
+      })
+      .then(() => setTestMailSaving(false));
+  };
+
+  const testMailModeText = (config) => {
+    if (!config) return 'No se pudo confirmar si el modo de prueba está activo.';
+    return config.habilitado
+      ? 'Modo de prueba activo: los correos se enviarán al correo de prueba ' + config.correo + ' en lugar de a los clientes.'
+      : 'Modo de prueba desactivado: los correos se enviarán a los correos de los clientes.';
   };
 
   // AXX-1085: eliminar un lote ya cargado que no se quiere enviar.
@@ -1934,6 +2032,10 @@
   }, []);
 
   React.useEffect(() => {
+    loadTestMailConfig().catch(() => null);
+  }, []);
+
+  React.useEffect(() => {
     const hasActiveBatch = rows.some((record) => ['pending', 'running'].indexOf(batchExecutionState(record)) >= 0);
     if (!hasActiveBatch) return undefined;
 
@@ -2020,6 +2122,21 @@
             <ExportIcon />
             Exportar
           </Button>
+          <Button
+            className="notificaciones-masivas-outline-button"
+            disabled={testMailOpen}
+            onClick={openTestMail}
+          >
+            <MailIcon />
+            Correo de prueba
+          </Button>
+          {testMailConfig && (
+            <Tag color={testMailConfig.habilitado ? 'gold' : 'blue'}>
+              {testMailConfig.habilitado
+                ? 'Modo de prueba: ' + testMailConfig.correo
+                : 'Envío a clientes'}
+            </Tag>
+          )}
         </Space>
 
         <fieldset className="notificaciones-masivas-filters">
@@ -2278,6 +2395,77 @@
             pagination={false}
             locale={{ emptyText: inconsistencyLoading ? 'Consultando...' : 'No hay inconsistencias para mostrar' }}
           />
+        </Modal>
+
+        <Modal
+          className="notificaciones-masivas-test-mail-modal"
+          title="Configuración del correo de prueba"
+          width={560}
+          open={testMailOpen}
+          onCancel={closeTestMail}
+          closable={!testMailSaving}
+          maskClosable={!testMailSaving}
+          footer={[
+            <Button key="close" disabled={testMailSaving} onClick={closeTestMail}>
+              <CloseIcon />
+              Cerrar
+            </Button>,
+            <Button
+              key="save"
+              type="primary"
+              loading={testMailSaving}
+              disabled={testMailLoading}
+              onClick={saveTestMail}
+            >
+              Guardar
+            </Button>
+          ]}
+        >
+          <Spin spinning={testMailLoading}>
+            <p style={{ marginTop: 0 }}>
+              Con el correo de prueba habilitado, las notificaciones de los lotes se envían al correo de prueba en lugar de a los correos de los clientes.
+            </p>
+            <Form layout="vertical" size="small">
+              <Form.Item style={{ marginBottom: 12 }}>
+                <Checkbox
+                  checked={testMailEnabledDraft}
+                  disabled={testMailLoading || testMailSaving}
+                  onChange={(event) => {
+                    setTestMailEnabledDraft(event.target.checked);
+                    setTestMailAddressError('');
+                  }}
+                >
+                  Habilitar correo de prueba
+                </Checkbox>
+              </Form.Item>
+              <Form.Item
+                label="Correo de prueba"
+                required={testMailEnabledDraft}
+                validateStatus={testMailAddressError ? 'error' : undefined}
+                help={testMailAddressError || undefined}
+              >
+                <Input
+                  value={testMailAddressDraft}
+                  maxLength={254}
+                  placeholder="nombre@dominio.com"
+                  disabled={testMailLoading || testMailSaving}
+                  onChange={(event) => {
+                    setTestMailAddressDraft(event.target.value);
+                    if (testMailAddressError) setTestMailAddressError('');
+                  }}
+                  onBlur={() => setTestMailAddressError(validateTestMailAddress(testMailEnabledDraft, testMailAddressDraft))}
+                  onPressEnter={saveTestMail}
+                />
+              </Form.Item>
+            </Form>
+            {!testMailEnabledDraft && (
+              <Alert
+                type="warning"
+                showIcon
+                message="Con el correo de prueba deshabilitado, las notificaciones se enviarán a los correos de los clientes."
+              />
+            )}
+          </Spin>
         </Modal>
       </Card>
     </div>

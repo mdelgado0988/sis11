@@ -24,6 +24,9 @@
  *          read the coverage premium from the database, which still holds the premium before the endorsement while it
  *          executes: the reverse and the new line cancelled out and the endorsement commission was always 0. Rounding
  *          is symmetric for negative amounts.
+ * @version 2.2 MSN-000001 (2026-12-14, globaluat). Lob Code * = every line of business, so one row per broker is enough.
+ *          Order: the row of the policy's product, then the row of its line of business, then the broker's * row.
+ *          Product Code * is read as blank (the whole line).
  */
 const { id, covCode, vsPayPlan = false, oldPremium = 0, premium } = context;
 const hasPremium = premium !== undefined && premium !== null && String(premium).trim() !== '';
@@ -71,10 +74,11 @@ if (pct == null) return 0;
 const com = base * pct / 100;
 return Math.sign(com) * Math.round(Math.abs(com) * 100) / 100;
 
-// % of the broker for the policy's product, else for its branch; null when the broker has no row for them
+// % of the broker for the policy's product, else for its branch, else for every branch (*); null when the broker has no row for them
 function getCommissionPct(table, sellerId, lob, productCode) {
     if (!table || table.length < 2) return null;
     const txt = v => String(v == null ? '' : v).trim();
+    const anyProduct = v => v === '' || v === '*';
     const head = table[0].map(txt);
     const cSeller = head.indexOf('Seller Id'), cLob = head.indexOf('Lob Code'),
           cProduct = head.indexOf('Product Code'), cPct = head.indexOf('Commission %');
@@ -83,8 +87,9 @@ function getCommissionPct(table, sellerId, lob, productCode) {
 
     const branch = txt(lob), product = txt(productCode).toUpperCase();
     const rows = table.slice(1).filter(r => r && txt(r[cSeller]) !== '' && Number(txt(r[cSeller])) === Number(sellerId));
-    const row = rows.find(r => txt(r[cProduct]) !== '' && txt(r[cProduct]).toUpperCase() === product && (txt(r[cLob]) === '' || txt(r[cLob]) === branch))
-        || rows.find(r => txt(r[cProduct]) === '' && txt(r[cLob]) === branch);
+    const row = rows.find(r => !anyProduct(txt(r[cProduct])) && txt(r[cProduct]).toUpperCase() === product && (txt(r[cLob]) === '' || txt(r[cLob]) === '*' || txt(r[cLob]) === branch))
+        || rows.find(r => anyProduct(txt(r[cProduct])) && txt(r[cLob]) === branch)
+        || rows.find(r => anyProduct(txt(r[cProduct])) && txt(r[cLob]) === '*');
     if (!row) return null;
 
     const raw = txt(row[cPct]);

@@ -15,6 +15,7 @@
  * @changes MSN-000333 - ramo 96, producto CAR: la extensión de vigencia (CHANGE_COVERAGE_SURETY que alarga una cobertura) usa la plantilla EndosoExtensionVigenciaCAR: recuadro Vigencia y texto con el período añadido, días en letras, período de mantenimiento (cobertura 23) cuando la póliza lo tiene, proyecto y fecha de firma. Los demás endosos, productos y ramos no cambian.
  * @changes MSN-000334 - ramo 96, producto CAR: la orden de proceder (PROCEEDORDER) imprime la descripción del bien asegurado línea por línea, como se registró en el objeto asegurado (Riesgo.DescripcionLineas), y la descripción del endoso con la observación, la vigencia anterior y la nueva (Endoso.DetalleLineas, de jAdditional.proceedOrder que manda la vista 42). Los demás endosos, productos y ramos no cambian.
  * @changes MSN-000338 - ramo 96, producto CAR: el recuadro «Proyecto» de la extensión de vigencia (EndosoExtensionVigenciaCAR) muestra sólo el proyecto: sin los tramos UBICACIÓN, LOCALIZACIÓN, PROPIETARIO, DUEÑO ni PERÍODO DE EJECUCIÓN/MANTENIMIENTO de la descripción del riesgo, en su propia línea o seguidos en la misma. Los demás endosos, productos y ramos no cambian.
+ * @changes MSN-000002 - ramo 96, producto CAR: los documentos de endoso (extensión y reducción de vigencia, aumento y disminución de suma asegurada y los demás) muestran sólo las coberturas principales A–G, en el orden de Coverages[].number del producto; una inclusión o exclusión muestra además la cobertura que incluye o excluye. El endoso sigue aplicándose a todas las coberturas. Los demás productos y ramos no cambian.
 */
 
 const changeId = context.changeId;
@@ -503,6 +504,40 @@ function isDiversosPolicy(policy) {
 
 function isRamoTecnico96(policy) {
   return String(policy?.lob ?? '').trim() === '96';
+}
+
+// MSN-000002: producto CAR del ramo 96.
+function esProductoCAR(policy) {
+  return isRamoTecnico96(policy) && String(policy?.productCode ?? '').trim().toUpperCase() === 'CAR';
+}
+
+// MSN-000002: coberturas del documento de endoso del CAR. Principales son las que llevan su letra A–G entre comillas en el
+// nombre de la cobertura del producto («"A" Principal», «… “E” Daños Materiales y “F” Lesiones…»); las demás (equipo,
+// maquinaria, cláusulas 001…, NMA2919, HMACC) no se muestran, salvo la que el endoso incluye o excluye (codigosEndosados).
+// El orden es el del producto: Coverages[].number y, a igual número, la posición en la lista.
+function coberturasDocumentoCAR(coberturas, policy, codigosEndosados) {
+  const producto = coberturasDelProducto(policy.productCode);
+  const codigo = cobertura => String(cobertura?.code ?? '').trim();
+  const nombre = cobertura => String((producto.get(codigo(cobertura)) || {}).name ?? cobertura?.name ?? '');
+  const principal = cobertura => /["“”]\s*[A-G]\s*["“”]/.test(nombre(cobertura));
+  const orden = cobertura => (producto.get(codigo(cobertura)) || {}).orden ?? Number.MAX_SAFE_INTEGER;
+  return (Array.isArray(coberturas) ? coberturas : [])
+    .filter(cobertura => principal(cobertura) || (codigosEndosados || []).includes(codigo(cobertura)))
+    .map((cobertura, indice) => ({ cobertura, indice }))
+    .sort((a, b) => (orden(a.cobertura) - orden(b.cobertura)) || (a.indice - b.indice))
+    .map(item => item.cobertura);
+}
+
+// MSN-000002: código → {name, orden} de las coberturas del producto; vacío si el producto no se puede leer.
+function coberturasDelProducto(productCode) {
+  const mapa = new Map();
+  doCmd({ cmd: 'RepoProduct', data: { operation: 'GET', filter: `code='${String(productCode ?? '').replace(/'/g, "''")}'` } });
+  const config = safeJson(RepoProduct.outData?.[0]?.configJson, {}) || {};
+  (Array.isArray(config.Coverages) ? config.Coverages : []).forEach((cobertura, posicion) => {
+    const numero = Number(cobertura?.number);
+    mapa.set(String(cobertura?.code ?? '').trim(), { name: cobertura?.name, orden: (numero > 0 ? numero : 1000000) * 1000 + posicion });
+  });
+  return mapa;
 }
 
 function isAutoPolicy(policy) {
@@ -1921,6 +1956,18 @@ function buildCustomForTemplate({ policy, row, change, coverages, primas, billDi
       const nb = Number(b.number) || 0;
       return na - nb;
     });
+
+    // MSN-000002: CAR (ramo 96) muestra sólo las coberturas principales A–G, en el orden del producto. Una inclusión o
+    // exclusión muestra además la cobertura que incluye o excluye, cuando el endoso la identifica (coberturas del endoso o
+    // diferencia entre las coberturas anteriores y las nuevas). El endoso sigue aplicándose a todas las coberturas.
+    if (esProductoCAR(policy)) {
+      const diferencia = (desde, hacia) => desde.filter(code => !hacia.includes(code));
+      const codigosEndosados = !isCoverageSetChange ? []
+        : additionalCodes.length ? additionalCodes
+        : !(oldCodes.length && newCodes.length) ? []
+        : isCoverageRemoval ? diferencia(oldCodes, newCodes) : diferencia(newCodes, oldCodes);
+      custom.Endoso.Coberturas = coberturasDocumentoCAR(custom.Endoso.Coberturas, policy, codigosEndosados);
+    }
 
     custom.Endoso.Primas = primas || {
       PrimaNeta: n(custom.PrimaNetaTotal),
