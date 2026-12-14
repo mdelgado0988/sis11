@@ -13,6 +13,8 @@
  * Se abre con ?policyId=<id>.
  * MSN-000184: las cuotas del endoso salen de cmdEndorsementPayPlanByPolicy (periodicidad y
  * calendario de la poliza); el impuesto del movimiento se reparte entre las cuotas nuevas.
+ * MSN-000005: ramo 96 / producto CAR muestra solo las coberturas principales A-G (20-25); las demas
+ * se siguen calculando, enviando y ejecutando igual (solo se ocultan en pantalla).
  */
 () => {
   const Tabs = A.Tabs;
@@ -239,6 +241,14 @@
   const placementProportion = function (v) { return Number((placementPercentage(v) / 100).toFixed(12)); };
   const txt = function (v) { return String(v === null || v === undefined ? '' : v).trim(); };
   const day10 = function (v) { return txt(v).slice(0, 10); };
+  // MSN-000005: en ramo 96 / producto CAR la pantalla muestra solo las coberturas principales
+  // A (20), B (21), C (22), D (23), E/F (24) y G (25). Las demas (equipo, maquinaria, clausulas
+  // y endosos) no se dibujan, pero siguen en el calculo, en el endoso y en la ejecucion.
+  const carMainCoverageCodes = ['20', '21', '22', '23', '24', '25'];
+  const isCoverageShown = function (code) {
+    if (!(policy && txt(policy.lob) === '96' && txt(policy.productCode).toUpperCase() === 'CAR')) return true;
+    return carMainCoverageCodes.indexOf(txt(code)) >= 0;
+  };
   const fmt = function (v) {
     const n = Number(v || 0);
     return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -1692,7 +1702,7 @@
   });
 
   const sumEditableRows = (eligible || []).filter(function (item) {
-    return money(item.limit) > 0 && item.changeable !== false;
+    return money(item.limit) > 0 && item.changeable !== false && isCoverageShown(item.code);
   });
 
   function updateCoverageInput(code, field, value, currentSum) {
@@ -4821,10 +4831,11 @@
                       {calc ? (
                         <div>
                           <Table className="axx-grilla axx-coverage-result-grid" size="small" pagination={false} rowKey="code"
-                            dataSource={calc.rows} columns={colsGrid} scroll={{ x: 1200, y: altoGrilla }}
-                            summary={function (pageData) {
+                            dataSource={calc.rows.filter(function (row) { return isCoverageShown(row.code); })} columns={colsGrid} scroll={{ x: 1200, y: altoGrilla }}
+                            summary={function () {
                               const total = function (field, onlyConfiguredSums) {
-                                return money(pageData.reduce(function (sum, row) {
+                                // Los totales siguen sumando todas las coberturas, tambien las que no se muestran.
+                                return money(calc.rows.reduce(function (sum, row) {
                                   return onlyConfiguredSums && row.sums !== true
                                     ? sum
                                     : sum + Number(row[field] || 0);

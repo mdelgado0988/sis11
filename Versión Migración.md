@@ -24,6 +24,8 @@ Este registro inicia el **14 de diciembre de 2026**. Las migraciones anteriores 
 | Comando | `cmdConfiguracionCorreoMasivo` | UAT → DEV | 1006 | 2026-12-14 |
 | Vista | `NotificacionesMasivas` | UAT → DEV | 39 | 2026-12-14 |
 | Vista | `viewConsultaContactos` | UAT → DEV | 30 | 2026-12-14 |
+| Vista | `ChangeCoverageSuretyEndorsement` | UAT → DEV | 54 | 2026-12-14 |
+| Vista | `ChangeInsuredSumEndorsement` | UAT → DEV | 57 | 2026-12-14 |
 | Tabla dinámica | `CommissionSchemeTbl` | UAT → DEV | 1350 | 2026-12-14 |
 
 ## Cambios sincronizados
@@ -35,6 +37,8 @@ Este registro inicia el **14 de diciembre de 2026**. Las migraciones anteriores 
 - `cmdConfiguracionCorreoMasivo`: nuevo comando para leer y guardar la configuración del correo de prueba.
 - `NotificacionesMasivas`: cambios en la administración y validación del envío masivo de notificaciones.
 - `viewConsultaContactos`: ajustes en la búsqueda y presentación de contactos.
+- `ChangeCoverageSuretyEndorsement`: actualización de la vista de extensión o reducción de vigencia por cobertura.
+- `ChangeInsuredSumEndorsement`: actualización de la vista de endoso de cambio de suma asegurada detectada entre los cambios locales.
 - `CommissionSchemeTbl`: contenido completo actualizado desde el archivo local.
 
 ## Verificación
@@ -43,3 +47,12 @@ Este registro inicia el **14 de diciembre de 2026**. Las migraciones anteriores 
 - Vistas: 2/2 códigos coinciden con los archivos locales.
 - Tabla dinámica: `CommissionSchemeTbl`, DEV ID `1350`, contenido coincidente.
 - El archivo `tablas sis/CommissionSchemeTbl.json` se consideró una entidad de tabla dinámica explícita.
+
+## Nueva sincronización de vistas
+
+El **14 de diciembre de 2026** se sincronizaron y verificaron en DEV:
+
+- `ChangeCoverageSuretyEndorsement` → DEV ID `54`.
+- `ChangeInsuredSumEndorsement` → DEV ID `57`.
+
+Ambas vistas coincidieron con los archivos locales mediante longitud y hash SHA-256.
