@@ -5,9 +5,9 @@
 *Creation Date: 2025-12-04
 *Name: cmdPolicyFilterLoteRenew
 *Category: VIEW
-*Last Modification Author: Mike Ortiz
-*Last Modification Date: 2025-12-04
-*Version Number: 1
+*Last Modification Author: AIDEN (MSN-000025 rev.3)
+*Last Modification Date: 2026-12-15
+*Version Number: 2
 * Command Chain creado para realizar una búsqueda pagina para renovacion por lotes de poliza
 * @param {string} row.policyId Id de la poliza
 * @param {string} row.ramo Codigo del ramo
@@ -22,6 +22,18 @@
 * Date rule: LifePolicy dates are stored and compared in UTC. Date-only
 * filters from the view represent Panama calendar dates and arrive as UTC
 * boundaries, so the query must not use the server or browser local zone.
+*
+* @changed 2026-12-15 v2 AIDEN MSN-000025 rev.3 (performance, same results):
+* - The latest renewal of every policy is computed once for all policies
+*   (LatestRenewal, grouped by original policy) and joined, instead of a
+*   per-policy TOP 1 lookup. The renewal-status filters are conditions on
+*   that join: Sin Accion = no renewal, En Progreso = latest renewal not
+*   activated, Renovada = latest renewal activated.
+* - The paged query ends with OPTION (USE HINT('DISABLE_OPTIMIZER_ROWGOAL')):
+*   paging no longer makes the database pick the row-by-row plan. A forced
+*   HASH JOIN is not used: it cannot be planned for a search by policy.
+* - BatchCreated reads the renewal batches once, without re-deriving the
+*   page a second time.
 */
 
 const row = context && context.row ? context.row : {};
@@ -53,37 +65,13 @@ if(row.tipoPoliza){
     filtro += ` AND pol.[policyType]=${sqlString(row.tipoPoliza)}`;
 }
 if(renewalStatus === 'SIN_ACCION'){
-    filtro += ` AND NOT EXISTS (
-        SELECT 1
-        FROM LifePolicy ren
-        WHERE ren.[originalPolicyId] = pol.[id]
-    )`;
+    filtro += ` AND reno.[renewalId] IS NULL`;
 }
 if(renewalStatus === 'EN_PROGRESO'){
-    filtro += ` AND EXISTS (
-        SELECT 1
-        FROM LifePolicy ren
-        WHERE ren.[originalPolicyId] = pol.[id]
-          AND ren.[id] = (
-              SELECT MAX(renLast.[id])
-              FROM LifePolicy renLast
-              WHERE renLast.[originalPolicyId] = pol.[id]
-          )
-          AND ren.[activeDate] IS NULL
-    )`;
+    filtro += ` AND reno.[renewalId] IS NOT NULL AND reno.[renewalActiveDate] IS NULL`;
 }
 if(renewalStatus === 'RENOVADA'){
-    filtro += ` AND EXISTS (
-        SELECT 1
-        FROM LifePolicy ren
-        WHERE ren.[originalPolicyId] = pol.[id]
-          AND ren.[id] = (
-              SELECT MAX(renLast.[id])
-              FROM LifePolicy renLast
-              WHERE renLast.[originalPolicyId] = pol.[id]
-          )
-          AND ren.[activeDate] IS NOT NULL
-    )`;
+    filtro += ` AND reno.[renewalId] IS NOT NULL AND reno.[renewalActiveDate] IS NOT NULL`;
 }
 if(row.venceDesde){
     filtro += ` AND pol.[end] >= ${sqlString(row.venceDesde)}`;
@@ -107,27 +95,41 @@ if(!hasExplicitExpirationRange && row.venceEn && venceEn >= 0){
   filtro += ` AND pol.[end] < DATEADD(DAY, ${venceEn + 1}, ${panamaDayUtc})`;
 }
 
-cteQuery = `
-WITH RenewalCandidates AS (
-    SELECT DISTINCT
-        pol.[id] AS codigo,
-        reno.[id] AS renewalId,
-        reno.[activeDate] AS renewalActiveDate
+// Latest renewal of every original policy, computed once for the whole set
+// (one grouped pass) instead of a TOP 1 lookup per policy.
+const latestRenewalCte = `
+LatestRenewal AS (
+    SELECT
+        lr.[originalPolicyId],
+        lr.[id] AS renewalId,
+        lr.[activeDate] AS renewalActiveDate
+    FROM (
+        SELECT [originalPolicyId], MAX([id]) AS lastId
+        FROM LifePolicy
+        WHERE [originalPolicyId] IS NOT NULL
+        GROUP BY [originalPolicyId]
+    ) lastRen
+    JOIN LifePolicy lr ON lr.[id] = lastRen.[lastId]
+)`;
+
+const candidatesFrom = `
     FROM LifePolicy pol
     JOIN Product pro ON pro.[lobCode] = pol.[lob] AND pol.[productCode] = pro.[code]
     JOIN Lob lob ON pol.[lob] = lob.[code]
-    OUTER APPLY (
-        SELECT TOP 1
-            lp.[id],
-            lp.[activeDate]
-        FROM LifePolicy lp
-        WHERE lp.[originalPolicyId] = pol.[id]
-        ORDER BY lp.[id] DESC
-    ) reno
+    LEFT JOIN LatestRenewal reno ON reno.[originalPolicyId] = pol.[id]
     WHERE pol.[entityState] = 'ACTIVE'
     AND pol.[active] = 1
     AND pol.[activeDate] IS NOT NULL
-    ${filtro}
+    ${filtro}`;
+
+cteQuery = `
+WITH ${latestRenewalCte},
+RenewalCandidates AS (
+    SELECT DISTINCT
+        pol.[id] AS codigo,
+        reno.[renewalId],
+        reno.[renewalActiveDate]
+    ${candidatesFrom}
 ),
 PagedPolicies AS (
     SELECT
@@ -147,7 +149,6 @@ BatchCreated AS (
     FROM [Batch] AS B
     JOIN [ImportConfig] ic ON B.importConfigId = ic.id
     CROSS APPLY OPENJSON(B.jData) AS J
-    INNER JOIN PagedPolicies page ON page.codigo = TRY_CAST(JSON_VALUE(J.value, '$[2]') AS INT)
     WHERE ic.[category] = 'ANNIVERSARYLOTEVIEW'
       AND ISJSON(B.jData) > 0
       AND TRY_CAST(JSON_VALUE(J.value, '$[2]') AS INT) IS NOT NULL
@@ -219,7 +220,9 @@ CROSS APPLY (
 let paginationHeader = `
 DECLARE @pagenum  AS INT = ${row.currentPage}, @pagesize AS INT = ${row.pageSize}; `;
 
-let paginationFooter = ';';
+// Paging (OFFSET/FETCH) gives the optimizer a row goal that makes it pick a
+// row-by-row plan over the whole policy table; cost the plan for the full set.
+let paginationFooter = `OPTION (USE HINT('DISABLE_OPTIMIZER_ROWGOAL'));`;
 
 let sqlCommand = `
 ${paginationHeader}
@@ -246,22 +249,9 @@ let totalDatos = dataRespuesta.length > 0
 
 if (dataRespuesta.length === 0) {
     const queryCountSql = `
+WITH ${latestRenewalCte}
 SELECT COUNT(1) AS total
-FROM LifePolicy pol
-JOIN Product pro ON pro.[lobCode] = pol.[lob] AND pol.[productCode] = pro.[code]
-JOIN Lob lob ON pol.[lob] = lob.[code]
-OUTER APPLY (
-    SELECT TOP 1
-        lp.[id],
-        lp.[activeDate]
-    FROM LifePolicy lp
-    WHERE lp.[originalPolicyId] = pol.[id]
-    ORDER BY lp.[id] DESC
-) reno
-WHERE pol.[entityState] = 'ACTIVE'
-AND pol.[active] = 1
-AND pol.[activeDate] IS NOT NULL
-${filtro}
+${candidatesFrom}
 `;
 
     doCmd({

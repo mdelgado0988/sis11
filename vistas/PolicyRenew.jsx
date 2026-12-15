@@ -4,7 +4,10 @@
  *              pólizas elegibles y administrar lotes de cotización y emisión.
  * @purpose Permitir la gestión masiva del proceso de renovación por aniversario.
  * @category RENOVACION
- * @version 1.3
+ * @version 1.4
+ * @changed 2026-12-15 MSN-000025 rev.3: si la cadena cmdPolicyFilterLoteRenew responde ok:false (p. ej. tiempo de espera
+ *          de la base), la búsqueda de pólizas y la exportación a Excel muestran su mensaje en lugar de una tabla vacía
+ *          o «No existen registros para exportar».
  * @changed 2026-12-04 MSN-000322: «Eliminar del lote» en el detalle del lote quita las ofertas de renovación no emitidas
  *          (pendientes o con error) de las pólizas seleccionadas (cadena cmdRemoveRenewalOfferFromBatch); la póliza queda
  *          libre para renovarse de nuevo o emitirse manualmente como excepción. Las renovaciones emitidas no se eliminan.
@@ -1467,6 +1470,10 @@
                     }
 
                     const result = response.outData || {};
+                    // The chain answers ok:false with its reason (e.g. a database timeout): report it, not «no records».
+                    if (result.ok === false) {
+                        throw new Error(result.msg || 'No fue posible exportar las pólizas.');
+                    }
                     const sourceRows = Array.isArray(result.data) ? result.data : [];
                     const rows = sourceRows;
 
@@ -1547,6 +1554,14 @@
                     const respuesta = salida && salida.response && !Array.isArray(salida.response)
                         ? salida.response
                         : salida;
+                    // The chain answers ok:false with its reason (e.g. a database timeout): show it instead of an empty table.
+                    if (respuesta && respuesta.ok === false) {
+                        setTableData([]);
+                        setPagination({ ...params.pagination, total: 0 });
+                        notification.error({ message: 'Error', description: respuesta.msg || 'No fue posible consultar las pólizas.', duration: 10 });
+                        setLoading(false);
+                        return;
+                    }
                     const polizaPaginada = Array.isArray(respuesta)
                         ? respuesta
                         : (Array.isArray(respuesta.data) ? respuesta.data : []);

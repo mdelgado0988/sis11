@@ -20,6 +20,10 @@
  * MSN-000023: la vista envia su nombre y la nueva fecha fin a cmdEndorsementPayPlanByPolicy; con una regla de
  * cfgEndosoCuotasIndependientes el endoso lleva cuotas propias desde su fecha efectiva (el plan de la poliza no
  * cambia) y jAdditional.installmentMode = INDEPENDENT lo marca para Caja, el reporte de morosidad y las cadenas.
+ * MSN-000027: pestana «Vista previa de cuotas» como en ChangeInsuredSumEndorsement: las cuotas propias del endoso son un
+ * pago unico por defecto; el usuario elige cantidad y frecuencia (1, 2, 3, 6 o 12 meses) dentro de la vigencia del endoso
+ * (fecha efectiva a nueva fecha fin; la cadena da el maximo por frecuencia y rechaza lo que no cabe), el endoso se
+ * ejecuta con el plan que muestra la grilla y la grilla tiene una fila de total.
  */
 () => {
   const Tabs = A.Tabs;
@@ -70,6 +74,16 @@
   const [surcharge, setSurcharge] = useState(0);
   const [discount, setDiscount] = useState(0);
   const [calc, setCalc] = useState(null);
+  // MSN-000027: cuotas del endoso. payPlanPreview = filas de la grilla; installmentSetup = plan aplicado (el que se ve y
+  // se ejecuta; null = pago unico de la cadena), installmentDraft = lo que se esta editando, payPlanInfo = respuesta
+  // INDEPENDENT de la cadena (cantidad, frecuencia, vigencia, maximo por frecuencia), payPlanBase = datos para recalcular.
+  const [payPlanPreview, setPayPlanPreview] = useState([]);
+  const [installmentSetup, setInstallmentSetup] = useState({ count: null, frequency: null });
+  const [installmentDraft, setInstallmentDraft] = useState({ count: null, frequency: null });
+  const [payPlanInfo, setPayPlanInfo] = useState(null);
+  const [payPlanBase, setPayPlanBase] = useState(null);
+  const [installmentError, setInstallmentError] = useState(null);
+  const [installmentLoading, setInstallmentLoading] = useState(false);
   const [sim, setSim] = useState(null);
   const [tab, setTab] = useState('calc');
   const [loading, setLoading] = useState(false);
@@ -1283,6 +1297,9 @@
             }
           }
           setEligible(list);
+          setInstallmentSetup({ count: null, frequency: null });
+          setInstallmentDraft({ count: null, frequency: null });
+          setPayPlanPreview([]); setPayPlanInfo(null); setPayPlanBase(null); setInstallmentError(null);
           if (list.length) {
             setCovCode(list[0].code);
             if (list[0].end) {
@@ -1312,7 +1329,9 @@
 
   // MSN-000184: el movimiento se reparte entre las cuotas pendientes y el saldo sin cuotas pendientes
   // sigue el calendario de la poliza; lo calcula el comando con la configuracion de la poliza.
-  async function distributePolicyPayPlan(oldPayPlan, difference, effectiveDate, lifePolicyId, endDate) {
+  // MSN-000027: installmentPlan = { count, frequency } elegido en la pestana de cuotas; sin cantidad la cadena aplica el
+  // pago unico de las cuotas propias (cfgEndosoCuotasIndependientes). Las demas polizas lo ignoran.
+  async function distributePolicyPayPlan(oldPayPlan, difference, effectiveDate, lifePolicyId, endDate, installmentPlan) {
     const response = await exe('ExeChain', {
       chain: 'cmdEndorsementPayPlanByPolicy',
       context: JSON.stringify({
@@ -1322,7 +1341,9 @@
         difference: Number(difference || 0),
         payPlan: Array.isArray(oldPayPlan) ? oldPayPlan : [],
         endorsement: 'ChangeCoverageSuretyEndorsement',
-        endDate: endDate || null
+        endDate: endDate || null,
+        installmentCount: installmentPlan && installmentPlan.count ? Number(installmentPlan.count) : null,
+        installmentFrequency: installmentPlan && installmentPlan.count && installmentPlan.frequency ? Number(installmentPlan.frequency) : null
       })
     });
     let data = response && response.outData;
@@ -1334,6 +1355,148 @@
       throw new Error((data && data.msg) || (response && response.msg) || t('No se pudo calcular el plan de pagos de la poliza'));
     }
     return data;
+  }
+
+  function payPlanNoon(value) {
+    const date = day10(value);
+    return date ? date + 'T12:00:00' : '';
+  }
+
+  // Filas de la grilla de cuotas: el plan vigente con su importe actual y las cuotas nuevas del endoso.
+  function buildPayPlanPreview(oldPayPlan, newPayPlan) {
+    const oldAmountsById = {};
+    oldPayPlan.forEach(function (item) {
+      oldAmountsById[String(item.id)] = money(item.minimum !== undefined ? item.minimum : item.expected);
+    });
+    return newPayPlan.map(function (item, index) {
+      const amount = money(item.minimum !== undefined ? item.minimum : item.expected);
+      const currentAmount = Number(item.id || 0) ? oldAmountsById[String(item.id)] : 0;
+      return {
+        key: String(item.id || 'new') + '-' + index,
+        number: item.numberInYear || index + 1,
+        currentAmount: currentAmount,
+        amount: amount,
+        difference: money(amount - Number(currentAmount || 0)),
+        paid: item.payed !== undefined ? item.payed : item.paid,
+        dueDate: item.dueDate || item.normalDueDate,
+        isNew: !Number(item.id || 0)
+      };
+    });
+  }
+
+  // MSN-000027: frecuencias que acepta cmdEndorsementPayPlanByPolicy para las cuotas propias del endoso.
+  const installmentFrequencies = [
+    { value: 1, label: t('Mensual') },
+    { value: 2, label: t('Bimestral') },
+    { value: 3, label: t('Trimestral') },
+    { value: 6, label: t('Semestral') },
+    { value: 12, label: t('Anual') }
+  ];
+
+  function frequencyLabel(frequency) {
+    const option = installmentFrequencies.find(function (item) { return item.value === Number(frequency); });
+    return option ? option.label : String(frequency || '') + ' ' + t('meses');
+  }
+
+  // Cuantas cuotas caben en la vigencia del endoso con esa frecuencia (lo calcula la cadena en cada respuesta).
+  function installmentMaximum(frequency) {
+    const limits = (payPlanInfo && payPlanInfo.maxInstallments) || {};
+    const maximum = Number(limits[String(frequency)]);
+    return Number.isFinite(maximum) && maximum > 0 ? maximum : 1;
+  }
+
+  function installmentProblem(draft) {
+    if (!payPlanInfo) return null;
+    const count = Number(draft && draft.count);
+    const frequency = Number(draft && draft.frequency);
+    if (!Number.isInteger(count) || count < 1) return t('Indique una cantidad de cuotas entera mayor que cero.');
+    if (!installmentFrequencies.some(function (item) { return item.value === frequency; })) return t('Seleccione la frecuencia de las cuotas.');
+    const maximum = installmentMaximum(frequency);
+    if (count > maximum) {
+      return t('Las cuotas deben vencer dentro de la vigencia del endoso') + ' (' + day10(payPlanInfo.validity.start) + ' - '
+        + day10(payPlanInfo.validity.end) + '): ' + t('con frecuencia') + ' ' + frequencyLabel(frequency).toLowerCase() + ' '
+        + t('caben como máximo') + ' ' + maximum + ' ' + t('cuota(s).');
+    }
+    return null;
+  }
+
+  // Guarda la respuesta INDEPENDENT de la cadena; el plan aplicado es el que se ejecuta.
+  function applyPayPlanInfo(distribution, installmentPlan) {
+    if (!distribution || !distribution.independent) { setPayPlanInfo(null); return; }
+    const count = Number(distribution.installmentCount || 1);
+    const frequency = Number(distribution.installmentFrequency || 1);
+    setPayPlanInfo({ count: count, frequency: frequency, validity: distribution.validity || {}, maxInstallments: distribution.maxInstallments || {} });
+    setInstallmentSetup(installmentPlan && installmentPlan.count ? { count: count, frequency: frequency } : { count: null, frequency: null });
+    setInstallmentDraft({ count: count, frequency: frequency });
+  }
+
+  // MSN-000027: vista previa de cuotas despues de cada calculo: el plan vigente mas las cuotas del movimiento, como se
+  // enviaran al ejecutar (misma cadena, misma fecha efectiva y la nueva fecha fin como fin de la vigencia del endoso).
+  // Si el plan aplicado ya no cabe en la vigencia de este calculo se vuelve al pago unico y se avisa.
+  async function prepararCuotas(calculation, calculationVersion) {
+    setInstallmentLoading(true);
+    try {
+      const oldPayPlan = await loadPayPlanSnapshot(policyId);
+      if (calculationVersion === requestVersion.calculation) {
+        const oldTotal = oldPayPlan.reduce(function (total, item) {
+          return total + Number(item && (item.minimum !== undefined ? item.minimum : item.expected) || 0);
+        }, 0);
+        const newTotal = calculation && calculation.billing && calculation.billing.total
+          ? Number(calculation.billing.total.after || 0)
+          : oldTotal;
+        const base = {
+          oldPayPlan: oldPayPlan,
+          difference: newTotal - oldTotal,
+          effectiveDate: payPlanNoon(calculation.effectiveDate || (policy && (policy.activeDate || policy.start))),
+          endDate: payPlanNoon(calculation.rows && calculation.rows[0] && calculation.rows[0].newEnd)
+        };
+        let installmentPlan = installmentSetup;
+        let installmentNotice = null;
+        let distribution = null;
+        try {
+          distribution = await distributePolicyPayPlan(base.oldPayPlan, base.difference, base.effectiveDate, policyId, base.endDate, installmentPlan);
+        } catch (planError) {
+          if (!installmentPlan || !installmentPlan.count) throw planError;
+          installmentNotice = String(planError && planError.message ? planError.message : planError);
+          installmentPlan = { count: null, frequency: null };
+          distribution = await distributePolicyPayPlan(base.oldPayPlan, base.difference, base.effectiveDate, policyId, base.endDate, installmentPlan);
+        }
+        if (calculationVersion === requestVersion.calculation) {
+          setPayPlanPreview(buildPayPlanPreview(base.oldPayPlan, distribution.plan));
+          setPayPlanBase(base);
+          applyPayPlanInfo(distribution, installmentPlan);
+          setInstallmentError(installmentNotice
+            ? t('El plan de cuotas elegido no cabe en este cálculo; se volvió al pago único') + ': ' + installmentNotice
+            : null);
+        }
+      }
+    } catch (e) {
+      if (calculationVersion === requestVersion.calculation) {
+        setInstallmentError(t('No se pudo preparar la vista previa de cuotas') + ': ' + String(e && e.message ? e.message : e));
+      }
+    }
+    setInstallmentLoading(false);
+  }
+
+  // Recalcula solo las cuotas con la cantidad y la frecuencia elegidas, sobre el plan y el importe del ultimo calculo.
+  async function aplicarCuotas(draft) {
+    const problem = installmentProblem(draft);
+    if (problem) { setInstallmentError(problem); return; }
+    if (!payPlanBase || installmentLoading) return;
+    const version = requestVersion.calculation;
+    const installmentPlan = { count: Number(draft.count), frequency: Number(draft.frequency) };
+    setInstallmentLoading(true);
+    setInstallmentError(null);
+    try {
+      const distribution = await distributePolicyPayPlan(payPlanBase.oldPayPlan, payPlanBase.difference, payPlanBase.effectiveDate, policyId, payPlanBase.endDate, installmentPlan);
+      if (version === requestVersion.calculation) {
+        setPayPlanPreview(buildPayPlanPreview(payPlanBase.oldPayPlan, distribution.plan));
+        applyPayPlanInfo(distribution, installmentPlan);
+      }
+    } catch (e) {
+      if (version === requestVersion.calculation) setInstallmentError(String(e && e.message ? e.message : e));
+    }
+    setInstallmentLoading(false);
   }
 
   // Abierta desde el menu no llega ?policyId=: se busca por numero o por codigo de poliza.
@@ -1385,6 +1548,7 @@
   // la distribucion en memoria se invalida en cuanto cambia el calculo o la poliza
   function invalidate() {
     setCalc(null); setSim(null); setResult(null); setKey(null); setSplits([]);
+    setPayPlanPreview([]); setPayPlanInfo(null); setPayPlanBase(null); setInstallmentError(null);
     setReinsurersReady(false); setReinsuranceConfirmed(false); setSelectedReinsuranceLineKey(null); setReaDetailTab('distribution');
   }
 
@@ -2008,6 +2172,7 @@
     setCalc(null);
     setSim(null);
     setSimLoading(false);
+    setPayPlanPreview([]); setPayPlanInfo(null); setPayPlanBase(null); setInstallmentError(null);
     const ctx = {
       policyId: policyId, coverageCode: covCode,
       newEnd: moment(newEnd).format('YYYY-MM-DD'),
@@ -2026,6 +2191,7 @@
         if (o && o.length !== undefined && o.length >= 0 && !o.rows) o = o[0];
         o = prepararNuevasCoberturas(o);
         setCalc(o);
+        prepararCuotas(o, calculationVersion);
         setKey('AXX299-' + policyId + '-' + covCode + '-' + moment().format('YYYYMMDDHHmmss'));
         setLoading(false);
         return null;
@@ -2368,7 +2534,8 @@
         newTotal - oldTotal,
         payload.effectiveDate,
         policyId,
-        payload.newEnd
+        payload.newEnd,
+        installmentSetup
       );
       payload.jNewPayPlan = JSON.stringify(distribution.plan);
       // MSN-000023: endoso con cuotas propias; la marca viaja en el jAdditional del endoso.
@@ -3347,6 +3514,79 @@
     });
   }
 
+  const colsCuotas = [
+    { title: t('No. cuota'), dataIndex: 'number', width: 110, align: 'center' },
+    { title: t('Importe actual'), dataIndex: 'currentAmount', width: 150, align: 'right', render: function (v) { return <span className="axx-antes">{fmt(v)}</span>; } },
+    { title: t('Importe con endoso'), dataIndex: 'amount', width: 170, align: 'right', render: function (v, row) { return <span className={row.isNew ? 'axx-nuevo' : ''}>{fmt(v)}</span>; } },
+    { title: t('Diferencia'), dataIndex: 'difference', width: 140, align: 'right', render: function (v) { return <span className={signo(v)}>{conSigno(v)}</span>; } },
+    { title: t('Pagado'), dataIndex: 'paid', width: 130, align: 'right', render: function (v) { return fmt(v); } },
+    { title: t('Fecha de vencimiento'), dataIndex: 'dueDate', width: 170, align: 'center', render: function (v, row) { return <span className={row.isNew ? 'axx-nuevo' : ''}>{day10(v)}</span>; } },
+    { title: t('Movimiento'), dataIndex: 'isNew', width: 150, render: function (v) { return v ? <Tag color="blue">{t('Cuota del endoso')}</Tag> : <Tag>{t('Vigente')}</Tag>; } }
+  ];
+
+  // MSN-000027: fila de total de la grilla de cuotas.
+  function renderPayPlanSummary(rows) {
+    if (!rows || !rows.length) return null;
+    const total = function (field) {
+      return money(rows.reduce(function (sum, row) { return sum + Number(row[field] || 0); }, 0));
+    };
+    const newRows = rows.filter(function (row) { return row.isNew; }).length;
+    return (
+      <Table.Summary.Row className="axx-cuotas-total">
+        <Table.Summary.Cell index={0} align="center"><b>{t('Total')}</b></Table.Summary.Cell>
+        <Table.Summary.Cell index={1} align="right"><b className="axx-antes">{fmt(total('currentAmount'))}</b></Table.Summary.Cell>
+        <Table.Summary.Cell index={2} align="right"><b>{fmt(total('amount'))}</b></Table.Summary.Cell>
+        <Table.Summary.Cell index={3} align="right"><b className={signo(total('difference'))}>{conSigno(total('difference'))}</b></Table.Summary.Cell>
+        <Table.Summary.Cell index={4} align="right"><b>{fmt(total('paid'))}</b></Table.Summary.Cell>
+        <Table.Summary.Cell index={5} align="center">{rows.length} {t('cuota(s)')}</Table.Summary.Cell>
+        <Table.Summary.Cell index={6}>{newRows ? newRows + ' ' + t('del endoso') : ''}</Table.Summary.Cell>
+      </Table.Summary.Row>
+    );
+  }
+
+  // MSN-000027: cantidad y frecuencia de las cuotas propias del endoso, validadas contra su vigencia.
+  function renderInstallmentEditor() {
+    if (!calc || !payPlanInfo) return null;
+    const draftFrequency = Number(installmentDraft.frequency || payPlanInfo.frequency);
+    const draftProblem = installmentProblem({ count: installmentDraft.count, frequency: draftFrequency });
+    const busy = running || loading || installmentLoading;
+    return (
+      <div className="axx-cuotas-plan">
+        <div className="axx-filtros">
+          <div className="axx-campo">
+            <label>{t('Cantidad de cuotas')}</label>
+            <InputNumber id="numCuotasEndoso" min={1} precision={0} style={{ width: 120 }} value={installmentDraft.count} disabled={busy}
+              onChange={function (value) { setInstallmentDraft({ count: value, frequency: draftFrequency }); setInstallmentError(null); }} />
+          </div>
+          <div className="axx-campo">
+            <label>{t('Frecuencia')}</label>
+            <Select id="selFrecuenciaCuotas" style={{ width: 150 }} value={draftFrequency} options={installmentFrequencies} disabled={busy}
+              onChange={function (value) { setInstallmentDraft({ count: installmentDraft.count, frequency: value }); setInstallmentError(null); }} />
+          </div>
+          <Button id="btnAplicarCuotas" type="primary" loading={installmentLoading} disabled={busy || !installmentDirty || !!draftProblem}
+            onClick={function () { aplicarCuotas({ count: installmentDraft.count, frequency: draftFrequency }); }}>
+            {t('Aplicar cuotas')}
+          </Button>
+          <Button id="btnPagoUnico" disabled={busy || (payPlanInfo.count === 1 && !installmentDirty)}
+            onClick={function () { aplicarCuotas({ count: 1, frequency: draftFrequency }); }}>
+            {t('Pago único')}
+          </Button>
+        </div>
+        <div className="axx-cuotas-ayuda">
+          {t('Vigencia del endoso')}: <b>{day10(payPlanInfo.validity.start)}</b> {t('al')} <b>{day10(payPlanInfo.validity.end)}</b>.{' '}
+          {t('Con frecuencia')} {frequencyLabel(draftFrequency).toLowerCase()} {t('caben como máximo')} <b>{installmentMaximum(draftFrequency)}</b> {t('cuota(s)')}.{' '}
+          {t('Plan aplicado')}: <b>{payPlanInfo.count === 1
+            ? t('pago único')
+            : payPlanInfo.count + ' ' + t('cuotas') + ', ' + t('frecuencia') + ' ' + frequencyLabel(payPlanInfo.frequency).toLowerCase()}</b>.
+        </div>
+        {draftProblem ? <Alert type="error" showIcon style={{ marginBottom: 8 }} message={draftProblem} /> : null}
+        {!draftProblem && installmentDirty
+          ? <Alert type="warning" showIcon style={{ marginBottom: 8 }} message={t('Aplique los cambios de las cuotas: el endoso se ejecuta con el plan que muestra la grilla.')} />
+          : null}
+      </div>
+    );
+  }
+
   const css = `
 .axx299 { display:flex; flex-direction:column; min-width:0; overflow:hidden; font-size:13px; }
 .axx299 .axx-topbar { display:flex; align-items:center; gap:8px; padding:4px 0; margin:0 4px 2px 4px;
@@ -3392,6 +3632,8 @@
 .axx299 .axx-pie { padding:4px 8px; text-align:right; }
 .axx299 .axx-filtros { display:flex; flex-wrap:wrap; align-items:flex-end; gap:10px; padding:6px 4px; }
 .axx299 .axx-campo { display:flex; flex-direction:column; }
+.axx299 .axx-cuotas-ayuda { padding:2px 4px 8px; color:#595959; }
+.axx299 .axx-cuotas-total td { background:#fafafa; }
 .axx299 .axx-campo label { font-size:12px; color:#5a6572; margin-bottom:2px; }
 .axx299-modal .ant-modal-body { font-size:13px; }
 .axx299 .axx-aceptantes-barra { display:flex; align-items:center; gap:8px; }
@@ -3418,6 +3660,9 @@
 .axx299 .axx-execution-mask > div { display:flex; align-items:center; gap:10px; padding:14px 18px; background:#fff; border:1px solid #91caff; border-radius:6px; box-shadow:0 4px 16px rgba(0,0,0,.16); color:#1677ff; font-weight:600; }
 `;
 
+  // MSN-000027: cantidad o frecuencia cambiadas sin aplicar; el endoso se ejecuta con el plan que muestra la grilla.
+  const installmentDirty = !!(payPlanInfo && (Number(installmentDraft.count) !== payPlanInfo.count
+    || (Number(installmentDraft.count) > 1 && Number(installmentDraft.frequency) !== payPlanInfo.frequency)));
   const puedeEjecutar = !!(calc && calc.rows && calc.rows.length && !running && reinsuranceConfirmed);
   const reinsuranceValidation = calc && sim
     ? validateReinsuranceDistribution()
@@ -3456,7 +3701,14 @@
             {t('Confirmar reaseguro')}
           </Button>
           <Button id="btnEjecutar" type="primary" disabled={!puedeEjecutar} loading={running}
-            onClick={function () { setNote(''); setNoteTouched(false); setModal(true); }}>
+            onClick={function () {
+              if (installmentDirty || installmentLoading) {
+                setTab('cuotas');
+                setError(t('Aplique o descarte los cambios de las cuotas del endoso antes de ejecutar.'));
+                return;
+              }
+              setNote(''); setNoteTouched(false); setModal(true);
+            }}>
             {t('Ejecutar endoso')}
           </Button>
           <Button className="axx-btn-sec axx-return-btn" icon={<ReturnIcon />} onClick={retornarAPoliza} disabled={!policyId || running}>
@@ -3615,6 +3867,25 @@
                   </Card>
                 </div>
               )
+            },
+            {
+              key: 'cuotas', label: t('Vista previa de cuotas'), children: (
+                <div className="axx-panel">
+                  <Card bordered={false}>
+                    {!calc ? (
+                      <Alert type="info" showIcon style={{ marginBottom: 8 }}
+                        message={t('Calcule el endoso para ver la vista previa de las cuotas.')} />
+                    ) : null}
+                    {renderInstallmentEditor()}
+                    {calc && installmentError ? <Alert type="error" showIcon style={{ marginBottom: 8 }} message={installmentError} /> : null}
+                    <Spin spinning={installmentLoading}>
+                      <Table className="axx-grilla" size="small" bordered pagination={false} rowKey="key"
+                        dataSource={calc ? payPlanPreview : []} columns={colsCuotas} summary={renderPayPlanSummary}
+                        locale={{ emptyText: t('Calcule el endoso para ver la vista previa de las cuotas.') }} />
+                    </Spin>
+                  </Card>
+                </div>
+              )
             }
           ]} />
 
@@ -3630,6 +3901,11 @@
                 {t('Cambio de vigencia')}: <b>{conSigno(moment(calc.rows[0].newEnd).startOf('day').diff(moment(calc.rows[0].oldEnd).startOf('day'), 'days'))} {t('dias')}</b><br />
                 {t('Prima del endoso')}: <b>{conSigno(calc.billing.movement && calc.billing.movement.premium)}</b> {calc.billing.currency}<br />
                 {t('Total del endoso')}: <b>{conSigno(calc.billing.movement && calc.billing.movement.total)}</b> {calc.billing.currency}
+                {payPlanInfo ? (
+                  <span><br />{t('Cuotas del endoso')}: <b>{payPlanInfo.count === 1
+                    ? t('pago único')
+                    : payPlanInfo.count + ' ' + t('cuotas') + ', ' + t('frecuencia') + ' ' + frequencyLabel(payPlanInfo.frequency).toLowerCase()}</b></span>
+                ) : null}
               </div>
             ) : null}
             <label>{t('Observacion')} *</label>

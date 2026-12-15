@@ -11,7 +11,7 @@
 
 /*
  * @created 2026/11/11
- * @version 1.2
+ * @version 1.3
  * Callers: ProceedOrderEndorsement, ChangeCoverageSuretyEndorsement, ChangeInsuredSumEndorsement, InclusionCobertura,
  *   ExclusionCobertura, Cambio-De-Fecha-Acto-Publico.
  *   mode DISTRIBUTE: spreads `difference` over the installments that still have an unpaid balance, weighted by their
@@ -40,15 +40,28 @@
  *     installment sequence (as a change's surcharges): DoPaymentAllocation orders payments only among rows numbered
  *     1..n, so the movement and the policy can each be paid on its own. With 1..n the policy's older installments
  *     had to be paid first ("Pending premiums must be allocated in order").
+ *   MSN-000027 (v1.3): an INDEPENDENT movement is ONE installment (single payment) due on the effective date unless
+ *     the view sends `installmentCount` (N >= 1) and `installmentFrequency` (months: 1, 2, 3, 6 or 12; default the
+ *     policy's frequency when it is one of those, else 1): N installments in equal parts (the last one takes the
+ *     cents left), due on the effective date and every `installmentFrequency` months after it. Every due date must
+ *     fall inside the endorsement's validity, on or after the effective date and before `endDate` (default: the
+ *     policy's end), so nothing is due on a day the endorsement no longer covers; otherwise the answer is ok:false
+ *     and says the maximum. The answer gives that maximum per frequency (`maxInstallments`), the `validity` and the
+ *     count and frequency applied, so the view can offer only plans that fit. DISTRIBUTE and REDATE do not change.
  * @context: { mode: 'DISTRIBUTE' | 'REDATE', policyId: number, effectiveDate: 'YYYY-MM-DD[...]',
  *   difference: number (DISTRIBUTE), payPlan: PayPlan[] or its JSON (the current plan the view loaded),
- *   endorsement?: LiveView name of the calling endorsement view, endDate?: 'YYYY-MM-DD[...]' (INDEPENDENT) }
+ *   endorsement?: LiveView name of the calling endorsement view, endDate?: 'YYYY-MM-DD[...]' (INDEPENDENT),
+ *   installmentCount?: integer >= 1, installmentFrequency?: 1 | 2 | 3 | 6 | 12 (INDEPENDENT) }
  * @returns: { ok, msg, mode, policyId, periodicity, frequencyMonths, installments, newInstallments, plan,
- *   independent, marker, rule }
+ *   independent, marker, rule, installmentCount, installmentFrequency, validity: { start, end },
+ *   maxInstallments: { 1, 2, 3, 6, 12 } }
+ * SQL justification: one bounded read by primary key of the policy's periodicity, line, product and end (DoQuery,
+ *   SELECT only); the chain writes nothing.
  */
 
 const INDEPENDENT_RULES_TABLE = 'cfgEndosoCuotasIndependientes';
 const INDEPENDENT_MARKER = { installmentMode: 'INDEPENDENT' };
+const INDEPENDENT_FREQUENCIES = [1, 2, 3, 6, 12];
 
 try {
   const mode = String(context && context.mode || '').trim().toUpperCase();
@@ -92,12 +105,32 @@ WHERE lp.[id] = ${policyId};`)[0];
   const rule = endorsement && money(difference) > 0 ? findIndependentRule(policy, endorsement) : null;
   if (rule) {
     const endDay = dayOf(context.endDate) || dayOf(policy.end);
+    const setup = installmentSetup(context, frequencyMonths);
+    const limits = installmentLimits(effectiveDay, endDay);
     answer.mode = 'INDEPENDENT';
     answer.independent = true;
     answer.marker = Object.assign({}, INDEPENDENT_MARKER);
     answer.rule = rule;
-    answer.newInstallments = independent(rows, difference, effectiveDay, endDay, frequencyMonths, policyId, installments);
-    answer.msg = `Endoso con cuotas propias (${INDEPENDENT_RULES_TABLE}): ${answer.newInstallments} cuota(s) nueva(s) desde ${effectiveDay}; las cuotas de la póliza no cambian.`;
+    answer.installmentCount = setup.count;
+    answer.installmentFrequency = setup.frequency;
+    answer.validity = { start: effectiveDay, end: endDay || null };
+    answer.maxInstallments = limits;
+    if (setup.error) {
+      return Object.assign(answer, { ok: false, msg: setup.error });
+    }
+    if (setup.count > limits[setup.frequency]) {
+      return Object.assign(answer, {
+        ok: false,
+        msg: `Las cuotas del endoso deben vencer dentro de su vigencia (del ${effectiveDay} al ${endDay}): con una cuota cada ${setup.frequency} mes(es) caben como máximo ${limits[setup.frequency]}.`
+      });
+    }
+    if (setup.count > Math.round(money(difference) * 100)) {
+      return Object.assign(answer, { ok: false, msg: `El importe del endoso no alcanza para ${setup.count} cuotas.` });
+    }
+    answer.newInstallments = independent(rows, difference, effectiveDay, endDay, setup.count, setup.frequency, policyId);
+    answer.msg = setup.count === 1
+      ? `Endoso con cuotas propias (${INDEPENDENT_RULES_TABLE}): pago único con vencimiento ${effectiveDay}; las cuotas de la póliza no cambian.`
+      : `Endoso con cuotas propias (${INDEPENDENT_RULES_TABLE}): ${answer.newInstallments} cuotas desde ${effectiveDay}, una cada ${setup.frequency} mes(es); las cuotas de la póliza no cambian.`;
     return answer;
   }
   answer.newInstallments = distribute(rows, difference, effectiveDay, effectiveDate, policyId, installments);
@@ -162,19 +195,13 @@ function distribute(rows, difference, effectiveDay, effectiveDate, policyId, ins
   return slots.length;
 }
 
-// MSN-000023: the movement's own installments, from the effective date, one per period of the policy's periodicity
-// while the due date falls before endDay. The policy's rows are not touched.
-function independent(rows, difference, effectiveDay, endDay, frequencyMonths, policyId, installments) {
+// MSN-000023: the movement's own installments; the policy's rows are not touched. MSN-000027: `count` installments
+// (1 = single payment) due on the effective date and every `frequency` months after it.
+function independent(rows, difference, effectiveDay, endDay, count, frequency, policyId) {
   const totalCents = Math.round(money(difference) * 100);
   if (totalCents <= 0) return 0;
-  const days = [effectiveDay];
-  if (installments > 1 && frequencyMonths > 0 && endDay) {
-    for (let period = 1; period < 600; period++) {
-      const day = addMonths(effectiveDay, period * frequencyMonths);
-      if (day >= endDay) break;
-      days.push(day);
-    }
-  }
+  const days = [];
+  for (let index = 0; index < count; index++) days.push(addMonths(effectiveDay, index * frequency));
   const factory = installmentFactory(rows, policyId);
   const share = Math.trunc(totalCents / days.length);
   days.forEach((day, index) => {
@@ -186,6 +213,37 @@ function independent(rows, difference, effectiveDay, endDay, frequencyMonths, po
     rows.push(factory.newRow(cents, day + 'T12:00:00', coveredUntil + 'T12:00:00', 0));
   });
   return days.length;
+}
+
+// MSN-000027: the count and frequency the view asked for. No count = single payment; no frequency = the policy's
+// own when it is one of the offered frequencies, else monthly. A value out of range comes back in `error`.
+function installmentSetup(context, policyFrequency) {
+  const rawCount = context && context.installmentCount;
+  const rawFrequency = context && context.installmentFrequency;
+  const count = rawCount === undefined || rawCount === null || rawCount === '' ? 1 : Number(rawCount);
+  const fallback = INDEPENDENT_FREQUENCIES.indexOf(policyFrequency) >= 0 ? policyFrequency : 1;
+  const frequency = rawFrequency === undefined || rawFrequency === null || rawFrequency === '' ? fallback : Number(rawFrequency);
+  if (!Number.isInteger(count) || count < 1) {
+    return { count: 1, frequency: fallback, error: 'La cantidad de cuotas del endoso debe ser un número entero mayor que cero.' };
+  }
+  if (INDEPENDENT_FREQUENCIES.indexOf(frequency) < 0) {
+    return { count, frequency: fallback, error: 'La frecuencia de las cuotas del endoso debe ser de 1, 2, 3, 6 o 12 meses.' };
+  }
+  return { count, frequency, error: '' };
+}
+
+// MSN-000027: per offered frequency, how many installments fit in the endorsement's validity: due dates from the
+// effective date, every `frequency` months, before endDay. A single payment always fits.
+function installmentLimits(effectiveDay, endDay) {
+  const limits = {};
+  INDEPENDENT_FREQUENCIES.forEach(frequency => {
+    let count = 1;
+    if (endDay && endDay > effectiveDay) {
+      while (count < 600 && addMonths(effectiveDay, count * frequency) < endDay) count++;
+    }
+    limits[frequency] = count;
+  });
+  return limits;
 }
 
 // A new premium installment shaped like the policy's last row, numbered after the policy's last number.
