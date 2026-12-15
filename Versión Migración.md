@@ -41,6 +41,7 @@ Este registro inicia el **14 de diciembre de 2026**. Las migraciones anteriores 
 | Comando | `cmdEndorsementPayPlanByPolicy` | UAT → DEV | 994 | 2026-12-15 |
 | Comando | `cmdPolicyFilterLoteRenew` | UAT → DEV | 678 | 2026-12-15 |
 | Vista | `PolicyRenew` | UAT → DEV | 34 | 2026-12-15 |
+| Vista | `HistoricalBillingView` | UAT → DEV | 40 | 2026-12-15 |
 
 ## Cambios sincronizados
 
@@ -58,6 +59,7 @@ Este registro inicia el **14 de diciembre de 2026**. Las migraciones anteriores 
 - `CommissionSchemeTbl`: contenido completo actualizado desde el archivo local.
 - `cmdEndorsementPayPlanByPolicy` y `cmdPolicyFilterLoteRenew`: cambios locales sincronizados en planes de pago de endosos y renovación por lotes.
 - `PolicyRenew`: cambios locales sincronizados en la vista de renovación de pólizas.
+- `HistoricalBillingView`: cambios locales sincronizados en la consulta y visualización del histórico de facturación.
 - `cmdImportClaimMassiveGeneric`, `cmdPremiumCollectionCashier`, `cmdPremiumsPayment`, `cmdUpdatePayPlanOnGenericEndorsement` y `cmdEndorsementPayPlanByPolicy`: cambios locales sincronizados en los flujos de reclamos, cobros y planes de pago de endosos.
 - `Cashier`, `ChangeCoverageSuretyEndorsement` y `ChangeInsuredSumEndorsement`: cambios locales sincronizados en las vistas de caja y endosos.
 - `cfgEndosoCuotasIndependientes`: contenido actualizado desde el archivo local.
@@ -84,6 +86,10 @@ Ambas vistas coincidieron con los archivos locales mediante longitud y hash SHA-
 - Vistas sincronizadas: `ChangeCoverageSuretyEndorsement` → DEV ID `54`, `ChangeInsuredSumEndorsement` → DEV ID `57` y `PolicyRenew` → DEV ID `34`.
 
 La verificación confirmó coincidencia de longitud y hash SHA-256 entre DEV y los archivos locales.
+
+## Nueva sincronización de vista — 15 de diciembre de 2026
+
+Se sincronizó `HistoricalBillingView` desde UAT hacia DEV con ID `40`. La verificación confirmó coincidencia de longitud y hash SHA-256 entre DEV y el archivo local.
 
 ## Nueva sincronización de comandos, vistas y tabla — 15 de diciembre de 2026
 

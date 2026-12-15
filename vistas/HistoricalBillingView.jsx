@@ -5,6 +5,9 @@
  * @name HistoricalBillingView
  * @version 1.0
  * @purpose: Display historical billing installments with policy and insured-object filters.
+ * MSN-000027 rev.2: for the products with an active row (Ramo, Producto) in cfgEndosoCuotasIndependientes, the
+ * Installments and Delinquency tabs group the installments by movement: the policy, then each endorsement with
+ * installments of its own (Change marked installmentMode INDEPENDENT), with its subtotals. Other products: unchanged.
  */
 
 () => {
@@ -159,6 +162,11 @@
   const [payerNationalityName, setPayerNationalityName] = React.useState('');
   const [delinquencyGrouped, setDelinquencyGrouped] = React.useState(true);
   const [showCancelledInstallments, setShowCancelledInstallments] = React.useState(true);
+  // MSN-000027 rev.2: { policyId, changes: { [changeId]: { id, code, effectiveDate } } } when the policy's product has an
+  // active row in cfgEndosoCuotasIndependientes; null keeps the former display.
+  const [endorsementGrouping, setEndorsementGrouping] = React.useState(null);
+  const [collapsedMovements, setCollapsedMovements] = React.useState([]);
+  const independentRulesRef = React.useRef(null);
 
   React.useEffect(() => {
     loadCatalogs();
@@ -272,6 +280,57 @@
       message.error(error && error.message ? error.message : t('The accounting status could not be loaded.'));
     });
   }, [selectedRow ? selectedRow.policyId : 0, policyReloadToken]);
+
+  // MSN-000027 rev.2: decide the grouping by movement once the policy is loaded. Read-only: the rule table and the
+  // endorsements that own installments of the policy.
+  React.useEffect(() => {
+    let cancelled = false;
+    const policy = policyInfo || null;
+    const policyId = Number(policy && policy.id) || 0;
+    setEndorsementGrouping(null);
+    if (!policyId) return () => { cancelled = true; };
+
+    const rulesRequest = independentRulesRef.current
+      ? Promise.resolve(independentRulesRef.current)
+      : exe('GetFullTable', { table: 'cfgEndosoCuotasIndependientes' }).then(response => {
+        // An environment without the table keeps the former display, with no message.
+        if (!response || response.ok === false || !Array.isArray(response.outData)) return [];
+        independentRulesRef.current = response.outData;
+        return response.outData;
+      });
+    rulesRequest.then(table => {
+      if (cancelled || !hasIndependentInstallmentRule(table, policy)) return null;
+      const changeIds = Array.from(new Set((Array.isArray(policy.PayPlan) ? policy.PayPlan : [])
+        .map(installment => Number(installment && installment.changeId) || 0)
+        .filter(changeId => changeId > 0)));
+      if (!changeIds.length) return { policyId, changes: {} };
+      return exe('LoadEntities', {
+        entity: 'Change',
+        fields: 'id,code,effectiveDate,jAdditional',
+        filter: `lifePolicyId=${policyId} AND id IN (${changeIds.join(',')})`,
+        noTracking: true
+      }).then(response => {
+        if (!response || response.ok === false) {
+          throw new Error(response && response.msg ? response.msg : t('The policy changes could not be loaded.'));
+        }
+        const changes = {};
+        getRows(response).forEach(change => {
+          const changeId = Number(change && change.id) || 0;
+          if (changeId > 0 && readInstallmentMode(change) === 'INDEPENDENT') {
+            changes[changeId] = { id: changeId, code: text(change.code), effectiveDate: change.effectiveDate };
+          }
+        });
+        return { policyId, changes };
+      });
+    }).then(grouping => {
+      if (!cancelled) setEndorsementGrouping(grouping || null);
+    }).catch(error => {
+      if (cancelled) return;
+      setEndorsementGrouping(null);
+      message.error(error && error.message ? error.message : String(error));
+    });
+    return () => { cancelled = true; };
+  }, [policyInfo]);
 
   React.useEffect(() => {
     const styleId = 'historical-billing-view-style';
@@ -428,6 +487,11 @@
         padding: 5px 8px !important;
         font-size: 12px;
         line-height: 18px;
+      }
+
+      .historical-billing-view .historical-billing-table .ant-table-tbody > tr.historical-billing-movement-row > td {
+        background: #f0f5ff;
+        font-weight: 600;
       }
 
       .historical-billing-view .historical-billing-tabs {
@@ -674,6 +738,40 @@
   function number(value) {
     const result = Number(value);
     return Number.isFinite(result) ? result : 0;
+  }
+
+  // MSN-000027 rev.2: the matching of the chain cmdEndorsementPayPlanByPolicy (an active row whose Ramo and Producto
+  // match the policy's line and product, '*' matches any value), for any endorsement view of the row.
+  function hasIndependentInstallmentRule(table, policy) {
+    if (!Array.isArray(table) || table.length < 2 || !Array.isArray(table[0])) return false;
+    const header = table[0].map(name => text(name).toLowerCase());
+    const ramoIndex = header.indexOf('ramo');
+    const productIndex = header.indexOf('producto');
+    const endorsementIndex = header.indexOf('endoso');
+    const activeIndex = header.indexOf('activo');
+    if (ramoIndex < 0 || productIndex < 0 || endorsementIndex < 0) return false;
+    const cell = (row, index) => (index >= 0 ? text(row[index]) : '');
+    const matches = (value, expected) => value === '*' || value.toUpperCase() === text(expected).toUpperCase();
+    return table.slice(1).some(row => {
+      if (!Array.isArray(row)) return false;
+      const ramo = cell(row, ramoIndex);
+      const product = cell(row, productIndex);
+      const active = cell(row, activeIndex).toUpperCase();
+      if (!ramo || !product || !cell(row, endorsementIndex)) return false;
+      if (active && ['SI', 'S\u00cd', 'S', '1', 'TRUE', 'YES', 'Y'].indexOf(active) < 0) return false;
+      return matches(ramo, policy && policy.lob) && matches(product, policy && policy.productCode);
+    });
+  }
+
+  function readInstallmentMode(change) {
+    const additional = change && change.jAdditional;
+    if (additional && typeof additional === 'object') return text(additional.installmentMode).toUpperCase();
+    try {
+      const parsed = JSON.parse(text(additional) || '{}');
+      return text(parsed && parsed.installmentMode).toUpperCase();
+    } catch (error) {
+      return '';
+    }
   }
 
   function formatMoney(value) {
@@ -1386,12 +1484,12 @@
   ];
 
   const installmentColumns = [
-    { title: t('Installment Id'), dataIndex: 'id', key: 'id', width: 90, align: 'center', render: (value, installment) => installment && installment.isCancellationGroup ? '-' : value },
-    { title: t('Concept'), dataIndex: 'concept', key: 'concept', width: 180, render: (value, installment) => installment && installment.isCancellationGroup ? `${t('Cancellation')} (${installment.cancellationInstallmentCount})` : value },
-    { title: t('Issued'), key: 'amount', width: 130, align: 'right', render: (_, installment) => renderMoney(getInstallmentIssuedAmount(installment)) },
-    { title: t('Paid'), key: 'paid', width: 110, align: 'right', render: (_, installment) => renderMoney(getInstallmentPaidAmount(installment)) },
-    { title: t('Cancelled'), key: 'cancelled', width: 120, align: 'right', render: (_, installment) => renderInstallmentCancellationMoney(getInstallmentCancelledAmount(installment), installment) },
-    { title: t('Pending'), key: 'balance', width: 110, align: 'right', render: (_, installment) => renderMoney(getInstallmentBalance(installment)) },
+    { title: t('Installment Id'), dataIndex: 'id', key: 'id', width: 90, align: 'center', onCell: installment => (installment && installment.isMovementGroup ? { colSpan: 2 } : {}), render: (value, installment) => installment && installment.isMovementGroup ? renderMovementLabel(installment) : (installment && installment.isCancellationGroup ? '-' : value) },
+    { title: t('Concept'), dataIndex: 'concept', key: 'concept', width: 180, onCell: installment => (installment && installment.isMovementGroup ? { colSpan: 0 } : {}), render: (value, installment) => installment && installment.isCancellationGroup ? `${t('Cancellation')} (${installment.cancellationInstallmentCount})` : value },
+    { title: t('Issued'), key: 'amount', width: 130, align: 'right', render: (_, installment) => renderMoney(installment && installment.isMovementGroup ? installment.movementIssued : getInstallmentIssuedAmount(installment)) },
+    { title: t('Paid'), key: 'paid', width: 110, align: 'right', render: (_, installment) => renderMoney(installment && installment.isMovementGroup ? installment.movementPaid : getInstallmentPaidAmount(installment)) },
+    { title: t('Cancelled'), key: 'cancelled', width: 120, align: 'right', render: (_, installment) => installment && installment.isMovementGroup ? renderCancellationMoney(installment.movementCancelled) : renderInstallmentCancellationMoney(getInstallmentCancelledAmount(installment), installment) },
+    { title: t('Pending'), key: 'balance', width: 110, align: 'right', render: (_, installment) => renderMoney(installment && installment.isMovementGroup ? installment.movementPending : getInstallmentBalance(installment)) },
     { title: t('Payment date'), key: 'paymentDate', width: 125, align: 'center', render: (_, installment) => formatDate(installment && (installment.payedDate || installment.paymentDate)) },
     { title: t('Due date'), dataIndex: 'dueDate', key: 'dueDate', width: 125, align: 'center', render: formatCalendarDate },
     { title: t('Installment Number'), dataIndex: 'numberInYear', key: 'numberInYear', width: 100, align: 'center' },
@@ -1440,6 +1538,57 @@
       return Number(left && left.numberInYear || 0) - Number(right && right.numberInYear || 0);
     })
     : [];
+  // MSN-000027 rev.2: the movement of an installment is the endorsement that owns it (a Change marked INDEPENDENT) when
+  // the policy's product has an active row in cfgEndosoCuotasIndependientes; any other installment belongs to the policy (0).
+  const activeEndorsementGrouping = endorsementGrouping && endorsementGrouping.policyId === (Number(detailPolicy.id) || 0)
+    ? endorsementGrouping
+    : null;
+  const getMovementChange = movement => (activeEndorsementGrouping && activeEndorsementGrouping.changes[movement]) || null;
+  const getInstallmentMovement = installment => {
+    const changeId = Number(installment && installment.changeId) || 0;
+    return getMovementChange(changeId) ? changeId : 0;
+  };
+  const getMovementLabel = movement => {
+    const change = getMovementChange(movement);
+    return change ? `${t('Endorsement')} ${change.code || change.id}` : t('Policy');
+  };
+  // The policy first, then its endorsements in the order they were made.
+  const compareMovements = (left, right) => (left === right ? 0 : (!left ? -1 : (!right ? 1 : left - right)));
+  const groupByMovement = (rows, getMovement) => {
+    const groups = {};
+    rows.forEach(row => {
+      const movement = getMovement(row);
+      if (!groups[movement]) groups[movement] = [];
+      groups[movement].push(row);
+    });
+    return Object.keys(groups).map(Number).sort(compareMovements).map(movement => ({ movement, rows: groups[movement] }));
+  };
+  const getRowDueDay = row => text(row && (row.dueDate || row.normalDueDate || row.coveredUntil)).slice(0, 10);
+  const sortByDueDay = rows => rows.slice().sort((left, right) => {
+    const leftDay = getRowDueDay(left);
+    const rightDay = getRowDueDay(right);
+    return leftDay < rightDay ? -1 : (leftDay > rightDay ? 1 : 0);
+  });
+  const renderMovementLabel = row => (
+    <span>
+      {row.movementLabel}
+      {row.movementDate ? ` (${formatDate(row.movementDate)})` : ''}
+      {` \u00b7 ${t('Total installments')}: ${row.movementCount}`}
+    </span>
+  );
+  const movementRowClassName = row => (row && row.isMovementGroup ? 'historical-billing-movement-row' : '');
+  const getMovementRowKey = row => String(row && (row.key || row.id) || '');
+  const movementExpandable = rows => ({
+    expandedRowKeys: rows
+      .filter(row => row && row.isMovementGroup && !collapsedMovements.includes(getMovementRowKey(row)))
+      .map(getMovementRowKey),
+    onExpand: (expanded, row) => {
+      const rowKey = getMovementRowKey(row);
+      setCollapsedMovements(current => (expanded
+        ? current.filter(key => key !== rowKey)
+        : (current.includes(rowKey) ? current : current.concat([rowKey]))));
+    }
+  });
   // Cancelled installments remain available for display, while collectible rows are used by aging.
   const isCancellationInstallment = installment => {
     const concept = text(installment && installment.concept)
@@ -1548,7 +1697,9 @@
     const installmentNumber = installment && installment.numberInYear || '';
     const contractYear = installment && installment.contractYear || '';
     const concept = text(installment && installment.concept);
-    const groupKey = [dueDateKey, installmentNumber, contractYear, concept].join('|');
+    const groupKey = [dueDateKey, installmentNumber, contractYear, concept]
+      .concat(activeEndorsementGrouping ? [getInstallmentMovement(installment)] : [])
+      .join('|');
     if (!groups[groupKey]) {
       groups[groupKey] = {
         ...installment,
@@ -1600,6 +1751,31 @@
     ? groupedRegularInstallmentRows
     : groupedRegularInstallmentRows.filter(installment => !(installment && installment.cancellationDate)))
     .concat(showCancelledInstallments && cancellationGroupRow ? [cancellationGroupRow] : []);
+  const sumRows = (rows, amountOf) => rows.reduce((total, row) => total + amountOf(row), 0);
+  // MSN-000027 rev.2: one row per movement with its subtotals, its installments below it (an endorsement's by due date).
+  const installmentGridRows = activeEndorsementGrouping
+    ? groupByMovement(displayedInstallmentRows, installment => (installment && installment.isCancellationGroup ? 0 : getInstallmentMovement(installment)))
+      .map(group => {
+        const children = group.movement ? sortByDueDay(group.rows) : group.rows;
+        const change = getMovementChange(group.movement);
+        return {
+          id: `movement-${activeEndorsementGrouping.policyId}-${group.movement}`,
+          isMovementGroup: true,
+          movementLabel: getMovementLabel(group.movement),
+          movementDate: change ? change.effectiveDate : null,
+          movementCount: children.filter(row => !(row && row.isCancellationGroup)).length,
+          movementIssued: sumRows(children, getInstallmentIssuedAmount),
+          movementPaid: sumRows(children, getInstallmentPaidAmount),
+          movementCancelled: sumRows(children, row => (row && row.isCancellationGroup ? -getInstallmentCancelledAmount(row) : getInstallmentCancelledAmount(row))),
+          movementPending: sumRows(children, getInstallmentBalance),
+          children
+        };
+      })
+    : displayedInstallmentRows;
+  // The tree indents the first column: wider and left-aligned while the rows are grouped by movement.
+  const installmentGridColumns = activeEndorsementGrouping
+    ? installmentColumns.map(column => (column.key === 'id' ? { ...column, width: 140, align: 'left' } : column))
+    : installmentColumns;
   const hasCancelledInstallments = cancelledInstallmentRows.length > 0
     || (policyInfo && policyInfo.active === false);
   const getLocalDateOnly = value => {
@@ -1708,6 +1884,7 @@
       policy: detailPolicy.code || generalData.policy || '-',
       currency: getPolicyCurrency(detailPolicy),
       installmentNumber: installment && installment.numberInYear,
+      movement: getInstallmentMovement(installment),
       installmentCount: 1,
       entryDate: detailPolicy.created || detailPolicy.createdDate || generalData.created,
       dueDate: installment && (installment.dueDate || installment.normalDueDate || installment.coveredUntil),
@@ -1726,6 +1903,7 @@
       currency: getPolicyCurrency(detailPolicy),
       installmentNumber: '-',
       installmentCount: cancellationGroupRow.cancellationInstallmentCount,
+      movement: 0,
       entryDate: detailPolicy.created || detailPolicy.createdDate || generalData.created,
       dueDate: null,
       ...amounts,
@@ -1733,7 +1911,9 @@
     });
   }
   const groupedDelinquencyRows = Object.values(delinquencyRows.reduce((groups, row) => {
-    const groupKey = `${row.policy}|${row.currency}`;
+    const groupKey = activeEndorsementGrouping
+      ? `${row.policy}|${row.currency}|${row.movement}`
+      : `${row.policy}|${row.currency}`;
     if (!groups[groupKey]) {
       groups[groupKey] = { ...row, key: groupKey };
       return groups;
@@ -1743,7 +1923,28 @@
       .forEach(field => { groups[groupKey][field] += number(row[field]); });
     return groups;
   }, {}));
-  const delinquencyDisplayRows = delinquencyGrouped ? groupedDelinquencyRows : delinquencyRows;
+  // MSN-000027 rev.2: grouped, one line per movement («<policy> / Endorsement <code>», as the delinquency report);
+  // detailed, each movement's line with its installments below it.
+  const movementDelinquencyRows = activeEndorsementGrouping
+    ? groupedDelinquencyRows.slice().sort((left, right) => compareMovements(left.movement, right.movement)).map(row => {
+      const change = getMovementChange(row.movement);
+      return change ? { ...row, movementLabel: getMovementLabel(row.movement), entryDate: change.effectiveDate } : row;
+    })
+    : groupedDelinquencyRows;
+  const delinquencyDisplayRows = delinquencyGrouped
+    ? movementDelinquencyRows
+    : (activeEndorsementGrouping
+      ? movementDelinquencyRows.map(row => {
+        const details = delinquencyRows.filter(detail => detail.movement === row.movement);
+        return {
+          ...row,
+          key: `movement-${row.key}`,
+          isMovementGroup: true,
+          isLatestDisplayableCancellation: false,
+          children: row.movement ? sortByDueDay(details) : details
+        };
+      })
+      : delinquencyRows);
   const delinquencyTotalRows = delinquencyRows;
   const delinquencyTotals = delinquencyTotalRows.reduce((totals, row) => {
     Object.keys(totals).forEach(field => { totals[field] += number(row[field]); });
@@ -1764,14 +1965,15 @@
     dueSoon: 0
   });
   const delinquencyColumns = [
-    { title: t('Policy'), dataIndex: 'policy', key: 'policy', width: 150, render: (value, row) => (
+    { title: t('Policy'), dataIndex: 'policy', key: 'policy', width: activeEndorsementGrouping ? 280 : 150, render: (value, row) => (
       <span>
         {renderPolicyLink(value, detailPolicy.id || generalData.policyId)}
+        {row && row.movementLabel && <span style={{ marginLeft: 4, whiteSpace: 'nowrap' }}>/ {row.movementLabel}</span>}
         {row && row.isLatestDisplayableCancellation && <span style={{ marginLeft: 6, color: '#cf1322' }}>({t('Cancellation')})</span>}
       </span>
     ) },
     { title: t('Currency'), dataIndex: 'currency', key: 'currency', width: 80, align: 'center' },
-    { title: delinquencyGrouped ? t('Total installments') : t('Installment number'), key: 'installmentNumber', width: 125, align: 'center', render: (_, row) => delinquencyGrouped ? row.installmentCount : (row.installmentNumber || '-') },
+    { title: delinquencyGrouped ? t('Total installments') : t('Installment number'), key: 'installmentNumber', width: 125, align: 'center', render: (_, row) => delinquencyGrouped || (row && row.isMovementGroup) ? row.installmentCount : (row.installmentNumber || '-') },
     { title: t('Invoiced'), dataIndex: 'invoiced', key: 'invoiced', width: 100, align: 'right', render: renderMoney },
     { title: t('Paid'), dataIndex: 'paid', key: 'paid', width: 115, align: 'right', render: renderMoney },
     { title: t('Cancelled'), dataIndex: 'cancelled', key: 'cancelled', width: 115, align: 'right', render: (_, row) => renderCancellationMoney(row.cancelledDisplay) },
@@ -1783,7 +1985,7 @@
     { title: '>120', dataIndex: 'mmas120', key: 'mmas120', width: 105, align: 'right', render: renderMoney },
     { title: t('Due soon'), dataIndex: 'dueSoon', key: 'dueSoon', width: 115, align: 'right', render: renderMoney },
     { title: t('Overdue'), dataIndex: 'overdue', key: 'overdue', width: 115, align: 'right', render: renderMoney },
-    { title: delinquencyGrouped ? t('Entry date') : t('Installment date'), dataIndex: delinquencyGrouped ? 'entryDate' : 'dueDate', key: 'delinquencyDate', width: 120, align: 'center', render: value => (delinquencyGrouped ? formatDate(value) : formatCalendarDate(value)) }
+    { title: delinquencyGrouped ? t('Entry date') : t('Installment date'), dataIndex: delinquencyGrouped ? 'entryDate' : 'dueDate', key: 'delinquencyDate', width: 120, align: 'center', render: (value, row) => (row && row.isMovementGroup ? formatDate(row.entryDate) : (delinquencyGrouped ? formatDate(value) : formatCalendarDate(value))) }
   ];
   const coverageRows = Array.isArray(detailPolicy.Coverages) ? detailPolicy.Coverages : [];
   const sumCoverageField = fields => coverageRows.reduce((total, coverage) => total + firstNumber(coverage, fields, 0), 0);
@@ -3274,8 +3476,10 @@
                     rowKey={(installment, index) => String(installment && installment.id || index)}
                     size="small"
                     bordered
-                    columns={installmentColumns}
-                    dataSource={displayedInstallmentRows}
+                    columns={installmentGridColumns}
+                    dataSource={installmentGridRows}
+                    rowClassName={activeEndorsementGrouping ? movementRowClassName : undefined}
+                    expandable={activeEndorsementGrouping ? movementExpandable(installmentGridRows) : undefined}
                     summary={() => (
                       <Table.Summary>
                         <Table.Summary.Row>
@@ -3355,6 +3559,8 @@
                     bordered
                     columns={delinquencyColumns}
                     dataSource={delinquencyDisplayRows}
+                    rowClassName={activeEndorsementGrouping && !delinquencyGrouped ? movementRowClassName : undefined}
+                    expandable={activeEndorsementGrouping && !delinquencyGrouped ? movementExpandable(delinquencyDisplayRows) : undefined}
                     summary={() => (
                       <Table.Summary>
                         <Table.Summary.Row>
