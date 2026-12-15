@@ -6,8 +6,8 @@
  * @email support@axxis-systems.com
  * @created 2026/08/07
  * @name cmdPremiumCollectionCashier
- * @version 1.0
- * @purpose: Return pending premium collections grouped by policy.
+ * @version 1.1
+ * @purpose: Return pending premium collections grouped by policy and by independent endorsement.
  * @context: {
  *   page?: number,
  *   size?: number,
@@ -23,6 +23,12 @@
  *   onlyOverdue?: boolean
  * }
  * @returns: Policy collection summary with pending installments in Cuotas.
+ * @notes:
+ *   - v1.1 (MSN-000023): the installments of an endorsement marked as a movement of its own (Change.jAdditional
+ *     installmentMode INDEPENDENT, see cmdEndorsementPayPlanByPolicy and cfgEndosoCuotasIndependientes) come in a row
+ *     of their own: changeId = the endorsement, endoso = its number, and billed / paid / overdue / pending / Cuotas of
+ *     that endorsement only. The policy row (changeId 0) keeps every other installment. Rows are counted and paged per
+ *     policy and endorsement.
  */
 
 try {
@@ -48,6 +54,8 @@ WITH AllInstallments AS (
         pp.[payed],
         pp.[dueDate],
         pp.[coveredUntil],
+        pp.[changeId],
+        ${movementExpression('pp', 'movementChange')} AS [movementId],
         DATEDIFF(DAY, CAST(pp.[dueDate] AS DATE), CAST(GETDATE() AS DATE)) AS [dueDays],
         CASE
             WHEN CAST(pp.[dueDate] AS DATE) < CAST(GETDATE() AS DATE)
@@ -57,6 +65,7 @@ WITH AllInstallments AS (
         END AS [overdueAmount],
         ISNULL(pp.[minimum], 0) - ISNULL(pp.[payed], 0) AS [pendingAmount]
     FROM [PayPlan] pp
+    LEFT JOIN [Change] movementChange ON movementChange.[id] = pp.[changeId]
     WHERE pp.[cancellationDate] IS NULL
 ), PendingInstallments AS (
     SELECT *
@@ -70,6 +79,9 @@ WITH AllInstallments AS (
         pol.[fiscalNumber] AS [fiscalNumber],
         pol.[start] AS [policyStart],
         pol.[end] AS [policyEnd],
+        pi.[movementId] AS [movementId],
+        movement.[code] AS [endorsementCode],
+        movement.[effectiveDate] AS [endorsementDate],
         YEAR(MIN(pi.[dueDate])) AS [year],
         MONTH(MIN(pi.[dueDate])) AS [month],
         lob.[name] AS [lob],
@@ -81,16 +93,19 @@ WITH AllInstallments AS (
             SELECT SUM(ISNULL(allInstallments.[minimum], 0))
             FROM AllInstallments allInstallments
             WHERE allInstallments.[lifePolicyId] = pol.[id]
+              AND allInstallments.[movementId] = pi.[movementId]
         ) AS [billed],
         (
             SELECT SUM(ISNULL(allInstallments.[payed], 0))
             FROM AllInstallments allInstallments
             WHERE allInstallments.[lifePolicyId] = pol.[id]
+              AND allInstallments.[movementId] = pi.[movementId]
         ) AS [payed],
         (
             SELECT SUM(ISNULL(allInstallments.[overdueAmount], 0))
             FROM AllInstallments allInstallments
             WHERE allInstallments.[lifePolicyId] = pol.[id]
+              AND allInstallments.[movementId] = pi.[movementId]
         ) AS [overdue],
         SUM(ISNULL(pi.[pendingAmount], 0)) AS [pending],
         (
@@ -106,9 +121,11 @@ WITH AllInstallments AS (
                 child.[payed],
                 child.[pendingAmount],
                 child.[currency],
-                child.[dueDays]
+                child.[dueDays],
+                child.[changeId]
             FROM PendingInstallments child
             WHERE child.[lifePolicyId] = pol.[id]
+              AND child.[movementId] = pi.[movementId]
             ORDER BY child.[contractYear], child.[numberInYear], child.[dueDate], child.[id]
             FOR JSON PATH
         ) AS [installments]
@@ -116,6 +133,7 @@ WITH AllInstallments AS (
     INNER JOIN [LifePolicy] pol ON pol.[id] = pi.[lifePolicyId]
         AND pol.[activeDate] IS NOT NULL
     LEFT JOIN [Lob] lob ON lob.[code] = pol.[lob]
+    LEFT JOIN [Change] movement ON movement.[id] = pi.[movementId]
     OUTER APPLY (
         SELECT TOP 1
             LTRIM(RTRIM(COALESCE(payerContact.[name], '') + ' ' + COALESCE(payerContact.[surname1], '') + ' ' + COALESCE(payerContact.[surname2], ''))) AS [payer]
@@ -140,6 +158,9 @@ WITH AllInstallments AS (
         pol.[fiscalNumber],
         pol.[start],
         pol.[end],
+        pi.[movementId],
+        movement.[code],
+        movement.[effectiveDate],
         lob.[name],
         payer.[payer],
         insured.[insured],
@@ -152,6 +173,9 @@ SELECT
     [fiscalNumber],
     [policyStart],
     [policyEnd],
+    [movementId],
+    [endorsementCode],
+    [endorsementDate],
     [year],
     [month],
     [lob],
@@ -165,7 +189,7 @@ SELECT
     [issuanceDate],
     [installments]
 FROM PolicyCollection
-ORDER BY [lifePolicyId]
+ORDER BY [lifePolicyId], [movementId]
 OFFSET ${offset} ROWS FETCH NEXT ${size} ROWS ONLY;`;
 
   doCmd({
@@ -179,14 +203,15 @@ OFFSET ${offset} ROWS FETCH NEXT ${size} ROWS ONLY;`;
   const countQuery = `
 SELECT COUNT(1) AS [total]
 FROM (
-    SELECT pp.[lifePolicyId]
+    SELECT pp.[lifePolicyId], ${movementExpression('pp', 'movementChange')} AS [movementId]
     FROM [PayPlan] pp
     INNER JOIN [LifePolicy] pol ON pol.[id] = pp.[lifePolicyId]
+    LEFT JOIN [Change] movementChange ON movementChange.[id] = pp.[changeId]
     WHERE pp.[cancellationDate] IS NULL
       AND pol.[activeDate] IS NOT NULL
       AND ${buildPendingInstallmentCondition('pp', onlyOverdue)}
       ${policyFilter}
-    GROUP BY pp.[lifePolicyId]
+    GROUP BY pp.[lifePolicyId], ${movementExpression('pp', 'movementChange')}
 ) totals;`;
 
   doCmd({
@@ -213,10 +238,15 @@ FROM (
 function mapPolicyCollection(row) {
   const item = row || {};
   const policyId = getNonNegativeInteger(item.lifePolicyId || item.policyId || item.LifePolicyId);
+  const changeId = getNonNegativeInteger(item.movementId);
+  const endorsementCode = getTrimmedString(item.endorsementCode);
 
   return {
     lifePolicyId: policyId,
     policyId: policyId,
+    changeId: changeId,
+    endoso: changeId > 0 ? (endorsementCode || String(changeId)) : '',
+    fechaEndoso: changeId > 0 ? (item.endorsementDate || null) : null,
     poliza: item.policy || '',
     recibo: item.fiscalNumber || '',
     vigenciaDesde: item.policyStart || null,
@@ -235,6 +265,17 @@ function mapPolicyCollection(row) {
     fechaEmision: item.issuanceDate || null,
     Cuotas: parseJsonArray(item.installments)
   };
+}
+
+// MSN-000023: the endorsement id when the installment belongs to an endorsement marked INDEPENDENT, otherwise 0.
+function movementExpression(planAlias, changeAlias) {
+  return `CASE
+            WHEN ${planAlias}.[changeId] IS NOT NULL
+                AND (CASE WHEN ISJSON(${changeAlias}.[jAdditional]) = 1
+                    THEN JSON_VALUE(${changeAlias}.[jAdditional], '$.installmentMode') END) = 'INDEPENDENT'
+                THEN ${planAlias}.[changeId]
+            ELSE 0
+        END`;
 }
 
 function parseJsonArray(value) {

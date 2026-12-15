@@ -6,14 +6,14 @@
  * @email support@axxis-systems.com
  * @created 2026/08/09
  * @name cmdPremiumsPayment
- * @version 1.3
+ * @version 1.5
  * @purpose: Apply one payment to multiple policies and send any excess to transit.
  * @context: {
  *   workspaceId: number,
  *   currency?: string,
  *   amount?: number,
- *   payments: [{ policyId: number, amount: number }],
- *   supplementaryPayments?: [{ policyId: number, amount: number }],
+ *   payments: [{ policyId: number, changeId?: number, amount: number }],
+ *   supplementaryPayments?: [{ policyId: number, changeId?: number, amount: number }],
  *   sourceTransitAccountId?: number,
  *   transitIncomeType?: string,
  *   transferEntity?: object,
@@ -34,6 +34,15 @@
  *     line with compensationAmount = -taken. No money moves for the credit part; the money-in transfer covers only
  *     the cash (amount = payments + supplementary - credits) and is not created when the cash is 0.
  *     A policy's own credit goes to its own installments first. Credits never go to transit.
+ *   - v1.4 (MSN-000008): a payment without a destination account (the cashier's pay-from-transit mode) goes into the
+ *     account of its cash source (BPUSD by default), found by the source's account number, no longer the fixed
+ *     source CajaAhUSD / account 208, which the data refresh of 2026-12-08 removed.
+ *   - v1.5 (MSN-000023): a payment line may name an endorsement whose installments are a movement of their own
+ *     (changeId, Change.jAdditional installmentMode INDEPENDENT, the rows cmdPremiumCollectionCashier lists apart).
+ *     It pays only that endorsement's installments. A line without changeId (or 0) pays the policy's installments
+ *     except those of independent endorsements. Lines are merged and checked for repeats by policy and endorsement.
+ *     A changeId that is not an independent endorsement of the policy is rejected. Credits still take the policy's
+ *     negative installments from its whole plan.
  */
 
 try {
@@ -81,17 +90,17 @@ try {
   // Merge repeated policies before allocation so an installment is never paid twice.
   const combinedPayments = [];
   payments.concat(supplementaryPayments).forEach(payment => {
-    const existing = combinedPayments.find(item => item.policyId === payment.policyId);
+    const existing = combinedPayments.find(item => item.policyId === payment.policyId && item.changeId === payment.changeId);
     if (existing) existing.amount = roundMoney(existing.amount + payment.amount);
-    else combinedPayments.push({ policyId: payment.policyId, amount: payment.amount });
+    else combinedPayments.push({ policyId: payment.policyId, changeId: payment.changeId, amount: payment.amount });
   });
   const creditPolicyIds = credits
     .map(item => item.policyId)
     .filter(policyId => !combinedPayments.some(payment => payment.policyId === policyId));
-  creditPolicyIds.forEach(policyId => combinedPayments.push({ policyId: policyId, amount: 0 }));
+  creditPolicyIds.forEach(policyId => combinedPayments.push({ policyId: policyId, changeId: 0, amount: 0 }));
   const details = combinedPayments.map(payment => {
     const policy = loadPolicy(payment.policyId);
-    return { policy, amount: payment.amount, payPlan: loadPayPlan(policy.id) };
+    return { policy, changeId: payment.changeId, amount: payment.amount, payPlan: loadMovementPayPlan(policy, payment.changeId) };
   });
   details.forEach(item => {
     item.allocation = distributePayment(item.payPlan, item.amount);
@@ -159,6 +168,7 @@ try {
       transitTransfer: transitTransfer,
       policies: details.map(item => ({
         policyId: item.policy.id,
+        changeId: item.changeId || 0,
         amount: item.amount,
         appliedAmount: item.allocation.appliedAmount,
         transitAmount: item.allocation.transitAmount,
@@ -201,34 +211,34 @@ function validateInput(input) {
     throw new Error('Debe indicar al menos una póliza para realizar el cobro.');
   }
 
-  const policyIds = new Set();
+  const paymentKeys = new Set();
   payments.forEach(item => {
     if (getPositiveInteger(item.policyId) <= 0) {
       throw new Error('El identificador de la póliza es obligatorio y debe ser válido.');
     }
 
     if (item.amount <= 0) {
-      throw new Error(`El monto de la póliza ${item.policyId} debe ser mayor que cero.`);
+      throw new Error(`El monto de la póliza ${getPaymentLabel(item)} debe ser mayor que cero.`);
     }
 
-    if (policyIds.has(item.policyId)) {
-      throw new Error(`La póliza ${item.policyId} fue enviada más de una vez.`);
+    if (paymentKeys.has(getPaymentKey(item))) {
+      throw new Error(`La póliza ${getPaymentLabel(item)} fue enviada más de una vez.`);
     }
 
-    policyIds.add(item.policyId);
+    paymentKeys.add(getPaymentKey(item));
   });
 
-  const supplementaryIds = new Set();
+  const supplementaryKeys = new Set();
   supplementaryPayments.forEach(item => {
     if (getPositiveInteger(item.policyId) <= 0 || item.amount <= 0) {
       throw new Error('La prima complementaria debe tener una póliza válida y un monto mayor que cero.');
     }
 
-    if (supplementaryIds.has(item.policyId)) {
-      throw new Error(`La póliza ${item.policyId} fue enviada mÃ¡s de una vez en primas complementarias.`);
+    if (supplementaryKeys.has(getPaymentKey(item))) {
+      throw new Error(`La póliza ${getPaymentLabel(item)} fue enviada mÃ¡s de una vez en primas complementarias.`);
     }
 
-    supplementaryIds.add(item.policyId);
+    supplementaryKeys.add(getPaymentKey(item));
   });
 
   const creditIds = new Set();
@@ -245,6 +255,15 @@ function validateInput(input) {
   });
 }
 
+// MSN-000023: a payment line is a policy (changeId 0) or one of its independent endorsements.
+function getPaymentKey(item) {
+  return `${item.policyId}:${item.changeId || 0}`;
+}
+
+function getPaymentLabel(item) {
+  return item.changeId > 0 ? `${item.policyId} (endoso ${item.changeId})` : String(item.policyId);
+}
+
 function getPaymentRows(input) {
   const source = Array.isArray(input.payments)
     ? input.payments
@@ -256,6 +275,7 @@ function getPaymentRows(input) {
 
   return source.map(item => ({
     policyId: getPositiveInteger(item && (item.policyId || item.lifePolicyId)),
+    changeId: getPositiveInteger(item && item.changeId),
     amount: roundMoney(getMoney(item && item.amount))
   }));
 }
@@ -269,6 +289,7 @@ function getSupplementaryPaymentRows(input) {
 
   return source.map(item => ({
     policyId: getPositiveInteger(item && (item.policyId || item.lifePolicyId)),
+    changeId: getPositiveInteger(item && item.changeId),
     amount: roundMoney(getMoney(item && item.amount))
   }));
 }
@@ -294,7 +315,8 @@ function loadCredits(credits, details) {
       throw new Error(`La póliza ${policyLabel} no es del mismo pagador que las pólizas que se cobran.`);
     }
 
-    const payPlan = known ? known.payPlan : loadPayPlan(policy.id);
+    // MSN-000023: the detail may hold one movement only; the credit is the policy's, so read its whole plan.
+    const payPlan = loadPayPlan(policy.id);
     const negativeRows = payPlan
       .filter(row => getSignedMoney(row && row.minimum) - getSignedMoney(row && row.payed) < -0.005)
       .sort((a, b) => (new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime()) || (a.id - b.id));
@@ -369,6 +391,61 @@ function loadPayPlan(policyId) {
 
   const rows = getRows(LoadEntities && LoadEntities.outData);
   return rows;
+}
+
+// MSN-000023: the installments one payment line pays. changeId > 0: that independent endorsement's installments only;
+// 0: the policy's installments except those of its independent endorsements.
+function loadMovementPayPlan(policy, changeId) {
+  const payPlan = loadPayPlan(policy.id);
+  const independentIds = getIndependentChangeIds(payPlan);
+
+  if (changeId > 0) {
+    if (independentIds.indexOf(changeId) < 0) {
+      throw new Error(`El endoso ${changeId} no es un movimiento con cuotas propias de la póliza ${getTrimmedString(policy.code) || policy.id}.`);
+    }
+    return payPlan.filter(row => getPositiveInteger(row && row.changeId) === changeId);
+  }
+
+  return payPlan.filter(row => independentIds.indexOf(getPositiveInteger(row && row.changeId)) < 0);
+}
+
+function getIndependentChangeIds(payPlan) {
+  const changeIds = Array.from(new Set(payPlan
+    .map(row => getPositiveInteger(row && row.changeId))
+    .filter(id => id > 0)));
+  if (changeIds.length === 0) return [];
+
+  doCmd({
+    cmd: 'LoadEntities',
+    data: {
+      entity: 'Change',
+      fields: 'id,jAdditional',
+      filter: `id IN (${changeIds.join(',')})`,
+      size: changeIds.length,
+      page: 0,
+      noTracking: true
+    }
+  });
+
+  if (!LoadEntities || LoadEntities.ok === false) {
+    throw new Error('No fue posible leer los endosos del plan de pagos.');
+  }
+
+  return getRows(LoadEntities.outData)
+    .filter(row => getInstallmentMode(row && row.jAdditional) === 'INDEPENDENT')
+    .map(row => getPositiveInteger(row.id));
+}
+
+function getInstallmentMode(value) {
+  let data = value;
+  if (typeof data === 'string') {
+    try {
+      data = JSON.parse(data);
+    } catch (error) {
+      return '';
+    }
+  }
+  return getTrimmedString(data && data.installmentMode).toUpperCase();
 }
 
 function loadTransitAccountBalance(accountId) {
@@ -607,13 +684,21 @@ function createTransfer(input, workspaceId, amount, options) {
           paymentMethodName: getTrimmedString(input.paymentMethodName) || paymentMethod
         }],
         incomeType: incomeType,
-        sourceExternal: getTrimmedString(input.sourceExternal) || 'CajaAhUSD',
-        destinationAccountId: getPositiveInteger(input.destinationAccountId) || 208,
+        sourceExternal: getTrimmedString(input.sourceExternal),
+        destinationAccountId: getPositiveInteger(input.destinationAccountId),
         isExternal: true,
         // UnDoPaymentAllocation espera la transferencia principal con este concepto.
         concept: 'IW',
         transferWorkspaceId: workspaceId
       };
+  // MSN-000008: a payment that names no destination account (the cashier's pay-from-transit mode, or a caller that
+  // sends none) goes into the account of its cash source (BPUSD when none is named), found by the account number the
+  // source is configured with, the same way the cashier screen does. Fixed ids break with every data refresh.
+  if (!getPositiveInteger(entity.destinationAccountId)) {
+    const collectionAccount = resolveCollectionAccount(getTrimmedString(entity.sourceExternal) || 'BPUSD');
+    entity.sourceExternal = collectionAccount.sourceCode;
+    entity.destinationAccountId = collectionAccount.accountId;
+  }
 
   doCmd({
     cmd: 'RepoTransfer',
@@ -650,6 +735,32 @@ function createTransfer(input, workspaceId, amount, options) {
   }
 
   return transfer;
+}
+
+// MSN-000008: account of a cash source, found by the account number configured on the source.
+function resolveCollectionAccount(sourceCode) {
+  doCmd({
+    cmd: 'RepoExternalSourceCatalog',
+    data: { operation: 'GET', filter: `code = '${sourceCode.replace(/'/g, "''")}'` }
+  });
+  const source = RepoExternalSourceCatalog && RepoExternalSourceCatalog.ok !== false
+    ? getRows(RepoExternalSourceCatalog.outData)[0]
+    : null;
+  const accountNo = getTrimmedString(source && source.destinationAccNo);
+  if (!accountNo) {
+    throw new Error(`La fuente de cobro ${sourceCode} no existe o no tiene cuenta destino configurada.`);
+  }
+
+  doCmd({
+    cmd: 'RepoAccount',
+    data: { operation: 'GET', filter: `accNo = '${accountNo.replace(/'/g, "''")}'`, size: 1, page: 0 }
+  });
+  const account = RepoAccount && RepoAccount.ok !== false ? getRows(RepoAccount.outData)[0] : null;
+  const accountId = getPositiveInteger(account && account.id);
+  if (!accountId) {
+    throw new Error(`No existe la cuenta ${accountNo} configurada en la fuente de cobro ${sourceCode}.`);
+  }
+  return { sourceCode: sourceCode, accountId: accountId };
 }
 
 function createTransitDebitTransfer(input, workspaceId, amount, transitAccountId, details, allocationId) {

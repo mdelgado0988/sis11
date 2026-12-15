@@ -29,6 +29,15 @@ Este registro inicia el **14 de diciembre de 2026**. Las migraciones anteriores 
 | Vista | `LoadingEndorsementManager` | UAT → DEV | 31 | 2026-12-14 |
 | Vista | `Administración de Contratos de Reaseguro` | UAT → DEV | 77 | 2026-12-14 |
 | Tabla dinámica | `CommissionSchemeTbl` | UAT → DEV | 1350 | 2026-12-14 |
+| Comando | `cmdImportClaimMassiveGeneric` | UAT → DEV | 902 | 2026-12-15 |
+| Comando | `cmdPremiumCollectionCashier` | UAT → DEV | 824 | 2026-12-15 |
+| Comando | `cmdPremiumsPayment` | UAT → DEV | 825 | 2026-12-15 |
+| Comando | `cmdUpdatePayPlanOnGenericEndorsement` | UAT → DEV | 746 | 2026-12-15 |
+| Comando | `cmdEndorsementPayPlanByPolicy` | UAT → DEV | 994 | 2026-12-15 |
+| Vista | `Cashier` | UAT → DEV | 37 | 2026-12-15 |
+| Vista | `ChangeCoverageSuretyEndorsement` | UAT → DEV | 54 | 2026-12-15 |
+| Vista | `ChangeInsuredSumEndorsement` | UAT → DEV | 57 | 2026-12-15 |
+| Tabla dinámica | `cfgEndosoCuotasIndependientes` | UAT → DEV | 1490 | 2026-12-15 |
 
 ## Cambios sincronizados
 
@@ -44,6 +53,9 @@ Este registro inicia el **14 de diciembre de 2026**. Las migraciones anteriores 
 - `LoadingEndorsementManager`: actualización de la administración de endosos de recargos y descuentos.
 - `Administración de Contratos de Reaseguro`: actualización de la vista personalizada para administrar contratos de reaseguro.
 - `CommissionSchemeTbl`: contenido completo actualizado desde el archivo local.
+- `cmdImportClaimMassiveGeneric`, `cmdPremiumCollectionCashier`, `cmdPremiumsPayment`, `cmdUpdatePayPlanOnGenericEndorsement` y `cmdEndorsementPayPlanByPolicy`: cambios locales sincronizados en los flujos de reclamos, cobros y planes de pago de endosos.
+- `Cashier`, `ChangeCoverageSuretyEndorsement` y `ChangeInsuredSumEndorsement`: cambios locales sincronizados en las vistas de caja y endosos.
+- `cfgEndosoCuotasIndependientes`: contenido actualizado desde el archivo local.
 
 ## Verificación
 
@@ -60,6 +72,14 @@ El **14 de diciembre de 2026** se sincronizaron y verificaron en DEV:
 - `ChangeInsuredSumEndorsement` → DEV ID `57`.
 
 Ambas vistas coincidieron con los archivos locales mediante longitud y hash SHA-256.
+
+## Nueva sincronización de comandos, vistas y tabla — 15 de diciembre de 2026
+
+- Comandos sincronizados: `cmdImportClaimMassiveGeneric` → DEV ID `902`, `cmdPremiumCollectionCashier` → `824`, `cmdPremiumsPayment` → `825`, `cmdUpdatePayPlanOnGenericEndorsement` → `746` y `cmdEndorsementPayPlanByPolicy` → `994`.
+- Vistas sincronizadas: `Administración de Contratos de Reaseguro` → DEV ID `77`, `Cashier` → `37`, `ChangeCoverageSuretyEndorsement` → `54` y `ChangeInsuredSumEndorsement` → `57`.
+- Tabla dinámica sincronizada: `cfgEndosoCuotasIndependientes` → DEV ID `1490`.
+
+La verificación confirmó coincidencia de longitud y hash SHA-256 para los comandos y vistas, y coincidencia de longitud y contenido para la tabla.
 
 ## Nueva sincronización de comandos y vistas
 

@@ -15,6 +15,9 @@
  * calendario de la poliza); el impuesto del movimiento se reparte entre las cuotas nuevas.
  * MSN-000005: ramo 96 / producto CAR muestra solo las coberturas principales A-G (20-25); las demas
  * se siguen calculando, enviando y ejecutando igual (solo se ocultan en pantalla).
+ * MSN-000023: la vista envia su nombre a cmdEndorsementPayPlanByPolicy; con una regla de
+ * cfgEndosoCuotasIndependientes el endoso lleva cuotas propias desde su fecha efectiva (el plan de la poliza no
+ * cambia) y jAdditional.installmentMode = INDEPENDENT lo marca para Caja, el reporte de morosidad y las cadenas.
  */
 () => {
   const Tabs = A.Tabs;
@@ -1703,7 +1706,8 @@
         policyId: Number(lifePolicyId),
         effectiveDate: effectiveDate,
         difference: Number(difference || 0),
-        payPlan: Array.isArray(oldPayPlan) ? oldPayPlan : []
+        payPlan: Array.isArray(oldPayPlan) ? oldPayPlan : [],
+        endorsement: 'ChangeInsuredSumEndorsement'
       })
     });
     let data = response && response.outData;
@@ -1714,7 +1718,7 @@
     if (!response || response.ok === false || !data || data.ok === false || !Array.isArray(data.plan)) {
       throw new Error((data && data.msg) || (response && response.msg) || t('No se pudo calcular el plan de pagos de la poliza'));
     }
-    return data.plan;
+    return data;
   }
 
   // Abierta desde el menu no llega ?policyId=: se busca por numero o por codigo de poliza.
@@ -3168,7 +3172,7 @@
       const oldPayPlanTotal = oldPayPlan.reduce(function (total, item) {
         return total + Number(item && (item.minimum !== undefined ? item.minimum : item.expected) || 0);
       }, 0);
-      const newPayPlan = await distributePolicyPayPlan(oldPayPlan, finalTotal - oldPayPlanTotal, effective + 'T12:00:00', policyId);
+      const newPayPlan = (await distributePolicyPayPlan(oldPayPlan, finalTotal - oldPayPlanTotal, effective + 'T12:00:00', policyId)).plan;
       if (calculationVersion !== requestVersion.calculation) return;
       const oldAmountsById = {};
       oldPayPlan.forEach(function (item) {
@@ -3611,12 +3615,17 @@
       const newTotal = calc && calc.billing && calc.billing.total
         ? Number(calc.billing.total.after || 0)
         : oldTotal;
-      payload.jNewPayPlan = JSON.stringify(await distributePolicyPayPlan(
+      const distribution = await distributePolicyPayPlan(
         oldPayPlan,
         newTotal - oldTotal,
         dateAtNoon(calc.effectiveDate),
         policyId
-      ));
+      );
+      payload.jNewPayPlan = JSON.stringify(distribution.plan);
+      // MSN-000023: endoso con cuotas propias; la marca viaja en el jAdditional del endoso.
+      if (distribution.independent && distribution.marker) {
+        payload.jAdditional = JSON.stringify(Object.assign(JSON.parse(payload.jAdditional || '{}'), distribution.marker));
+      }
       const createdResponse = await exe('ChangeCoverage', payload);
       if (!createdResponse || !createdResponse.ok || !createdResponse.outData || !createdResponse.outData.id) {
         throw new Error(t('El endoso no pudo ser creado') + ': ' + cleanMessage(createdResponse));

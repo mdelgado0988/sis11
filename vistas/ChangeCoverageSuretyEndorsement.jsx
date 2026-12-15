@@ -17,6 +17,9 @@
  * mueve (y selectedCoverage); el documento del endoso, que el workflow genera dentro de ChangeCoverage ADD, las imprime.
  * MSN-000005: ramo 96 / producto CAR muestra solo las coberturas principales A-G (20-25); las demas
  * se siguen calculando, enviando y ejecutando igual (solo se ocultan en pantalla).
+ * MSN-000023: la vista envia su nombre y la nueva fecha fin a cmdEndorsementPayPlanByPolicy; con una regla de
+ * cfgEndosoCuotasIndependientes el endoso lleva cuotas propias desde su fecha efectiva (el plan de la poliza no
+ * cambia) y jAdditional.installmentMode = INDEPENDENT lo marca para Caja, el reporte de morosidad y las cadenas.
  */
 () => {
   const Tabs = A.Tabs;
@@ -1309,7 +1312,7 @@
 
   // MSN-000184: el movimiento se reparte entre las cuotas pendientes y el saldo sin cuotas pendientes
   // sigue el calendario de la poliza; lo calcula el comando con la configuracion de la poliza.
-  async function distributePolicyPayPlan(oldPayPlan, difference, effectiveDate, lifePolicyId) {
+  async function distributePolicyPayPlan(oldPayPlan, difference, effectiveDate, lifePolicyId, endDate) {
     const response = await exe('ExeChain', {
       chain: 'cmdEndorsementPayPlanByPolicy',
       context: JSON.stringify({
@@ -1317,7 +1320,9 @@
         policyId: Number(lifePolicyId),
         effectiveDate: effectiveDate,
         difference: Number(difference || 0),
-        payPlan: Array.isArray(oldPayPlan) ? oldPayPlan : []
+        payPlan: Array.isArray(oldPayPlan) ? oldPayPlan : [],
+        endorsement: 'ChangeCoverageSuretyEndorsement',
+        endDate: endDate || null
       })
     });
     let data = response && response.outData;
@@ -1328,7 +1333,7 @@
     if (!response || response.ok === false || !data || data.ok === false || !Array.isArray(data.plan)) {
       throw new Error((data && data.msg) || (response && response.msg) || t('No se pudo calcular el plan de pagos de la poliza'));
     }
-    return data.plan;
+    return data;
   }
 
   // Abierta desde el menu no llega ?policyId=: se busca por numero o por codigo de poliza.
@@ -2358,12 +2363,18 @@
       const newTotal = calc && calc.billing && calc.billing.total
         ? Number(calc.billing.total.after || 0)
         : oldTotal;
-      payload.jNewPayPlan = JSON.stringify(await distributePolicyPayPlan(
+      const distribution = await distributePolicyPayPlan(
         oldPayPlan,
         newTotal - oldTotal,
         payload.effectiveDate,
-        policyId
-      ));
+        policyId,
+        payload.newEnd
+      );
+      payload.jNewPayPlan = JSON.stringify(distribution.plan);
+      // MSN-000023: endoso con cuotas propias; la marca viaja en el jAdditional del endoso.
+      if (distribution.independent && distribution.marker) {
+        payload.jAdditional = JSON.stringify(Object.assign(JSON.parse(payload.jAdditional || '{}'), distribution.marker));
+      }
       const createdResponse = await exe('ChangeCoverage', payload);
       if (!createdResponse || !createdResponse.ok || !createdResponse.outData || !createdResponse.outData.id) {
         throw new Error(t('El endoso no pudo ser creado') + ': ' + cleanMessage(createdResponse));

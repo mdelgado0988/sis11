@@ -74,6 +74,7 @@
       ".tx-grid { flex:1 1 auto; min-width:0; min-height:0; border:1px solid #aebdcd; border-radius:8px; overflow:scroll; background:#fff; scrollbar-width:auto; -ms-overflow-style:auto; }",
       ".tx-grid .ant-table-thead > tr > th { position:sticky; top:0; z-index:2; }",
       ".tx-grid .ant-table-content, .tx-grid .ant-table-body { overflow-x:scroll !important; overflow-y:scroll !important; scrollbar-width:auto; }",
+      ".tx-grid .ant-table-tbody > tr > td { border-bottom:1px solid #c5cfdb; }",
       ".tx-grid .ant-table-pagination.ant-pagination { position:sticky; bottom:0; z-index:2; margin:0; padding:8px; background:#fff; border-top:1px solid var(--view-line); }",
       /* Input standard: search filters (drawer) and transaction detail */
       ".tx-shell .ant-input, .tx-shell .ant-input-number, .tx-shell .ant-picker, .tx-shell .ant-input-affix-wrapper, .tx-shell .ant-select:not(.ant-select-customize-input) .ant-select-selector, .tx-drawer .ant-input, .tx-drawer .ant-input-number, .tx-drawer .ant-picker, .tx-drawer .ant-input-affix-wrapper, .tx-drawer .ant-select:not(.ant-select-customize-input) .ant-select-selector { border-color:#8c9db3; border-radius:4px; }",
@@ -131,13 +132,13 @@
       ".tx-drawer .ant-drawer-header { padding:10px 16px; background:#f4f6fa; border-bottom:2px solid #1e4b8f; }",
       ".tx-drawer .ant-drawer-title { color:#15356b; font-size:15px; font-weight:700; }",
       ".tx-drawer .ant-drawer-body { padding:8px; display:flex; flex-direction:column; min-height:0; background:#f4f6fa; }",
-      ".rcv-pdrawer.ant-modal { top:16px; max-width:calc(100vw - 32px); padding-bottom:0; }",
-      ".rcv-pdrawer.ant-modal .ant-modal-content { height:calc(100vh - 32px); display:flex; flex-direction:column; }",
+      ".rcv-pdrawer.ant-modal { top:32px; max-width:calc(100vw - 48px); padding-bottom:0; }",
+      ".rcv-pdrawer.ant-modal .ant-modal-content { height:min(720px, calc(100vh - 96px)); display:flex; flex-direction:column; }",
       ".rcv-pdrawer.ant-modal .ant-modal-body { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; padding:8px; background:#f4f6fa; }",
       ".rcv-pdrawer.ant-modal .ant-modal-footer { flex:0 0 auto; margin-top:0; padding:8px 16px; }",
       ".tx-drawer .ant-table { color:#183153; font-size:12px; }",
       ".tx-drawer .ant-table-thead > tr > th { padding:6px 8px; background:#bfbfbf; color:#262626; border-bottom:1px solid #cbd1d8; font-weight:700; line-height:1.25; }",
-      ".tx-drawer .ant-table-tbody > tr > td { padding:6px 8px; border-bottom:1px solid #e2e8f0; }",
+      ".tx-drawer .ant-table-tbody > tr > td { padding:6px 8px; border-bottom:1px solid #c5cfdb; }",
       ".tx-drawer .ant-table-tbody > tr.rcv-prow:hover > td { background:#b7d7ff; }",
       ".tx-drawer .ant-input-number { width:100%; }",
       ".rcv-pp { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; }",
@@ -1620,6 +1621,7 @@
           render: cell((v, r) => <ParticipantActions onEdit={() => setEdit({ row: r })} onDelete={() => del(r)} onTeam={() => setSubOf(r)} />)
         }
       ];
+      cols.unshift(cols.pop());
       const title = (
         <span className="rcv-sec-title">
           <span>{t('Participants')}</span>
@@ -1631,7 +1633,7 @@
           open
           className="tx-drawer rcv-pdrawer"
           title={title}
-          width={Math.min(1310, window.innerWidth - 32)}
+          width={Math.min(1100, window.innerWidth - 48)}
           maskClosable={false}
           onCancel={p.onClose}
           footer={[<A.Button key="close" className="tx-action" onClick={p.onClose}>{t('Close')}</A.Button>]}
@@ -1889,6 +1891,18 @@
       const mode = p.mode;
       const limitOnly = mode === 'limit';
       const adding = p.index < 0;
+      const allOption = { value: '*', label: t('Todos') + ' (*)' };
+      const productList = Array.isArray(p.products) ? p.products : [];
+      const currencyList = Array.isArray(p.currencies) ? p.currencies : [];
+      const currentProduct = p.row.productCode && p.row.productCode !== '*' && !productList.some((item) => item.value === p.row.productCode)
+        ? [{ value: p.row.productCode, label: p.row.productCode }]
+        : [];
+      const currentCurrency = p.row.Moneda && p.row.Moneda !== '*' && !currencyList.some((item) => item.value === p.row.Moneda)
+        ? [{ value: p.row.Moneda, label: p.row.Moneda }]
+        : [];
+      const productOptions = [allOption].concat(currentProduct, productList);
+      const currencyOptions = [allOption].concat(currentCurrency, currencyList);
+      const catalogOptions = (field) => field === 'productCode' ? productOptions : currencyOptions;
       const numberRules = (required, check, text) => [
         { required: required, whitespace: true, message: t('This field is required') },
         {
@@ -1928,7 +1942,16 @@
       };
       const text = (field, extra) => (
         <A.Form.Item label={limitTitle(field)} name={field} extra={extra}>
-          <A.Input disabled={limitOnly} data-limit-field={field} />
+          {field === 'productCode' || field === 'Moneda' ? (
+            <A.Select
+              showSearch
+              optionFilterProp="label"
+              allowClear={false}
+              options={catalogOptions(field)}
+              disabled={limitOnly}
+              data-limit-field={field}
+            />
+          ) : <A.Input disabled={limitOnly} data-limit-field={field} />}
         </A.Form.Item>
       );
       const number = (field, rules, extra) => (
@@ -1965,7 +1988,13 @@
           {issues.length || p.errors.length ? (
             <A.Alert type="error" showIcon message={t('Revise los datos')} description={<ul>{issues.concat(p.errors).map((issue, index) => <li key={index}>{issue}</li>)}</ul>} style={{ marginBottom: 8 }} />
           ) : null}
-          <A.Form form={form} layout="vertical" disabled={p.busy} initialValues={p.row} onValuesChange={() => setIssues([])}>
+          <A.Form
+            form={form}
+            layout="vertical"
+            disabled={p.busy}
+            initialValues={Object.assign({}, p.row, { productCode: p.row.productCode || '*', Moneda: p.row.Moneda || '*' })}
+            onValuesChange={() => setIssues([])}
+          >
             <div className="tx-section">
               <div className="tx-section-title">{t('Aplica a')}</div>
               <A.Row gutter={16}>
@@ -2020,6 +2049,8 @@
       const [notice, setNotice] = useState('');
       const [needsRefresh, setNeedsRefresh] = useState(false);
       const [editing, setEditing] = useState(null);
+      const [products, setProducts] = useState([]);
+      const [currencies, setCurrencies] = useState([]);
       // MSN-000127 · limitOnly (modal «Límite por edificio»): solo Limite, sin depender del modo de la Configuration.
       const limitOnly = !!p.limitOnly;
       let reads = 'none';
@@ -2098,6 +2129,16 @@
       }
       useEffect(() => {
         lifecycle.alive = true;
+        Promise.all([
+          exe('GetProducts', {}).then((r) => {
+            const list = r && r.ok && Array.isArray(r.outData) ? r.outData : [];
+            if (lifecycle.alive) setProducts(list.filter((item) => item && item.code).map((item) => ({ value: String(item.code), label: String(item.code) + ' · ' + String(item.name || item.code) })));
+          }),
+          exe('RepoCurrency', { operation: 'GET', filter: 'enabled=1' }).then((r) => {
+            const list = r && r.ok && Array.isArray(r.outData) ? r.outData : [];
+            if (lifecycle.alive) setCurrencies(list.filter((item) => item && item.code).map((item) => ({ value: String(item.code), label: String(item.code) + ' · ' + String(item.name || item.code) })));
+          })
+        ]).catch(() => null);
         run(t('Loading'), async function () {
           accept(await readTable());
         });
@@ -2301,6 +2342,8 @@
               index={editing.index}
               row={editing.index < 0 ? blank() : rows[editing.index]}
               rows={rows}
+              products={products}
+              currencies={currencies}
               busy={!!busy}
               blocked={needsRefresh || !!p.disabled}
               errors={errors}

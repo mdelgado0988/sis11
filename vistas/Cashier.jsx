@@ -4,6 +4,8 @@
  * @name Cashier
  * @version 1.0
  * @purpose: Manage cashier workspaces, movements, payments and premium reversals.
+ * MSN-000023: the premiums tab lists each independent endorsement (cmdPremiumCollectionCashier changeId) as a row of
+ *   its own; its payment line carries changeId so cmdPremiumsPayment pays only that endorsement's installments.
  */
 () => {
   const {
@@ -6212,12 +6214,13 @@
     const currentRow = collectionSupplementaryRows.find(row => String(row.key) === String(targetKey));
     if (currentRow) {
       setCollectionSupplementaryRows(rows => rows.map(row => String(row.key) === String(targetKey)
-        ? { ...row, policyId: policyId, policy: policy.policyCode }
+        ? { ...row, policyId: policyId, changeId: 0, policy: policy.policyCode }
         : row));
     } else {
       setCollectionSupplementaryRows(rows => rows.concat({
         key: `supplementary-${Date.now()}-${rows.length}`,
         policyId: policyId,
+        changeId: 0,
         policy: policy.policyCode,
         amount: 0
       }));
@@ -7074,6 +7077,7 @@
         }))
         : rows.map(row => ({
           [t('Policy')]: row.poliza || '',
+          [t('Endorsement')]: row.endoso || '',
           [t('Receipt')]: row.recibo || '',
           [t('Year-Month')]: `${row.anio || ''}-${String(row.mes || '').padStart(2, '0')}`,
           [t('Line of business')]: row.ramo || '',
@@ -7206,9 +7210,22 @@
 
   function getCollectionRowKey(record) {
     const policyId = Number(record && record.lifePolicyId);
-    return Number.isFinite(policyId) && policyId > 0
+    const policyKey = Number.isFinite(policyId) && policyId > 0
       ? String(policyId)
       : String(record && record.poliza ? record.poliza : '');
+    // MSN-000023: an independent endorsement is a row of its own next to its policy's row.
+    const changeId = getCollectionRowChangeId(record);
+    return changeId > 0 ? `${policyKey}-${changeId}` : policyKey;
+  }
+
+  function getCollectionRowChangeId(record) {
+    const changeId = Number(record && record.changeId);
+    return Number.isFinite(changeId) && changeId > 0 ? changeId : 0;
+  }
+
+  function getCollectionEndorsementLabel(record) {
+    if (getCollectionRowChangeId(record) <= 0) return '';
+    return `${t('Endorsement')} ${getTrimmedString(record && (record.endoso || record.endorsement)) || getCollectionRowChangeId(record)}`;
   }
 
   function getSelectedCollectionRows() {
@@ -7553,6 +7570,8 @@
         return {
           key: getCollectionRowKey(row),
           policyId: getCollectionPolicyIdentifier(row),
+          changeId: getCollectionRowChangeId(row),
+          endorsement: getTrimmedString(row && row.endoso),
           policy: getTrimmedString(row && row.poliza),
           pendingAmount: pendingAmount,
           overdueAmount: Math.min(getCollectionPolicyOverdue(row), pendingAmount),
@@ -7607,6 +7626,7 @@
       ? [{
           key: `supplementary-${Date.now()}`,
           policyId: firstPolicy.policyId,
+          changeId: firstPolicy.changeId,
           policy: firstPolicy.policy,
           amount: excessAmount
         }]
@@ -7760,12 +7780,14 @@
       .filter(row => Number(row && row.amount) > 0)
       .map(row => ({
         policyId: getCollectionPolicyNumericId(row),
+        ...(getCollectionRowChangeId(row) > 0 ? { changeId: getCollectionRowChangeId(row) } : {}),
         amount: Number(Number(row && row.amount).toFixed(2))
       }));
     const supplementaryPayments = collectionSupplementaryRows
       .filter(row => Number(row && row.amount) > 0)
       .map(row => ({
         policyId: getCollectionPolicyNumericId(row),
+        ...(getCollectionRowChangeId(row) > 0 ? { changeId: getCollectionRowChangeId(row) } : {}),
         amount: Number(Number(row && row.amount).toFixed(2))
       }));
     const credits = transitCollectionMode ? [] : collectionCreditRows
@@ -7796,7 +7818,8 @@
         : await resolveNewIncomeDestinationAccount(formValues);
       const transferEntity = getNewIncomeTransferEntity(
         formValues,
-        transitCollectionMode ? 208 : destinationAccountId
+        // MSN-000008: 0 in pay-from-transit mode; cmdPremiumsPayment then uses the account of the cash source.
+        destinationAccountId
       );
 
       setCollectionPaymentExecuting(true);
@@ -7942,7 +7965,7 @@
       : getTrimmedString(externalPolicy.policyCode);
 
     setCollectionSupplementaryRows(rows => rows.map(row => String(row.key) === String(key)
-      ? { ...row, policyId: nextPolicyId, policy: nextPolicy }
+      ? { ...row, policyId: nextPolicyId, changeId: selectedPolicy ? getCollectionRowChangeId(selectedPolicy) : 0, policy: nextPolicy }
       : row));
   }
 
@@ -7954,6 +7977,7 @@
     setCollectionSupplementaryRows(rows => rows.concat({
       key: `supplementary-${Date.now()}-${rows.length}`,
       policyId: availablePolicy ? availablePolicy.policyId : 0,
+      changeId: availablePolicy ? getCollectionRowChangeId(availablePolicy) : 0,
       policy: availablePolicy ? getTrimmedString(availablePolicy.policy) : '',
       amount: 0
     }));
@@ -9841,6 +9865,9 @@
               >
                 <CopyOutlined />
               </Button>
+              {getCollectionEndorsementLabel(record)
+                ? <span style={{ display: 'block', fontSize: 11, lineHeight: 1.2, color: '#d46b08' }}>{getCollectionEndorsementLabel(record)}</span>
+                : null}
             </span>
           )
           : (value || '-');
@@ -9879,7 +9906,7 @@
               dropdownRender={() => (
                 <div style={{ width: 620, maxWidth: '80vw', maxHeight: '380px', padding: 8, background: '#fff', borderRadius: 6, boxShadow: '0 6px 16px rgba(0,0,0,.12)', overflow: 'hidden' }}>
                   <div style={{ padding: '4px 8px 8px', fontWeight: 600 }}>
-                    {t('Pending installments')} - {record && record.poliza ? record.poliza : '-'}
+                    {t('Pending installments')} - {record && record.poliza ? record.poliza : '-'}{getCollectionEndorsementLabel(record) ? ` · ${getCollectionEndorsementLabel(record)}` : ''}
                   </div>
                   <Table
                     rowKey={item => item && item.id}
@@ -10867,7 +10894,8 @@
       {
         title: t('Policy'),
         dataIndex: 'policy',
-        key: 'policy'
+        key: 'policy',
+        render: (value, record) => getCollectionEndorsementLabel(record) ? `${value || ''} · ${getCollectionEndorsementLabel(record)}` : value
       },
       {
         title: t('Policy ID'),
@@ -12296,7 +12324,7 @@
             }}
             columns={[
               { title: t('Policy ID'), dataIndex: 'lifePolicyId', key: 'lifePolicyId', width: 100, align: 'center' },
-              { title: t('Policy'), dataIndex: 'poliza', key: 'poliza', width: 180 },
+              { title: t('Policy'), dataIndex: 'poliza', key: 'poliza', width: 180, render: (value, record) => getCollectionEndorsementLabel(record) ? `${value || ''} · ${getCollectionEndorsementLabel(record)}` : value },
               {
                 title: t('Validity'),
                 key: 'validity',

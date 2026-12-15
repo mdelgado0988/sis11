@@ -4,9 +4,10 @@
  * @chain    cmdImportClaimMassiveGeneric
  * @category MASIVO
  * @purpose  Operación por fila del import «Carga Masiva Reclamos Genérico». No hay validación previa: la fila se
- *           valida completa y, si es correcta, se crea SÓLO el reclamo (sin objetos afectados ni reservas) con el
- *           mismo payload que la vista 48 InformaciónResumenDelReclamo. Una fila con errores se rechaza con TODOS sus
- *           motivos (también los mensajes del sistema al crear el reclamo).
+ *           valida completa y, si es correcta, se crea el reclamo (sin reservas) con el mismo payload que la vista 48
+ *           InformaciónResumenDelReclamo y, por cada cobertura marcada en cober15/cober39, su objeto afectado (vehículo
+ *           asegurado de la póliza). Una fila con errores se rechaza con TODOS sus motivos (también los mensajes del
+ *           sistema al crear el reclamo).
  *           - Póliza: Id Poliza = código de la póliza; si el código tiene varias versiones, la vigente a la fecha del
  *             siniestro. Contacto del reclamo = contratante (o primer asegurado), como la vista.
  *           - Causa = evento asegurado (código o descripción), validado contra InsuredEventCatalog y la tabla
@@ -30,6 +31,13 @@
  * @mission  MSN-000146 (globaluat) — 2026-11-05: la columna usuario se llama «Reclamante» (antes «Usuario») y es obligatoria:
  *           Afectado, Asegurado o Tercera Persona, el selector «Reclamante» de la vista 48 (tipoReclamante de «Detalle del
  *           Siniestro»). Una fila sin valor, o con otro valor, se rechaza.
+ * @mission  MSN-000024 (globaluat) — 2026-12-15: la sucursal (cdgosucu) ya no se compara con la de la póliza (no hay relación
+ *           entre ellas); sólo se valida que exista en el catálogo de sucursales y se guarda en jMap.cargaMasiva.
+ * @mission  MSN-000024 (globaluat) — 2026-12-15: objetos afectados. Por cada cobertura marcada en cober15/cober39 el reclamo
+ *           nace con el objeto afectado que configura CustomClaimAffectedObjectConfig (misma regla que la vista 48) en
+ *           jCustomForms.ObjetosAfectados. El vehículo asegurado (frmOAAutomovilAsegurado) se llena desde la póliza como
+ *           lo hace ese formulario en el reclamo: vehículo DTAUT (el primero si hay varios) y asegurado principal. Sin
+ *           coberturas marcadas no se crea objeto; una cobertura sin regla, u otro formulario, tampoco (lo dice el mensaje).
  */
 
 const TAG = "Reclamo";
@@ -45,6 +53,14 @@ const DETAIL_SECTION = "Detalle del Siniestro";
 const EXTRA_SECTION = "InformacionResumenDelReclamo";
 const BATCH_FIELD = "loteCargaMasiva";
 const CLAIMANT_TYPES = ["Afectado", "Asegurado", "Tercera Persona"];
+const AFFECTED_SECTION = "ObjetosAfectados";
+const AFFECTED_TABLE = "CustomClaimAffectedObjectConfig";
+const VEHICLE_AFFECTED_FORM = "frmOAAutomovilAsegurado";
+const VEHICLE_OBJECT_CODE = "DTAUT";
+const VEHICLE_OBJECT_FORM_ID = 655;
+const VEHICLE_FROM_OBJECT = ["cmbtipo", "cmbUsoAuto", "cmbMarca", "cmbModelo", "tbplaca", "tbVIN", "txtAnioAuto",
+  "txtColorAuto", "tbseriemotor", "tbseriechasis", "tbextras"];
+const formCache = {};   // GetForms por id (antes del bloque principal: una const declarada después no existe al llamarse)
 const FIELDS = ["fSiniestro", "hora", "fNotificacion", "statSin", "usuario", "edadConductor", "lugar",
   "descripcionSiniestro", "culpabilidad", "responsable", "cdgocaus", "cdgosucu", "cdgoramo", "numepoli",
   "idPoliza", "ajustador", "observaciones", "cdgoPais", "cdgociu1", "cdgoest1", "cober15", "cober39"];
@@ -91,10 +107,8 @@ try {
   const stage = r.statSin
     ? pick(query("SELECT code, name FROM ClaimStage WHERE ISNULL(disabled,0)=0"), r.statSin, LABELS.statSin, "estado de reclamo")
     : DEFAULT_STAGE;
-  if (policy && r.cdgosucu) {
-    const branch = pick(query("SELECT code, name FROM Branch"), r.cdgosucu, LABELS.cdgosucu, "sucursal");
-    if (branch && codeKey(branch.code) !== codeKey(policy.branchCode)) errors.push(`${LABELS.cdgosucu} ${r.cdgosucu} no corresponde a la sucursal de la póliza ${policy.code} (${policy.branchCode}).`);
-  }
+  // MSN-000024: la sucursal del archivo no tiene relación con la de la póliza; sólo se valida que exista en el catálogo.
+  if (r.cdgosucu) pick(query("SELECT code, name FROM Branch"), r.cdgosucu, LABELS.cdgosucu, "sucursal");
   if (policy && r.cdgoramo) {
     const lobs = query("SELECT code, name FROM Lob").map(x => ({ code: x.code, name: x.name, alias: String(x.name || "").replace(/^\s*\d+\s*-\s*/, "") }));
     const lob = pick(lobs, r.cdgoramo, LABELS.cdgoramo, "ramo");
@@ -115,6 +129,8 @@ try {
 
   // 5. Coberturas elegibles: todas las de la póliza (como la vista) o sólo las de cober15/cober39 con valor
   const coverages = policy ? eligibleCoverages(policy, r) : [];
+  // 5b. Objetos afectados de las coberturas marcadas, según CustomClaimAffectedObjectConfig (MSN-000024)
+  const affected = policy && coverages.marked ? affectedObjects(policy, coverages) : { instances: [], text: "" };
 
   // 6. Desgravamen: una póliza no puede tener otro reclamo del mismo asegurado
   //    en cualquiera de las mismas coberturas. Esta regla sólo aplica a vid-desemp.
@@ -144,7 +160,7 @@ try {
     lugar: r.lugar,
     loteCargaMasiva: batchReference()
   };
-  const jCustomForms = withBatchField(buildCustomForms(values), values.loteCargaMasiva);
+  const jCustomForms = withBatchField(buildCustomForms(values, affected.instances), values.loteCargaMasiva);
 
   // 9. Reclamo (mismo payload que la vista 48 al crear)
   const notification = notificationDate === occurrence.date ? occurrence.iso : utcIso(notificationDate, 0, 0, offset);
@@ -171,7 +187,7 @@ try {
       cober15: r.cober15, cober39: r.cober39
     } })
   };
-  const summary = `póliza ${policy.code} (id ${policy.id}), evento ${event.insured.code} ${event.insured.name}, razón ${event.reason.code}, tipo ${event.insured.mode}, estado ${stage.code} ${stage.name}, ocurrencia ${show(occurrence.date)} ${occurrence.hhmm}`;
+  const summary = `póliza ${policy.code} (id ${policy.id}), evento ${event.insured.code} ${event.insured.name}, razón ${event.reason.code}, tipo ${event.insured.mode}, estado ${stage.code} ${stage.name}, ocurrencia ${show(occurrence.date)} ${occurrence.hhmm}${affected.text}`;
   if (args.simulate === true) return { ok: true, msg: `Fila válida (simulación, no se grabó): ${summary}.`, entity: entity };
 
   doCmd({ cmd: "RepoClaim", data: { operation: "ADD", entity: entity } });
@@ -482,30 +498,189 @@ function eligibleCoverages(policy, r) {
   const seen = {};
   chosen = chosen.filter(c => Number(c.id) > 0 && !seen[c.id] && (seen[c.id] = true));
   if (!chosen.length && !marked.length) errors.push(`La póliza ${policy.code} no tiene coberturas para el reclamo.`);
+  chosen.marked = marked.length > 0;
   return chosen;
 }
 
 // Claim.customForms del perfil: una sección por formulario, con sus campos y userData, como los serializa la vista.
-function buildCustomForms(values) {
+// Los objetos afectados van en su propia sección (ObjetosAfectados), como los guarda la vista 48.
+function buildCustomForms(values, affectedInstances) {
   doCmd({ cmd: "GetConfig", data: { path: "$.Claim.customForms" } });
   const entries = JSON.parse(JSON.stringify(GetConfig.outData || []));
   const outer = {};
   entries.forEach(entry => {
     if (!entry || !entry.name || !entry.formId) return;
-    doCmd({ cmd: "GetForms", data: { filter: `id=${Number(entry.formId)}` } });
-    const form = firstRow(GetForms.outData);
-    if (!form || !form.json) fail(`No se encontró el formulario ${entry.formId} de la sección ${entry.name}.`);
-    const fields = JSON.parse(form.json);
-    fields.forEach(field => {
-      if (!field || !field.name || field.type === "header" || field.type === "paragraph") return;
-      const has = Object.prototype.hasOwnProperty.call(values, field.name);
-      if (field.type === "checkbox-group") field.userData = has && values[field.name] === true ? ["true"] : [];
-      else field.userData = [has && values[field.name] !== null && values[field.name] !== undefined ? String(values[field.name]) : ""];
-    });
-    outer[entry.name] = JSON.stringify(fields);
+    const form = formById(entry.formId, `de la sección ${entry.name}`);
+    outer[entry.name] = JSON.stringify(fillFields(JSON.parse(form.json), values));
   });
   if (!outer[DETAIL_SECTION] || !outer[EXTRA_SECTION]) fail(`Claim.customForms debe tener las secciones «${DETAIL_SECTION}» y «${EXTRA_SECTION}».`);
+  if (affectedInstances && affectedInstances.length) outer[AFFECTED_SECTION] = JSON.stringify(affectedInstances);
   return JSON.stringify(outer);
+}
+
+// Campos de un formulario con su userData, como los serializa la vista: checkbox-group ["true"] o [], el resto [texto].
+function fillFields(fields, values) {
+  fields.forEach(field => {
+    if (!field || !field.name || field.type === "header" || field.type === "paragraph") return;
+    const has = Object.prototype.hasOwnProperty.call(values, field.name);
+    if (field.type === "checkbox-group") field.userData = has && values[field.name] === true ? ["true"] : [];
+    else field.userData = [has && values[field.name] !== null && values[field.name] !== undefined ? String(values[field.name]) : ""];
+  });
+  return fields;
+}
+
+function formById(formId, what) {
+  const key = String(Number(formId));
+  if (!formCache[key]) {
+    doCmd({ cmd: "GetForms", data: { filter: `id=${Number(formId)}` } });
+    const form = firstRow(GetForms.outData);
+    if (!form || !form.json) fail(`No se encontró el formulario ${formId} ${what}.`);
+    formCache[key] = form;
+  }
+  return formCache[key];
+}
+
+// Objetos afectados de las coberturas marcadas (MSN-000024), como los guarda la vista 48 en jCustomForms.ObjetosAfectados:
+// [{key:"AffectedObject_<cobertura>_<formulario>_<n>", coverageId, formId, description, formName, fields}]. Regla de la vista:
+// filas activas de CustomClaimAffectedObjectConfig del ramo de la póliza, producto y cobertura exactos o «*»; por formulario
+// gana la más específica. Sólo el vehículo asegurado (frmOAAutomovilAsegurado) se llena desde la póliza; una cobertura sin
+// regla, u otro formulario, no crea objeto y queda dicho en el mensaje de la fila.
+function affectedObjects(policy, coverages) {
+  const out = { instances: [], text: "" };
+  const rules = affectedRules(policy);
+  if (!rules) return out;
+  const created = [];
+  const notes = [];
+  let vehicle = null;
+  coverages.forEach(coverage => {
+    const code = String(coverage.code === null || coverage.code === undefined ? "" : coverage.code).trim();
+    const winners = affectedRulesFor(rules, String(policy.productCode || "").trim(), code);
+    if (!winners.length) { notes.push(`la cobertura ${code} no tiene objeto afectado configurado en ${AFFECTED_TABLE}`); return; }
+    winners.forEach(rule => {
+      const form = formById(rule.formId, `del objeto afectado «${rule.description}»`);
+      if (form.name !== VEHICLE_AFFECTED_FORM) {
+        notes.push(`el objeto afectado «${rule.description}» (formulario ${rule.formId}) de la cobertura ${code} no se toma de la póliza: agréguelo en el reclamo`);
+        return;
+      }
+      if (!vehicle) {
+        vehicle = insuredVehicle(policy);
+        if (vehicle.note) notes.push(vehicle.note);
+      }
+      out.instances.push({
+        key: `AffectedObject_${Number(coverage.id)}_${rule.formId}_1`, coverageId: Number(coverage.id), formId: rule.formId,
+        description: rule.description, formName: form.name, fields: fillFields(JSON.parse(form.json), vehicle.values)
+      });
+      created.push(`${rule.description}${vehicle.values.tbplaca ? ` placa ${vehicle.values.tbplaca}` : ""} en la cobertura ${code}`);
+    });
+  });
+  if (created.length) out.text += `, objeto afectado: ${created.join("; ")}`;
+  if (notes.length) out.text += ` (aviso: ${notes.join("; ")})`;
+  return out;
+}
+
+function positiveId(value) { const n = Number(value); return Number.isSafeInteger(n) && n > 0; }
+
+// Filas activas de CustomClaimAffectedObjectConfig del ramo de la póliza. Una tabla con filas inválidas tampoco la acepta
+// la vista del reclamo: la fila se rechaza.
+function affectedRules(policy) {
+  const tables = query(`SELECT [data] FROM [Table] WHERE [name]=N'${AFFECTED_TABLE}'`);
+  let matrix = null;
+  if (tables.length === 1) { try { matrix = JSON.parse(tables[0].data); } catch (e) { matrix = null; } }
+  if (!Array.isArray(matrix) || !Array.isArray(matrix[0])) {
+    errors.push(`No se encontró una configuración de objetos afectados válida (${AFFECTED_TABLE}).`);
+    return null;
+  }
+  const text = v => String(v === null || v === undefined ? "" : v).trim();
+  const index = {};
+  matrix[0].forEach((header, i) => { index[text(header).toLowerCase()] = i; });
+  const missing = ["Lob", "ProductCode", "CoverageCode", "FormId", "Description", "MaxObjects", "Active"].filter(h => index[h.toLowerCase()] === undefined);
+  if (missing.length) { errors.push(`${AFFECTED_TABLE} no tiene la columna ${missing.join(", ")}.`); return null; }
+  const lob = text(policy.lob);
+  const rules = [];
+  let invalid = 0;
+  matrix.slice(1).forEach(row => {
+    if (!Array.isArray(row) || row.length !== matrix[0].length) { invalid++; return; }
+    const cell = name => row[index[name]];
+    const active = cell("active") === true ? "true" : cell("active") === false ? "false" : text(cell("active")).toLowerCase();
+    const rule = { lob: text(cell("lob")), product: text(cell("productcode")), coverage: text(cell("coveragecode")),
+      formId: Number(cell("formid")), description: text(cell("description")), max: text(cell("maxobjects")) };
+    if ((active !== "true" && active !== "false") || !rule.lob || !rule.product || !rule.coverage || !rule.description
+      || !positiveId(rule.formId) || (rule.max !== "" && !positiveId(rule.max))) { invalid++; return; }
+    if (active === "true" && rule.lob === lob) rules.push(rule);
+  });
+  if (invalid) { errors.push(`${AFFECTED_TABLE} tiene ${invalid} fila(s) inválida(s): corríjala antes de cargar coberturas afectadas.`); return null; }
+  return rules;
+}
+
+// Reglas de una cobertura: por formulario, la más específica (producto y cobertura exactos pesan más que «*»).
+function affectedRulesFor(rules, productCode, coverageCode) {
+  const score = rule => Number(rule.product !== "*") + Number(rule.coverage !== "*");
+  const winners = {};
+  rules.filter(rule => (rule.product === "*" || rule.product === productCode) && (rule.coverage === "*" || rule.coverage === coverageCode))
+    .forEach(rule => {
+      const current = winners[rule.formId];
+      if (!current || score(rule) > score(current)) { winners[rule.formId] = rule; return; }
+      if (score(rule) === score(current) && (rule.description !== current.description || rule.max !== current.max)) {
+        errors.push(`${AFFECTED_TABLE} tiene reglas en conflicto para la cobertura ${coverageCode} y el formulario ${rule.formId}.`);
+      }
+    });
+  return Object.keys(winners).map(k => winners[k]).sort((a, b) => a.description.localeCompare(b.description));
+}
+
+// Vehículo asegurado y asegurado principal de la póliza, con los mismos valores que pone frmOAAutomovilAsegurado en el
+// reclamo: objeto DTAUT (el primero por id si hay varios), datos del vehículo tal como están en la póliza, y propietario y
+// conductor = asegurado principal (rol 0; si no hay, el primero).
+function insuredVehicle(policy) {
+  const vehicles = query(`SELECT o.id, o.jValues FROM InsuredObject o JOIN ObjectDefinition d ON d.id=o.objectDefinitionId
+    WHERE o.lifePolicyId=${Number(policy.id)} AND (UPPER(d.code)='${VEHICLE_OBJECT_CODE}' OR d.formId=${VEHICLE_OBJECT_FORM_ID}) ORDER BY o.id`);
+  const vehicle = vehicles[0] || null;
+  const v = vehicle ? objectValues(vehicle.jValues) : {};
+  const insureds = query(`SELECT id, contactId, role FROM Insured WHERE lifePolicyId=${Number(policy.id)} ORDER BY id`);
+  const main = insureds.filter(i => String(i.role) === "0" || i.role === "MainInsured")[0] || insureds[0] || null;
+  let contact = null;
+  if (main && positiveId(main.contactId)) {
+    doCmd({ cmd: "GetContacts", data: { filter: `id=${Number(main.contactId)}`, size: 1 } });
+    contact = GetContacts.ok ? firstRow(GetContacts.outData) : null;
+  }
+  const name = contact ? plainText(contact.FullName || [contact.name, contact.middleName, contact.surname1, contact.surname2].filter(Boolean).join(" ")) : "";
+  const values = {};
+  VEHICLE_FROM_OBJECT.forEach(n => { values[n] = v[n] || ""; });
+  values.oaPropietario = name;
+  values.oaCod = contact ? plainText(contact.cnp || contact.nationalId || contact.passport || contact.nif || "") : "";
+  values.oaConductor = name;
+  values.oaContactId = contact && contact.id ? String(contact.id) : "";
+  values.oaInsuredObjectId = vehicle ? String(vehicle.id) : "";
+  values.oaPolicyId = String(policy.id);
+  let note = "";
+  if (!vehicle) note = `la póliza ${policy.code} no tiene vehículo asegurado (${VEHICLE_OBJECT_CODE}): el objeto afectado sólo lleva los datos del asegurado`;
+  else if (vehicles.length > 1) note = `la póliza ${policy.code} tiene ${vehicles.length} vehículos: se tomó el primero (objeto ${vehicle.id}), como en el reclamo`;
+  return { values: values, note: note };
+}
+
+// Valores de un objeto asegurado: el primer userData de cada campo, sin las opciones sin valor («option-N»).
+function objectValues(raw) {
+  let list = [];
+  try { list = JSON.parse(raw || "[]"); } catch (e) { list = []; }
+  const out = {};
+  (Array.isArray(list) ? list : []).forEach(f => {
+    if (!f || !f.name || !Array.isArray(f.userData) || !f.userData.length) return;
+    const v = f.userData[0];
+    if (v === null || v === undefined || /^option-\d+$/.test(String(v))) return;
+    out[f.name] = String(v).trim();
+  });
+  return out;
+}
+
+// Texto como lo muestra la pantalla: entidades HTML decodificadas y espacios colapsados.
+function plainText(value) {
+  const named = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: " " };
+  return String(value === null || value === undefined ? "" : value)
+    .replace(/&(#\d+|#x[0-9a-f]+|[a-z]+);/gi, (m, k) => {
+      if (k[0] === "#") return String.fromCharCode(k[1] === "x" || k[1] === "X" ? parseInt(k.slice(2), 16) : Number(k.slice(1)));
+      const hit = named[k.toLowerCase()];
+      return hit === undefined ? m : hit;
+    })
+    .replace(/\s+/g, " ").trim();
 }
 
 function findClaim(policyId, stamp16, eventCode) {
