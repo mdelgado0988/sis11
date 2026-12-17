@@ -5,6 +5,7 @@
  * @purpose Permite al usuario realizar fusiones de varias solicitudes en una validando el beneficiario y de la misma manera generar el reporte de solicitud de pago.
  * @version 1.1.0
  * @created 2026-10-12
+ * @changes 1.2.0: filtro rápido por tipo de solicitud y detalle de solicitudes fusionadas.
  * @changes 1.1.0 (MSN-000305): «Revertir fusión» on merged requests.
  */
 () => {
@@ -34,6 +35,11 @@
   const [mergeError, setMergeError] = React.useState('');
   const [merging, setMerging] = React.useState(false);
   const [mergeReference, setMergeReference] = React.useState('');
+  const [mergeDetailVisible, setMergeDetailVisible] = React.useState(false);
+  const [mergeDetailRow, setMergeDetailRow] = React.useState(null);
+  const [mergeDetailRows, setMergeDetailRows] = React.useState([]);
+  const [mergeDetailLoading, setMergeDetailLoading] = React.useState(false);
+  const [mergeDetailError, setMergeDetailError] = React.useState('');
   const [unmergingId, setUnmergingId] = React.useState(null);
   const [unmergeError, setUnmergeError] = React.useState('');
   const unmergeLock = React.useRef(false);
@@ -62,7 +68,7 @@
     }
     if (documentWindowRef.current === operation) documentWindowRef.current = null;
   };
-  const emptyFilters = () => ({ id: '', claimId: '', reference: '', batchId: '', sourceAccountId: '', accountId: '', contactId: '', concept: '', amount: '', amountEnd: '', amountOperator: '', currency: '', paymentMethodCode: '', origin: '', lob: '', claimsFundId: '', createdDay: null, createdMonth: null, dueRange: [], releaseRange: [], branch: '', retrieveAllPages: false });
+  const emptyFilters = () => ({ id: '', claimId: '', reference: '', batchId: '', sourceAccountId: '', accountId: '', contactId: '', concept: '', amount: '', amountEnd: '', amountOperator: '', currency: '', paymentMethodCode: '', origin: '', fusionType: '', lob: '', claimsFundId: '', createdDay: null, createdMonth: null, dueRange: [], releaseRange: [], branch: '' });
   const [draftFilters, setDraftFilters] = React.useState(emptyFilters());
   const [filterError, setFilterError] = React.useState('');
   const appliedFilters = React.useRef(emptyFilters());
@@ -80,7 +86,8 @@
   const selectedLookupLabels = React.useRef({ claimId: {}, contactId: {}, sourceAccountId: {}, accountId: {} });
   const pageSize = 15;
   const excludedStates = ['EXECUTED', 'REJECTED', 'REVERTED', 'MERGED'];
-  const fixedFilter = excludedStates.map(state => "entityState!='" + state + "'").join(' AND ');
+  const fixedFilter = excludedStates.filter(state => state !== 'MERGED').map(state => "entityState!='" + state + "'").join(' AND ')
+    + " AND (ISNULL(entityState,'') <> 'MERGED' OR producer IN ('MERGED','FUSIONADA'))";
   const nativeOrigins = [
     { value: 'claim', label: 'Siniestro' }, { value: 'policy', label: 'Póliza' },
     { value: 'COM', label: 'Liquidación de comisiones' }, { value: 'TAX', label: 'Liquidación de impuestos' },
@@ -94,8 +101,8 @@
   const producerOrigins = new Set(nativeOrigins.map(option => option.value).filter(value => value !== 'claim' && value !== 'policy'));
   const message = (failure, fallback) => failure && typeof failure.msg === 'string' && failure.msg.trim() ? failure.msg : fallback;
   const positiveId = value => Number.isSafeInteger(Number(value)) && Number(value) > 0;
-  const eligible = row => positiveId(row.id) && !excludedStates.includes(row.entityState);
   const isMerged = value => ['merged', 'fusionada'].includes(String(value == null ? '' : value).trim().toLowerCase());
+  const eligible = row => positiveId(row.id) && (!excludedStates.includes(row.entityState) || (String(row.entityState || '').trim().toUpperCase() === 'MERGED' && isMerged(row.producer)));
   const toggleRowSelection = row => {
     if (!row || isMerged(row.producer) || loading || merging || mergeVisible) return;
     const key = String(row.id);
@@ -215,6 +222,10 @@
     else if (origin === 'policy') parts.push('(lifePolicyId is not null AND producer is null AND claimId is null)');
     else if (origin && producerOrigins.has(origin)) parts.push("producer='" + origin + "'");
     else if (origin) throw new Error('Seleccione un origen disponible.');
+    const fusionType = String(filters.fusionType == null ? '' : filters.fusionType).trim().toUpperCase();
+    if (fusionType === 'MERGED') parts.push("(producer='MERGED' OR producer='FUSIONADA')");
+    else if (fusionType === 'NON_MERGED') parts.push("(producer is null OR (producer<>'MERGED' AND producer<>'FUSIONADA'))");
+    else if (fusionType) throw new Error('Seleccione un tipo de solicitud disponible.');
     const lob = String(filters.lob == null ? '' : filters.lob);
     if (lob) {
       const escapedLob = lob.replace(/'/g, "''");
@@ -525,6 +536,23 @@
     return { parent: parents[0], children: response.outData.filter(row => row && Number(row.id) !== parentId && Number(row.parentId) === parentId)
       .sort((left, right) => Number(left.id) - Number(right.id)) };
   });
+  const openMergeDetail = row => {
+    const parentId = Number(row && row.id);
+    if (!isMerged(row && row.producer) || !positiveId(parentId) || loading || merging || mergeVisible || exporting || documentOpening) return;
+    setMergeDetailRow(row);
+    setMergeDetailRows([]);
+    setMergeDetailError('');
+    setMergeDetailVisible(true);
+    setMergeDetailLoading(true);
+    readMergeFamily(parentId).then(family => {
+      if (!family.children.length) throw new Error('No se encontraron solicitudes originales para esta fusión.');
+      if (mounted.current) setMergeDetailRows(family.children);
+    }).catch(failure => {
+      if (mounted.current) setMergeDetailError((failure && failure.message) || 'No se pudo cargar el detalle de la fusión.');
+    }).finally(() => {
+      if (mounted.current) setMergeDetailLoading(false);
+    });
+  };
   const readMergeProcess = processId => exe('GetProcesses', { filter: 'id=' + Number(processId), page: 0, size: 0 }).then(result => {
     const found = result && result.ok === true && Array.isArray(result.outData) ? result.outData : [];
     if (found.length !== 1 || Number(found[0].id) !== Number(processId)) throw new Error('No se pudo verificar el flujo de la solicitud fusionada.');
@@ -827,7 +855,6 @@
     const active = () => mounted.current && version === exportVersion.current && query === queryVersion.current;
     const check = () => { if (!active()) throw new Error('La descarga se canceló porque cambió el listado.'); };
     const snapshot = Object.assign({}, appliedFilters.current);
-    const loadedRows = rows.slice();
     const collected = [], seen = new Set();
     let expected = null;
     const readPage = index => {
@@ -854,7 +881,7 @@
     };
     return Promise.resolve().then(() => {
       check();
-      return snapshot.retrieveAllPages ? readPage(0) : loadedRows;
+      return readPage(0);
     }).then(records => {
       check();
       if (!records.length) { setNotice('No hay solicitudes para descargar.'); return null; }
@@ -881,18 +908,28 @@
     filter: 'M128 160h768L560 544v256l-96 64V544L128 160z',
     merge: 'M192 128h80v192l200 160V128h80v352l200-160V128h80v232L552 584v152h120L512 896 352 736h120V584L192 360V128z',
     document: 'M224 96h384l192 192v640H224V96zm80 80v672h416V336H560V176H304zm48 256h288v64H352v-64zm0 144h288v64H352v-64z',
-    undo: 'M296 224L112 408l184 184V456h336a136 136 0 0 1 0 272H384v80h248a216 216 0 0 0 0-432H296V224z'
+    undo: 'M296 224L112 408l184 184V456h336a136 136 0 0 1 0 272H384v80h248a216 216 0 0 0 0-432H296V224z',
+    detail: 'M128 192h768v96H128v-96zm0 272h768v96H128v-96zm0 272h480v96H128v-96z'
   };
   const ActionIcon = (props) => React.createElement('span', { className: 'anticon fusion-requests-action-icon', 'aria-hidden': true },
     React.createElement('svg', { viewBox: '64 64 896 896', width: '1em', height: '1em', fill: 'currentColor', focusable: false },
       React.createElement('path', { d: actionPaths[props.name] })));
   // Only verified API fields are mapped; unknown columns remain blank.
   const columns = [
-    { title: 'Acciones', key: 'document', width: 170, render: (value, row) => (
+    { title: 'Acciones', key: 'document', width: 112, render: (value, row) => (
       <div className="fusion-requests-row-actions">
-        <Button className="fusion-requests-action" disabled={documentOpening || loading || merging || mergeVisible || exporting} loading={documentOpening} onClick={() => openPaymentDocument(row)}><ActionIcon name="document" />Solicitud</Button>
-        {isMerged(row.producer) ? <Button className="fusion-requests-action fusion-requests-unmerge" danger disabled={mergeReversalBusy()}
-          loading={unmergingId === Number(row.id)} onClick={event => { event.stopPropagation(); revertMerge(row); }}><ActionIcon name="undo" />Revertir fusión</Button> : null}
+        <Tooltip title="Abrir solicitud">
+          <span><Button type="link" size="small" aria-label="Abrir solicitud" icon={<ActionIcon name="document" />}
+            disabled={documentOpening || loading || merging || mergeVisible || exporting} loading={documentOpening} onClick={() => openPaymentDocument(row)} /></span>
+        </Tooltip>
+        {isMerged(row.producer) ? <Tooltip title="Ver detalle de fusión">
+          <span><Button type="link" size="small" aria-label="Ver detalle de fusión" icon={<ActionIcon name="detail" />}
+            disabled={documentOpening || loading || merging || mergeVisible || exporting} onClick={event => { event.stopPropagation(); openMergeDetail(row); }} /></span>
+        </Tooltip> : null}
+        {isMerged(row.producer) ? <Tooltip title="Revertir fusión">
+          <span><Button type="link" size="small" danger aria-label="Revertir fusión" icon={<ActionIcon name="undo" />}
+            disabled={mergeReversalBusy()} loading={unmergingId === Number(row.id)} onClick={event => { event.stopPropagation(); revertMerge(row); }} /></span>
+        </Tooltip> : null}
       </div>
     ) },
     { title: 'Id', dataIndex: 'id', width: 75, align: 'center' },
@@ -907,6 +944,7 @@
   ].map(column => column.render ? column : Object.assign({}, column, { render: display }));
   const filterFields = [
     { label: 'Id', key: 'id', numeric: true, placeholder: 'Id de solicitud' },
+    { label: 'Tipo de solicitud', key: 'fusionType', fusionType: true },
     { label: 'Creado el día', key: 'createdDay', date: true },
     { label: 'Creado el mes', key: 'createdMonth', month: true },
     { label: 'Siniestro', key: 'claimId', lookup: true },
@@ -914,13 +952,13 @@
     { label: 'Monto', key: 'amount', amount: true, full: true },
     { label: 'Origen', key: 'origin', origin: true, full: true },
     { label: 'Ramo', key: 'lob', catalog: true, full: true, hidden: !['claim', 'policy'].includes(draftFilters.origin), disabled: false },
-    { label: 'Cuenta de origen', key: 'sourceAccountId', lookup: true, full: true },
-    { label: 'Cuenta de destino', key: 'accountId', lookup: true, full: true },
+    { label: 'Cuenta de origen', key: 'sourceAccountId', lookup: true },
+    { label: 'Cuenta de destino', key: 'accountId', lookup: true },
     { label: 'Referencia', key: 'reference', placeholder: 'Texto de referencia' },
     { label: 'Concepto', key: 'concept', placeholder: 'Texto del concepto' },
     { label: 'Sucursal', key: 'branch' },
-    { label: 'Beneficiario', key: 'contactId', lookup: true, full: true },
-    { label: 'Método de pago', key: 'paymentMethodCode', catalog: true }
+    { label: 'Método de pago', key: 'paymentMethodCode', catalog: true },
+    { label: 'Beneficiario', key: 'contactId', lookup: true, full: true }
   ];
   const popupContainer = trigger => trigger.closest('.ant-drawer-body') || trigger.parentNode;
   const filterBusy = loading || merging || mergeVisible;
@@ -960,7 +998,8 @@
         .fusion-requests-amount-positive { color:#238636; font-weight:600; }
         .fusion-requests-amount-negative { color:#cf222e; font-weight:600; }
         .fusion-requests-merged { color:#1677ff; font-weight:600; }
-        .fusion-requests-row-actions { display:flex; flex-direction:column; align-items:stretch; gap:4px; }
+        .fusion-requests-row-actions { display:flex; flex-direction:row; align-items:center; justify-content:center; gap:2px; }
+        .fusion-requests-row-actions .fusion-requests-action-icon { margin-right:0; }
         .fusion-requests-ellipsis { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
         .fusion-requests-shell .ant-checkbox-inner { width:16px; height:16px; border:1px solid #8f9aa7!important; border-radius:3px; background:#fff; }
         .fusion-requests-shell .ant-checkbox:hover .ant-checkbox-inner, .fusion-requests-shell .ant-checkbox-wrapper:hover .ant-checkbox-inner { border-color:#8da9c2!important; }
@@ -1005,6 +1044,14 @@
         .fusion-requests-merge-field .ant-input[readonly]:hover { border-color:#8da9c2; }
         .fusion-requests-merge-field .ant-input[readonly]:focus { border-color:#1677ff; box-shadow:0 0 0 2px rgba(22,119,255,.12); }
         .fusion-requests-merge-modal .fusion-requests-merge-count { width:90px; max-width:100%; }
+        .fusion-requests-detail-modal .ant-modal-content { border:1px solid #aebdcd; border-radius:6px; overflow:hidden; }
+        .fusion-requests-detail-modal .ant-modal-header { padding:12px 20px; border-bottom:1px solid #d9e2ec; background:#f8fbff; }
+        .fusion-requests-detail-modal .ant-modal-title { color:#183153; font-weight:600; }
+        .fusion-requests-detail-modal .ant-modal-body { padding:16px 20px 20px; }
+        .fusion-requests-detail-summary { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 16px; margin-bottom:16px; padding:10px 12px; border:1px solid #d9e2ec; border-radius:6px; background:#f8fbff; color:#526174; }
+        .fusion-requests-detail-summary strong { color:#183153; font-weight:600; }
+        .fusion-requests-detail-modal .ant-table-thead > tr > th { background:#bfbfbf; color:#262626; font-weight:700; }
+        @media (max-width:600px) { .fusion-requests-detail-summary { grid-template-columns:minmax(0,1fr); } }
         @media (max-width:480px) { .fusion-requests-filter-grid { grid-template-columns:minmax(0,1fr); } }
       `}</style>
       <Card className="fusion-requests-card" size="small" title={
@@ -1058,7 +1105,10 @@
                 const selectProps = { id, style: { width: '100%' }, getPopupContainer: popupContainer, disabled: filterBusy || field.disabled, allowClear: true, 'aria-label': field.label };
                 return <div key={field.label} className={'fusion-requests-filter-field' + (field.full ? ' fusion-requests-filter-full' : '')}>
                   <label htmlFor={id}>{field.label}</label>
-                  {field.catalog ? <Select {...selectProps} showSearch optionFilterProp="label" placeholder="Todos los valores"
+                  {field.fusionType ? <Select {...selectProps} placeholder="Todas las solicitudes" value={draftFilters.fusionType || undefined}
+                    options={[{ value: 'MERGED', label: 'Solicitudes de fusión' }, { value: 'NON_MERGED', label: 'Solicitudes no fusionadas' }]}
+                    onChange={value => updateFilter('fusionType', value || '')} />
+                    : field.catalog ? <Select {...selectProps} showSearch optionFilterProp="label" placeholder="Todos los valores"
                     value={draftFilters[field.key] || undefined} loading={catalog.loading}
                     options={catalog.options.concat(draftFilters[field.key] && !catalog.options.some(option => option.value === draftFilters[field.key]) ? [{ value: draftFilters[field.key], label: 'Selección actual' }] : []).filter(option => field.key !== 'currency' || option.value === 'USD').map(option => field.key === 'currency' ? Object.assign({}, option, { label: currencyOptionLabel(option.label, option.value) }) : option)}
                     onChange={value => updateFilter(field.key, value || '')} />
@@ -1083,7 +1133,6 @@
                 </div>;
               })}
             </div>
-            <label className="fusion-requests-filter-export"><input type="checkbox" checked={draftFilters.retrieveAllPages} disabled={filterBusy} onChange={event => updateFilter('retrieveAllPages', event.target.checked)} /> Recuperar todas las páginas para descargar</label>
             <div className="fusion-requests-filter-actions"><Button htmlType="submit" type="primary" className="fusion-requests-action" disabled={loading || merging || mergeVisible}>Buscar</Button></div>
           </form>
         </Drawer>
@@ -1115,6 +1164,26 @@
                 onChange={event => setMergeReference(event.target.value)} />
             </div>
           </div>
+        </Modal>
+        <Modal title={'Detalle de fusión' + (mergeDetailRow && positiveId(mergeDetailRow.id) ? ' #' + mergeDetailRow.id : '')}
+          className="fusion-requests-detail-modal" width={780} visible={mergeDetailVisible} destroyOnClose
+          onCancel={() => { if (!mergeDetailLoading) setMergeDetailVisible(false); }}
+          footer={[<Button key="close" className="fusion-requests-action" disabled={mergeDetailLoading} onClick={() => setMergeDetailVisible(false)}>Cerrar</Button>]}>
+          {mergeDetailError && <Alert type="error" showIcon message={mergeDetailError} />}
+          <div className="fusion-requests-detail-summary">
+            <span>Solicitud fusionada: <strong>#{mergeDetailRow && mergeDetailRow.id ? mergeDetailRow.id : '—'}</strong></span>
+            <span>Referencia: <strong>{display(mergeDetailRow && mergeDetailRow.reference)}</strong></span>
+            <span>Concepto: <strong>{display(mergeDetailRow && mergeDetailRow.concept)}</strong></span>
+            <span>Monto consolidado: <strong>{requestAmountDisplay(mergeDetailRow && mergeDetailRow.total, mergeDetailRow || {})}</strong></span>
+          </div>
+          <Table size="small" bordered rowKey={row => String(row.id)} loading={mergeDetailLoading} dataSource={mergeDetailRows} pagination={false}
+            columns={[
+              { title: 'Id original', dataIndex: 'id', width: 120, align: 'center' },
+              { title: 'Referencia', dataIndex: 'reference', width: 220, render: ellipsisDisplay },
+              { title: 'Concepto', dataIndex: 'concept', width: 280, render: ellipsisDisplay },
+              { title: 'Monto', dataIndex: 'total', width: 140, align: 'right', render: requestAmountDisplay }
+            ]}
+            locale={{ emptyText: mergeDetailLoading ? 'Cargando detalle…' : 'No hay solicitudes originales para mostrar.' }} />
         </Modal>
       </Card>
     </div>

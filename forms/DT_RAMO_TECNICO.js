@@ -111,38 +111,13 @@ function filtrarActividadEconomica(item) {
 }
 
 function configurarActividadEconomicaRequerida() {
-    const esCAR = String(policy?.productCode ?? '').trim().toUpperCase() === 'CAR';
-    const $campo = $('#cmbActividadEconomica');
-
-    if (!$('#actividadEconomicaOptionalStyle').length) {
-        $('<style id="actividadEconomicaOptionalStyle">\
-            label.actividad-economica-opcional::before,\
-            label.actividad-economica-opcional::after {\
-                content: none !important;\
-                display: none !important;\
-            }\
-        </style>').appendTo('head');
-    }
-
-    $campo
-        .prop('required', esCAR)
-        .attr('aria-required', esCAR ? 'true' : 'false');
-
-    if (!esCAR) {
-        $campo.removeAttr('required data-required');
-    }
-
-    $('label[for="cmbActividadEconomica"], label').filter(function () {
-        return this.htmlFor === 'cmbActividadEconomica'
-            || $(this).text().replace(/\s*\*\s*$/, '').trim().toLowerCase() === 'actividad económica';
-    }).each(function () {
+    if (String(policy?.lob ?? '').trim() !== '52') return;
+    $('#cmbActividadEconomica')
+        .prop('required', false)
+        .removeAttr('required aria-required data-required');
+    $('label[for="cmbActividadEconomica"]').each(function () {
         const $label = $(this);
-        $label
-            .toggleClass('required required-label ant-form-item-required', esCAR)
-            .toggleClass('actividad-economica-opcional', !esCAR);
-
-        if (esCAR) return;
-
+        $label.removeClass('required required-label ant-form-item-required').removeAttr('required aria-required');
         // Algunos renderizadores escriben el asterisco directamente en el texto de la etiqueta.
         $label.contents().filter(function () { return this.nodeType === Node.TEXT_NODE; }).each(function () {
             this.nodeValue = this.nodeValue.replace(/\s*\*\s*$/, '');
@@ -161,9 +136,42 @@ async function cargarCatalogos() {
         loadDataTable({reference:'#cmbCategoria',tableName:'tbCategoriaMaquinaria',indexCode:0,indexDisplay:1})
     ]);
     configurarActividadEconomicaRequerida();
-    $("#cmbProvincia").empty().append('<option value="" selected disabled>Seleccione una opción</option>');
-    $("#cmbProvincia").prop("selectedIndex", 0);
     loadEventField();
+
+    // Al abrir una póliza migrada, los valores de los combos ya vienen en
+    // `user-data`. La provincia es dependiente del país, por lo que debe
+    // cargarse explícitamente antes de restaurar su valor y calcular la zona.
+    const countryCode = String($("#cmbPais").attr('user-data') || $("#cmbPais").val() || '').trim();
+    const provinceCode = String($("#cmbProvincia").attr('user-data') || $("#cmbProvincia").val() || '').trim();
+
+    if (countryCode) {
+        await loadTableQuery({
+            reference: '#cmbProvincia',
+            tableCommand: 'RepoStateCatalog',
+            filter: `[countryCode]='${countryCode}'`
+        });
+
+        if (provinceCode) {
+            $("#cmbProvincia").val(provinceCode);
+        }
+    }
+
+    // Inicializa Zona Cresta tanto para datos migrados como para una nueva
+    // selección de provincia, usando el riskZone del catálogo geográfico.
+    await changeProvincia();
+
+    // La marca migrada se restaura al cargar el catálogo, pero esa asignación
+    // no dispara el evento change. Cargar explícitamente los modelos evita
+    // que el modelo persistido quede sin opción visible en el combo.
+    const brandCode = String($("#cmbMarca").attr('user-data') || $("#cmbMarca").val() || '').trim();
+    const modelCode = String($("#cmbModelo").attr('user-data') || $("#cmbModelo").val() || '').trim();
+    if (brandCode) {
+        $("#cmbMarca").val(brandCode);
+        await changeMarca();
+        if (modelCode) {
+            $("#cmbModelo").val(modelCode);
+        }
+    }
 }
 
 async function loadDataTable({
@@ -260,8 +268,6 @@ async function loadTableQuery ({
     if(!!dataValue){
         $(reference).val(dataValue);
     }
-
-    $(reference).prop("selectedIndex", 0);
 
     if (data?.length > 0)
         $(reference).attr('placeholder', 'Seleccione un edificio');
@@ -2604,8 +2610,6 @@ async function getPolicy() {
 function setDefaultData(){
     $("#txtSA").val(n2(policy.insuredSum));    
     $("#txtSA").addClass("readonly-style");
-
-    configurarActividadEconomicaRequerida();
 
     //busco el código del producto de policy en el arreglo requiredData para obtener los campos requeridos de dicho producto y marcar dichos campos como requeridos en la interfaz
     const producto = requiredData.find(p => p.productCode === policy.productCode);

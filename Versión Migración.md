@@ -42,6 +42,9 @@ Este registro inicia el **14 de diciembre de 2026**. Las migraciones anteriores 
 | Comando | `cmdPolicyFilterLoteRenew` | UAT → DEV | 678 | 2026-12-15 |
 | Vista | `PolicyRenew` | UAT → DEV | 34 | 2026-12-15 |
 | Vista | `HistoricalBillingView` | UAT → DEV | 40 | 2026-12-15 |
+| Vista | `Fusion-de-Solicitudes` | UAT → DEV | 65 | 2026-12-17 |
+| Formulario | `DT_RAMO_TECNICO` (`RepoObjectDefinition`) | UAT → DEV | 52 | 2026-12-17 |
+| Tabla dinámica | `cfgReportesUsuarioConfig` | UAT → DEV | 1473 | 2026-12-17 |
 
 ## Cambios sincronizados
 
@@ -60,6 +63,9 @@ Este registro inicia el **14 de diciembre de 2026**. Las migraciones anteriores 
 - `cmdEndorsementPayPlanByPolicy` y `cmdPolicyFilterLoteRenew`: cambios locales sincronizados en planes de pago de endosos y renovación por lotes.
 - `PolicyRenew`: cambios locales sincronizados en la vista de renovación de pólizas.
 - `HistoricalBillingView`: cambios locales sincronizados en la consulta y visualización del histórico de facturación.
+- `Fusion-de-Solicitudes`: cambios locales sincronizados en la fusión de solicitudes y generación del reporte de pago.
+- `DT_RAMO_TECNICO`: lógica local del formulario sincronizada mediante `RepoObjectDefinition`, conservando el JSON y metadata de DEV.
+- `cfgReportesUsuarioConfig`: contenido actualizado desde el archivo local.
 - `cmdImportClaimMassiveGeneric`, `cmdPremiumCollectionCashier`, `cmdPremiumsPayment`, `cmdUpdatePayPlanOnGenericEndorsement` y `cmdEndorsementPayPlanByPolicy`: cambios locales sincronizados en los flujos de reclamos, cobros y planes de pago de endosos.
 - `Cashier`, `ChangeCoverageSuretyEndorsement` y `ChangeInsuredSumEndorsement`: cambios locales sincronizados en las vistas de caja y endosos.
 - `cfgEndosoCuotasIndependientes`: contenido actualizado desde el archivo local.
@@ -90,6 +96,14 @@ La verificación confirmó coincidencia de longitud y hash SHA-256 entre DEV y l
 ## Nueva sincronización de vista — 15 de diciembre de 2026
 
 Se sincronizó `HistoricalBillingView` desde UAT hacia DEV con ID `40`. La verificación confirmó coincidencia de longitud y hash SHA-256 entre DEV y el archivo local.
+
+## Nueva sincronización de vista, formulario y tabla — 17 de diciembre de 2026
+
+- Vista: `Fusion-de-Solicitudes` → DEV ID `65`, verificada con longitud y hash SHA-256.
+- Formulario: `DT_RAMO_TECNICO` → objeto DEV ID `52`, formulario ID `663`, lógica normalizada coincidente con el archivo local.
+- Tabla dinámica: `cfgReportesUsuarioConfig` → DEV ID `1473`, contenido coincidente con el archivo local.
+
+No se detectaron comandos modificados en esta tanda.
 
 ## Nueva sincronización de comandos, vistas y tabla — 15 de diciembre de 2026
 
