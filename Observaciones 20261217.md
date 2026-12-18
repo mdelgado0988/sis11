@@ -173,6 +173,116 @@ La regla anterior debe aplicarse en los datos de la migración, no solamente med
 
 Las solicitudes sin número SIS9 (`Reference` vacío) no pueden cruzarse directamente con `statsoli`. Deben identificarse como excepciones no conciliadas y no deben clasificarse automáticamente como pendientes ejecutables hasta resolverlas mediante revisión adicional.
 
+## Relación SIS9 entre la solicitud y el comprobante contable
+
+SIS9 sí conserva una relación directa entre la solicitud de pago y el comprobante contable. La relación se obtiene mediante las tablas `dsolicit` y `masicon`:
+
+```sql
+SELECT TOP 10
+    d.numesoli,
+    m.numeames,
+    m.numecomp
+FROM masicon m
+INNER JOIN dsolicit d
+    ON d.numesoli = m.numesoli;
+```
+
+La interpretación de los campos es:
+
+| Campo | Significado |
+|---|---|
+| `dsolicit.numesoli` | Número de solicitud SIS9 |
+| `masicon.numeames` | Mes contable del comprobante |
+| `masicon.numecomp` | Número del comprobante o voucher SIS9 |
+| Relación | `dsolicit.numesoli = masicon.numesoli` |
+
+Esta información permite identificar el asiento migrado mediante su referencia:
+
+```text
+SIS9-<numeames>-<numecomp>
+```
+
+Por lo tanto, el problema diagnosticado no es que SIS9 carezca de la relación, sino que la extracción o la migración de solicitudes no incluyó `numeames` y `numecomp`. La migración debe extraer esos campos y conservarlos como la clave de trazabilidad entre cada solicitud y su comprobante.
+
+### Cómo debe utilizarse en la migración
+
+Para cada solicitud relacionada con un comprobante SIS9:
+
+1. Obtener `numesoli`, `numeames` y `numecomp` mediante la relación entre `dsolicit` y `masicon`.
+2. Localizar el asiento SIS11 migrado por la referencia `SIS9-<numeames>-<numecomp>`.
+3. Crear o completar el vínculo del asiento con `entity = 'ClaimPayment'` y `entityId =` el ID de la solicitud en SISos.
+4. Mantener la referencia original del voucher para permitir auditoría y trazabilidad.
+5. Vincular también las reversiones con el asiento original cuando SIS9 proporcione esa relación.
+
+Si un voucher contiene varias solicitudes, no se debe asumir que existe una relación uno a uno entre voucher y solicitud. Debe conservarse la separación por solicitud utilizando el par débito/crédito que corresponde a cada una. Los importes contables totales por cuenta y fecha no deben cambiar.
+
+Antes de aplicar la corrección se debe validar:
+
+- solicitudes sin coincidencia en `masicon`;
+- solicitudes con más de un comprobante;
+- comprobantes asociados a varias solicitudes;
+- duplicados de `numesoli`, `numeames` y `numecomp`;
+- comprobantes de reversión y su asiento original;
+- referencias SIS11 inexistentes o inconsistentes.
+
+Esta relación contable es independiente del estado operativo `statsoli`. El vínculo `numeames`/`numecomp` identifica dónde está contabilizada la solicitud; `statsoli` determina si debe quedar `EXECUTED`, `CANCELLED`, `MERGED` o `APROVED` en SISos y si debe aparecer en la vista Control de Pago.
+
+## Relación SIS9 para pagos que no son `ALLOCATION`
+
+No todos los pagos migrados corresponden a una asignación de prima (`ALLOCATION`). Para los movimientos de caja que no tengan `allocationId`, la relación con el voucher SIS9 se obtiene mediante `cbmovcaj_e` y `masicon`:
+
+```sql
+SELECT TOP 10
+    d.cpago,
+    m.numeames,
+    m.numecomp
+FROM cbmovcaj_e d
+INNER JOIN masicon m
+    ON d.cpago = m.numecaja
+WHERE m.numeames = 202512
+ORDER BY d.cpago DESC;
+```
+
+La condición `m.numeames = 202512` es únicamente un ejemplo para consultar un mes; en la migración debe parametrizarse o eliminarse para procesar todo el período correspondiente.
+
+La interpretación de la relación es:
+
+| Campo | Significado |
+|---|---|
+| `cbmovcaj_e.cpago` | Identificador del pago o movimiento de caja SIS9 |
+| `masicon.numecaja` | Identificador del mismo movimiento de caja en el voucher |
+| `masicon.numeames` | Mes contable del voucher |
+| `masicon.numecomp` | Número del comprobante o voucher SIS9 |
+| Relación | `cbmovcaj_e.cpago = masicon.numecaja` |
+
+### Regla de migración
+
+Para pagos con `allocationId`, el asiento debe vincularse con:
+
+```text
+entity = ALLOCATION
+entityId = allocationId
+```
+
+Para otros pagos que no sean de `ALLOCATION` y que se relacionen mediante `cpago`/`numecaja`, el asiento debe vincularse con:
+
+```text
+entity = TRANSFER
+entityId = transferId
+```
+
+El proceso debe primero relacionar `cpago` con el `Transfer` migrado, usando la identificación SIS9 conservada en el pago, y luego usar `numeames` y `numecomp` para localizar el asiento correspondiente. No se debe forzar `ALLOCATION` cuando el pago no tenga una asignación.
+
+La relación de solicitudes de reclamo (`dsolicit.numesoli = masicon.numesoli`) es distinta de esta relación de movimientos de caja (`cbmovcaj_e.cpago = masicon.numecaja`). Cada tipo de pago debe usar la entidad de origen que corresponda:
+
+| Tipo de registro | Relación SIS9 | Vínculo en el asiento SISos |
+|---|---|---|
+| Pago con asignación de prima | `allocationId` | `ALLOCATION` + `allocationId` |
+| Pago de caja sin asignación | `cpago = numecaja` | `TRANSFER` + `transferId` |
+| Solicitud de pago de reclamo | `numesoli` | `ClaimPayment` + ID de solicitud |
+
+Antes de aplicar la corrección se debe comprobar que cada `cpago` se relacione con un único `Transfer`, que el voucher exista en SISos y que no haya duplicados, pagos sin voucher o vouchers asociados a varios pagos sin una regla de separación definida.
+
 ## Instrucción para el analista y la IA
 
 Este archivo documenta dos temas independientes generados por la migración SIS9:
