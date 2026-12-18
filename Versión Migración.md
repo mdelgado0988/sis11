@@ -133,3 +133,11 @@ El **14 de diciembre de 2026** se sincronizaron y verificaron desde UAT hacia DE
 - `LoadingEndorsementManager` → DEV ID `31`.
 
 Ambas vistas coincidieron con los archivos locales mediante longitud y hash SHA-256.
+
+## Nueva sincronización de vista — 18 de diciembre de 2026
+
+- Vista sincronizada: `ReportesUsuario` → UAT ID `87`, DEV ID `86`.
+- Se trasladó el código local de la vista a DEV conservando el ID y la metadata propios de DEV.
+- La vista incorpora la apertura del reporte nativo `EstadoCuentaCliente` y reintentos para guardar archivos Excel en el repositorio.
+- No se detectaron comandos ni formularios modificados en esta tanda.
+- Verificación: longitud `80,345` caracteres y hash SHA-256 coincidente entre DEV y el archivo local (`C5247B5692E941E0F3980AA423933E85078FA04FB7074A00F8714D44AAC5673E`).

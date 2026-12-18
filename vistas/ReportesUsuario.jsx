@@ -1,7 +1,7 @@
 /**
  * @author aiden_mission_configurator (AIDEN Missions)
  * @name ReportesUsuario
- * @version 1.0.0
+ * @version 1.0.1
  * @created 2026-12-01
  * @mission MSN-000288 (globaluat) / AXX-12841
  * @purpose Reportes de usuario de detalle, con el diseño del Visualizador por área (vista 69): se elige un área, se
@@ -11,6 +11,9 @@
  *          (formato estándar: encabezado, detalle y pie) mientras avanza, lo guarda en el repositorio de archivos y deja
  *          el registro de la exportación (tiempo, registros y filtros). La descarga lee el archivo guardado.
  *          Configuración: tabla cfgReportesUsuarioConfig (vista ReportesUsuarioConfiguracion). Cadena cmdReporteUsuario.
+ * @changes 1.0.1 (2026-12-17, MSN-000038 / AXX-16233): el guardado del Excel en el repositorio (UploadBytes) se reintenta
+ *          hasta 3 veces (esperas de 2 s y 5 s) antes de dar ERROR; una conexión cortada con el servidor de documentos
+ *          ya no pierde una exportación completa. El archivo se sobrescribe por nombre, así que reintentar no duplica.
  */
 (() => {
   const CHAIN = 'cmdReporteUsuario';
@@ -44,6 +47,39 @@
   }
 
   const byText = (a, b) => String(a).localeCompare(String(b), 'es', { sensitivity: 'base' });
+  const ESTADO_CUENTA_CLIENTE = 'estadocuentacliente';
+  const AREA_GENERAL = 'General';
+  const normalizarNombreReporte = value => String(value || '').replace(/\.repx$/i, '').trim().toLowerCase();
+  const esEstadoCuentaCliente = reporte => reporte && (
+    reporte.nativoInteligenciaNegocio === true
+      || normalizarNombreReporte(reporte.codigo || reporte.fileName) === ESTADO_CUENTA_CLIENTE
+  );
+  // EstadoCuentaCliente is the only native report exposed here. Its execution must continue
+  // through #/reportview, exactly as it does in InteligenciaNegocio; the remaining rows stay
+  // backed by cmdReporteUsuario.
+  const parametrosEstadoCuentaCliente = [
+    { nombre: 'holderId', etiqueta: 'Id Pagador', tipo: 'cliente', requerido: false, valorInicial: '', valorCliente: 'id', ayuda: 'Cliente: busca por nombre, identificación, COBIS o ID. Se enviará el ID del cliente.' },
+    { nombre: 'policyId', etiqueta: 'Id Póliza', tipo: 'polizaId', requerido: false, valorInicial: '', ayuda: 'Póliza: busca por código o ID. Se enviará el ID de la póliza.' },
+    { nombre: 'FechaDesde', etiqueta: 'Fecha Desde', tipo: 'fecha', requerido: false, valorInicial: '' },
+    { nombre: 'FechaHasta', etiqueta: 'Fecha Hasta', tipo: 'fecha', requerido: false, valorInicial: '' },
+    { nombre: 'FechaCorte', etiqueta: 'Fecha Corte', tipo: 'fecha', requerido: false, valorInicial: '' },
+  ];
+  const reporteEstadoCuentaCliente = native => {
+    const fileName = native && native.fileName ? native.fileName : 'EstadoCuentaCliente';
+    return {
+      codigo: fileName.replace(/\.repx$/i, ''),
+      area: native && native.area ? String(native.area).trim() : AREA_GENERAL,
+      nombre: native && (native.name || native.displayName) || 'Estado Cuenta Cliente',
+      descripcion: native && native.description || 'Estado de cuenta del cliente',
+      posicion: 0,
+      parametros: parametrosEstadoCuentaCliente.map(p => Object.assign({}, p)),
+      columnas: [],
+      tamanoLote: 0,
+      nativoInteligenciaNegocio: true,
+      fileName: fileName,
+      reporteNativo: native,
+    };
+  };
   const AREA_AVATAR_COLORS = ['#1677ff', '#13a8a8', '#52a41a', '#d46b08', '#722ed1', '#c41d7f', '#2f54eb', '#389e0d'];
   const areaAvatarColor = area => {
     const hash = Array.from(String(area)).reduce((total, character) => total + character.charCodeAt(0), 0);
@@ -464,7 +500,18 @@
 
     function cargarCatalogo() {
       setLoading(true);
-      llamar({ accion: 'catalogo' }).then(c => setCatalogo(c)).catch(e => A.message.error(e.message)).then(() => setLoading(false));
+      llamar({ accion: 'catalogo' }).then(c => {
+        // The native catalog is read only to locate this one report and its area. All
+        // configured ReportesUsuario entries remain exactly as returned by the chain.
+        return exe('GetReports').then(res => {
+          const nativos = res && res.ok !== false ? (res.outData || []) : [];
+          const native = nativos.find(r => normalizarNombreReporte(r && r.fileName) === ESTADO_CUENTA_CLIENTE);
+          const reportes = (c.reportes || []).slice();
+          const yaConfigurado = reportes.some(r => normalizarNombreReporte(r && (r.codigo || r.fileName)) === ESTADO_CUENTA_CLIENTE);
+          if (native && !yaConfigurado) reportes.push(reporteEstadoCuentaCliente(native));
+          return Object.assign({}, c, { reportes: reportes });
+        }).catch(() => c);
+      }).then(c => setCatalogo(c)).catch(e => A.message.error(e.message)).then(() => setLoading(false));
     }
 
     const reportes = catalogo.reportes || [];
@@ -633,9 +680,55 @@
         A.message.error(desde.etiqueta + ' es posterior a ' + hasta.etiqueta + '.');
         return null;
       }
+      if (esEstadoCuentaCliente(rep)) {
+        const valorPorNombre = nombre => {
+          const clave = Object.keys(filtros.valores).find(k => String(k).toLowerCase() === nombre.toLowerCase());
+          return clave === undefined ? undefined : filtros.valores[clave];
+        };
+        const tieneValor = value => value !== undefined && value !== null && String(value).trim() !== '';
+        const desdeCliente = valorPorNombre('FechaDesde');
+        const hastaCliente = valorPorNombre('FechaHasta');
+        const corteCliente = valorPorNombre('FechaCorte');
+        if (tieneValor(desdeCliente) !== tieneValor(hastaCliente)) {
+          A.message.error('Para Estado de cuenta de un cliente, completa Fecha Desde y Fecha Hasta o indica Fecha Corte.');
+          return null;
+        }
+        if (!tieneValor(corteCliente) && !tieneValor(desdeCliente)) {
+          A.message.error('Para Estado de cuenta de un cliente, indica un rango de fechas o una Fecha Corte.');
+          return null;
+        }
+      }
       const listo = { reporte: rep, valores: Object.assign({}, filtros.valores), etiquetas: Object.assign({}, filtros.etiquetas) };
       ultimosRef.current[rep.codigo] = { valores: listo.valores, etiquetas: listo.etiquetas };
       return listo;
+    }
+
+    function abrirEstadoCuentaCliente(listo) {
+      const report = listo.reporte;
+      const values = listo.valores || {};
+      const reportName = report.fileName || report.codigo || 'EstadoCuentaCliente';
+      const isStatementDate = name => ['fechadesde', 'fechahasta', 'fechacorte'].indexOf(String(name || '').toLowerCase()) >= 0;
+      const pairs = Object.keys(values).filter(name => values[name] !== undefined && values[name] !== null).map(name => {
+        const raw = values[name];
+        const value = isStatementDate(name) && String(raw == null ? '' : raw).trim() === ''
+          ? '(none)'
+          : raw && typeof raw.format === 'function'
+            ? raw.format(isStatementDate(name) ? 'YYYY-MM-DD' : 'YYYY-MM-DDTHH:mm:ss')
+            : isStatementDate(name) && /^\d{4}-\d{2}-\d{2}/.test(String(raw || ''))
+              ? String(raw).slice(0, 10)
+              : raw;
+        return name + '=' + encodeURIComponent(Array.isArray(value) ? value.join(',') : value);
+      });
+      const url = '#/reportview/' + reportName + (pairs.length ? '/' + pairs.join('&') : '');
+      console.debug('[ReportesUsuario] parámetros de EstadoCuentaCliente', { report: reportName, values: values, url: url });
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+
+    function abrirNativoDesdeFiltros() {
+      const listo = valoresListos();
+      if (!listo) return;
+      setFiltros(f => Object.assign({}, f, { visible: false }));
+      abrirEstadoCuentaCliente(listo);
     }
 
     /* ---------- ver en pantalla ---------- */
@@ -648,6 +741,11 @@
     function verEnPantalla() {
       const listo = valoresListos();
       if (!listo) return;
+      if (esEstadoCuentaCliente(listo.reporte)) {
+        setFiltros(f => Object.assign({}, f, { visible: false }));
+        abrirEstadoCuentaCliente(listo);
+        return;
+      }
       setFiltros(f => Object.assign({}, f, { visible: false }));
       setPantalla({ visible: true, reporte: listo.reporte, valores: listo.valores, etiquetas: listo.etiquetas, columnas: [], filas: [], total: 0, pagina: 0, tamano: 50, cargando: true, ms: 0, error: '' });
       consultarPagina(listo, 0, 0);
@@ -657,15 +755,35 @@
     function avance(exp, extra) {
       setGen(g => Object.assign({}, g, { exportacion: exp || g.exportacion }, extra || {}));
     }
+    function esperar(ms) {
+      return new Promise(function (resolver) { setTimeout(resolver, ms); });
+    }
+    async function subirArchivo(nombre, datos, parteTexto) {
+      const esperas = [0, 2000, 5000];
+      let ultimo = 'sin respuesta';
+      for (let intento = 1; intento <= esperas.length; intento++) {
+        if (esperas[intento - 1] > 0) {
+          avance(null, { texto: 'El repositorio no respondió; reintentando el guardado' + parteTexto + ' (intento ' + intento + ' de ' + esperas.length + ')…' });
+          await esperar(esperas[intento - 1]);
+        }
+        let up = null;
+        try {
+          up = await exe('UploadBytes', { fileName: nombre, bytes: datos });
+        } catch (e) {
+          up = { ok: false, msg: e && e.message ? e.message : String(e) };
+        }
+        if (up && up.ok !== false && up.outData && up.outData.docServerOk !== false) return up;
+        ultimo = (up && (up.msg || (up.outData && up.outData.docServerMsg))) || 'sin respuesta';
+      }
+      throw new Error('No se pudo guardar el archivo en el repositorio (' + esperas.length + ' intentos): ' + ultimo);
+    }
     async function guardarParte(exp, ini, libro, parte, multi, final) {
-      avance(null, { texto: 'Guardando el archivo' + (multi ? ' (parte ' + parte + ')' : '') + ' en el repositorio…' });
+      const parteTexto = multi ? ' (parte ' + parte + ')' : '';
+      avance(null, { texto: 'Guardando el archivo' + parteTexto + ' en el repositorio…' });
       const blob = await libro.cerrar();
       const nombre = ini.archivoBase + (multi ? '_parte' + parte : '') + '.xlsx';
       const datos = await blobADataUrl(blob);
-      const up = await exe('UploadBytes', { fileName: nombre, bytes: datos });
-      if (!up || up.ok === false || !up.outData || up.outData.docServerOk === false) {
-        throw new Error('No se pudo guardar el archivo en el repositorio: ' + ((up && (up.msg || (up.outData && up.outData.docServerMsg))) || 'sin respuesta'));
-      }
+      const up = await subirArchivo(nombre, datos, parteTexto);
       return llamar({ accion: 'archivo', exportacionId: exp.id, parte: parte, nombre: nombre, url: up.outData.url, bytes: blob.size, filas: libro.filas, final: final });
     }
     async function generarExcel(listo) {
@@ -723,6 +841,11 @@
     function pedirExcel() {
       const listo = valoresListos();
       if (!listo) return;
+      if (esEstadoCuentaCliente(listo.reporte)) {
+        setFiltros(f => Object.assign({}, f, { visible: false }));
+        abrirEstadoCuentaCliente(listo);
+        return;
+      }
       setFiltros(f => Object.assign({}, f, { visible: false }));
       generarExcel(listo);
     }
@@ -994,9 +1117,9 @@
                         <A.Tooltip title="Generar: pide los parámetros">
                           <A.Button type="link" size="small" icon={<ActionIcon name="eye" />} onClick={() => abrirFiltros(r)}>Generar</A.Button>
                         </A.Tooltip>
-                        <A.Tooltip title="Exportaciones guardadas">
+                        {!esEstadoCuentaCliente(r) && <A.Tooltip title="Exportaciones guardadas">
                           <A.Button type="link" size="small" style={{ minWidth: 24, padding: '0 4px' }} aria-label="Exportaciones" icon={<ActionIcon name="history" />} onClick={() => cargarHistorial(r)} />
-                        </A.Tooltip>
+                        </A.Tooltip>}
                       </div>
                     )}
                   />
@@ -1014,8 +1137,12 @@
             width={760}
             footer={[
               <A.Button key="close" onClick={() => setFiltros(f => Object.assign({}, f, { visible: false }))}>Cerrar</A.Button>,
-              <A.Button key="screen" icon={<ActionIcon name="eye" />} onClick={verEnPantalla}>Ver en pantalla</A.Button>,
-              <A.Button key="excel" type="primary" icon={<ActionIcon name="excel" />} onClick={pedirExcel}>Generar Excel</A.Button>
+              ...(filtros.reporte && esEstadoCuentaCliente(filtros.reporte)
+                ? [<A.Button key="native" type="primary" icon={<ActionIcon name="eye" />} onClick={abrirNativoDesdeFiltros}>Abrir reporte</A.Button>]
+                : [
+                  <A.Button key="screen" icon={<ActionIcon name="eye" />} onClick={verEnPantalla}>Ver en pantalla</A.Button>,
+                  <A.Button key="excel" type="primary" icon={<ActionIcon name="excel" />} onClick={pedirExcel}>Generar Excel</A.Button>
+                ])
             ]}>
             {filtros.reporte && (
               <A.Typography.Paragraph type="secondary">
