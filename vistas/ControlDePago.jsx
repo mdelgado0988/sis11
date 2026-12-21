@@ -2,13 +2,16 @@
  * @author aiden_mission_configurator
  * @created 2026-12-02
  * @name ControlDePago
- * @version 1.1.0
+ * @version 1.2.0
  * @summary Control de Pago: lista solo las solicitudes de pago (ClaimPayment) pendientes de aprobacion
  *          (proceso abierto enlazado por processId en un paso de firma o de modificacion de la solicitud, y
  *          solicitud no MERGED, CANCELLED, REVERTED ni EXECUTED), con la lista leida solo con su proceso.
  *          Copia de la vista 82 CLPagos (MSN-000298 / AXX-13134, globaluat).
  *          1.1.0 (MSN-000335 / AXX-14072): al ejecutar un cheque (CH) registra en la solicitud el PDF del cheque
  *          (RepoPaymentDocument 'Cheque'), con el formato de la fiel copia de la vista 75 sin la marca FIEL COPIA.
+ *          1.2.0 (MSN-000051): el cheque se imprime sobre la hoja pre-impresa: cada dato en su casilla o linea (fecha por
+ *          casillas, beneficiario, monto en letras y en cifras; talon por columnas CUENTA No. / CONCEPTO DE PAGO / IMPORTE), sin
+ *          lo que la hoja ya trae (cuenta, numero, rotulos, banda magnetica). Mismas posiciones que la fiel copia de la vista 75.
  * @issue   MSN-000096 / AXX-6720 (global1)
  *
  * Alcance pedido: solo esta vista. No crea comandos, cadenas, triggers, campos ni menus, y no modifica
@@ -3842,8 +3845,8 @@
     /* ---------- MSN-000335: documento del cheque al ejecutar el pago ---------- */
     // Cuando ExeClaimPayment responde ok (boton Execute de la lista), y solo si la solicitud releida es un cheque (paymentMethodCode
     // 'CH') ejecutado, la vista arma el PDF del cheque con el formato de la fiel copia de la vista 75 ConsultaChequesTransferencias
-    // (funciones copiadas de alli sin cambios: cabecera, numero de cheque, beneficiario, monto en cifras y letras, banda magnetica,
-    // talon, concepto, bloques contables, datos de la solicitud y del comprobante), sin la marca de agua ni la leyenda FIEL COPIA,
+    // (mismas funciones: impreso sobre la hoja pre-impresa del cheque, fecha por casillas, beneficiario, monto en cifras y letras,
+    // talon por columnas con concepto, bloques contables, datos de la solicitud y del comprobante), sin la marca de agua ni la leyenda FIEL COPIA,
     // lo sube con UploadBytes y lo registra en la solicitud con RepoPaymentDocument ADD (name 'Cheque'). Transferencias, ACH y
     // otros metodos: nada. Si la solicitud ya tiene un documento 'Cheque', no genera otro. Un error aqui no repite ni revierte el
     // pago: avisa que el pago quedo ejecutado sin documento y deja el detalle tecnico en la consola.
@@ -3913,118 +3916,145 @@
         }
         return out + ')';
       };
-      // GLOB-1365 (punto 4): la fiel copia replica el formato de referencia ChequeFielCopia.docx (cheque arriba, banda magnetica,
-      // talon con concepto y bloques contables, pie con transaccion, solicitud y comprobante). Fuentes base Times y Courier.
-      // Ruta y transito de la banda magnetica (parte central, entre el numero de cheque y la cuenta). No esta en los datos de la
-      // cuenta: se toma del formato de referencia. Si el banco cambia, se ajusta aqui.
-      var MICR_TRANSIT = 'A0001-1508';
+      // GLOB-1365 (punto 4) / MSN-000051: el cheque se imprime sobre la hoja pre-impresa del banco. La hoja ya trae, en el cheque,
+      // logo, cuenta, numero de cheque, casillas FECHA (D D M M A A A A), recuadro del monto (B/. $), lineas del beneficiario y de
+      // la suma y banda magnetica; en el talon, las columnas CUENTA No. / CONCEPTO DE PAGO / IMPORTE y los recuadros PREPARADO /
+      // AUTORIZADO / RECIBIDO POR. El PDF imprime solo los datos, cada uno en su lugar: fecha por casillas, beneficiario, monto en
+      // letras y en cifras; en el talon, empresa, numero de cheque, concepto, bloques contables y pie con transaccion, solicitud y
+      // comprobante. Fuentes base Times y Helvetica.
       var COMPANY_NAME = 'Aseguradora Global S.A';
-      var MONTHS_ES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
-      var longDate = function (d) {
-        if (!d) return '';
-        var m = moment.utc(d).local();
-        return m.format('DD') + ' de ' + MONTHS_ES[m.month()] + ' de ' + m.year();
+      // Posiciones de la hoja en puntos PDF (origen abajo a la izquierda), medidas sobre la hoja impresa y escaneada (MSN-000051):
+      // impresa desde el visor PDF del navegador con su escala por defecto, que ajusta la pagina al area imprimible (~96 %). Si otra
+      // impresora o escala corre todo el texto, se corrige aqui: OFFSET_X positivo mueve a la derecha, OFFSET_Y positivo hacia arriba.
+      var FORM = {
+        OFFSET_X: 0, OFFSET_Y: 0,
+        fechaX: [470.1, 487.7, 505.5, 523.1, 540.7, 558.5, 576.3, 594], fechaY: 733.1, // centro de cada casilla D D M M A A A A
+        beneficiario: { x: 129, y: 689, w: 330 },  // sobre la linea \u00abPaguese a la orden de\u00bb
+        letras: { x: 129, y: 662, w: 424 },        // sobre la linea \u00abLa suma de\u00bb
+        monto: { x0: 484.5, x1: 602.8, y: 686.7 }, // recuadro B/. $
+        col: [2.5, 169.3, 465.4, 598.9],           // talon: bordes de CUENTA No. | CONCEPTO DE PAGO | IMPORTE
+        cuerpo: { top: 485.8, bottom: 100.4 }      // talon: bajo los titulos de columna / sobre PREPARADO POR
       };
       var pdfNum = function (v) { return String(Math.round(v * 1000) / 1000); };
-      // Ancho en Times de cifras (digitos 500, punto, coma y espacio 250) y de las mayusculas de los titulos DEBE / HABER
-      // (Times-Bold): alinea a la derecha importes y titulos de columna.
-      var BOLD_CAPS = { A: 722, B: 667, D: 722, E: 667, H: 778, R: 722 };
-      var numWidth = function (s, size) {
-        var w = 0;
-        String(s).split('').forEach(function (ch) { w += BOLD_CAPS[ch] || (ch === '.' || ch === ',' || ch === ' ' ? 250 : 500); });
+      // Anchos AFM (milesimas de em) de ASCII 32..126: F1 Times-Roman, F2 Times-Bold, F4 Times-Italic, F5 Helvetica.
+      var AFM = {
+        F1: [250, 333, 408, 500, 500, 833, 778, 180, 333, 333, 500, 564, 250, 333, 250, 278, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 278, 278, 564, 564, 564, 444,
+          921, 722, 667, 667, 722, 611, 556, 722, 722, 333, 389, 722, 611, 889, 722, 722, 556, 722, 667, 556, 611, 722, 722, 944, 722, 722, 611, 333, 278, 333, 469, 500,
+          333, 444, 500, 444, 500, 444, 333, 500, 500, 278, 278, 500, 278, 778, 500, 500, 500, 500, 333, 389, 278, 500, 500, 722, 500, 500, 444, 480, 200, 480, 541],
+        F2: [250, 333, 555, 500, 500, 1000, 833, 278, 333, 333, 500, 570, 250, 333, 250, 278, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 333, 333, 570, 570, 570, 500,
+          930, 722, 667, 722, 722, 667, 611, 778, 778, 389, 500, 778, 667, 944, 722, 778, 611, 778, 722, 556, 667, 722, 722, 1000, 722, 722, 667, 333, 278, 333, 581, 500,
+          333, 500, 556, 444, 556, 444, 333, 500, 556, 278, 333, 556, 278, 833, 556, 500, 556, 556, 444, 389, 333, 556, 500, 722, 500, 500, 444, 394, 220, 394, 520],
+        F4: [250, 333, 420, 500, 500, 833, 778, 214, 333, 333, 500, 675, 250, 333, 250, 278, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 333, 333, 675, 675, 675, 500,
+          920, 611, 611, 667, 722, 611, 611, 722, 722, 333, 444, 667, 556, 833, 667, 722, 611, 722, 611, 500, 556, 722, 611, 833, 611, 556, 556, 389, 278, 389, 422, 500,
+          333, 500, 500, 444, 500, 444, 278, 500, 500, 278, 278, 444, 278, 722, 500, 500, 500, 500, 389, 389, 278, 500, 444, 667, 444, 444, 389, 400, 275, 400, 541],
+        F5: [278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556,
+          1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556,
+          333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584]
+      };
+      // Ancho del texto en puntos; una letra acentuada mide como su letra base.
+      var textWidth = function (font, size, s) {
+        var str = String(s === null || s === undefined ? '' : s).normalize('NFD').replace(/[\u0300-\u036f]/g, ''), w = 0;
+        for (var i = 0; i < str.length; i++) { var c = str.charCodeAt(i); w += c >= 32 && c <= 126 ? AFM[font][c - 32] : 500; }
         return w * size / 1000;
       };
-      var wrapText = function (s, max, maxLines) {
+      // Recorta al ancho, terminando en '...'.
+      var clip = function (font, size, s, max) {
+        var str = String(s === null || s === undefined ? '' : s);
+        if (textWidth(font, size, str) <= max) return str;
+        while (str.length && textWidth(font, size, str + '...') > max) str = str.slice(0, -1);
+        return str.replace(/\s+$/, '') + '...';
+      };
+      // Parte en lineas que entran en el ancho; con maxLines, la ultima lleva el resto recortado.
+      var wrapWidth = function (font, size, s, max, maxLines) {
         var words = String(s || '').replace(/\s+/g, ' ').trim().split(' '), lines = [], cur = '';
         words.forEach(function (w) {
-          while (w.length > max) { if (cur) { lines.push(cur); cur = ''; } lines.push(w.slice(0, max)); w = w.slice(max); }
-          if (!cur) cur = w;
-          else if ((cur + ' ' + w).length <= max) cur += ' ' + w;
+          var next = cur ? cur + ' ' + w : w;
+          if (!cur || textWidth(font, size, next) <= max) cur = next;
           else { lines.push(cur); cur = w; }
         });
         if (cur) lines.push(cur);
         if (!lines.length) lines.push('');
-        if (maxLines && lines.length > maxLines) { lines = lines.slice(0, maxLines); lines[maxLines - 1] = lines[maxLines - 1].slice(0, max - 3) + '...'; }
-        return lines;
+        if (maxLines && lines.length > maxLines) lines = lines.slice(0, maxLines - 1).concat([lines.slice(maxLines - 1).join(' ')]);
+        return lines.map(function (l) { return clip(font, size, l, max); });
       };
-      var digitsOnly = function (s) { return String(s || '').replace(/[^0-9]/g, ''); };
-      // Banda magnetica: C + numero de cheque en 8 digitos + C, ruta/transito, cuenta bancaria sin guiones + C.
-      var micrLine = function (numero, cuentaBanco) {
-        var chk = numero === null || numero === undefined ? '' : ('00000000' + digitsOnly(numero)).slice(-8);
-        var acc = digitsOnly(cuentaBanco);
-        return ['C' + chk + 'C', MICR_TRANSIT, acc ? acc + 'C' : ''];
-      };
-      // d: {id, numero, fechaLarga, beneficiario, monto, cuentaBanco, concepto, bloques: [{lineas: [{cuenta, descripcion, debe,
-      //     haber}], totalDebe, totalHaber}], transaccion, fechaPago, horaPago, solicitudPeriodo, comprobantePeriodo,
-      //     comprobanteNumero, usuario}. Devuelve el PDF como cadena binaria (un caracter = un byte).
-      // MSN-000335: el mismo formato que la fiel copia de la vista 75, sin la marca de agua ni la leyenda FIEL COPIA.
+      // d: {id, numero, fecha, beneficiario, monto, concepto, bloques: [{lineas: [{cuenta, descripcion, debe, haber}], totalDebe,
+      //     totalHaber}], transaccion, fechaPago, horaPago, solicitudPeriodo, comprobantePeriodo, comprobanteNumero, usuario}. Devuelve el PDF como cadena binaria (un caracter = un byte).
+      // MSN-000335 / MSN-000051: la misma hoja y posiciones que la fiel copia de la vista 75, sin la marca de agua ni la leyenda FIEL COPIA.
       var buildChequePdf = function (d) {
         var ops = [];
-        var text = function (font, size, x, y, s) { ops.push('BT /' + font + ' ' + size + ' Tf 1 0 0 1 ' + pdfNum(x) + ' ' + pdfNum(y) + ' Tm ' + pdfText(s) + ' Tj ET'); };
-        var right = function (font, size, xRight, y, s) { text(font, size, xRight - numWidth(s, size), y, s); };
-        var spaced = function (size, x, y, s, spacing) { ops.push('BT /F3 ' + size + ' Tf ' + spacing + ' Tc 1 0 0 1 ' + pdfNum(x) + ' ' + pdfNum(y) + ' Tm ' + pdfText(s) + ' Tj 0 Tc ET'); };
-        var hline = function (x1, x2, y) { ops.push('0.75 G 0.5 w ' + pdfNum(x1) + ' ' + pdfNum(y) + ' m ' + pdfNum(x2) + ' ' + pdfNum(y) + ' l S 0 G'); };
+        var text = function (font, size, x, y, s) { ops.push('BT /' + font + ' ' + size + ' Tf 1 0 0 1 ' + pdfNum(x + FORM.OFFSET_X) + ' ' + pdfNum(y + FORM.OFFSET_Y) + ' Tm ' + pdfText(s) + ' Tj ET'); };
+        var right = function (font, size, xRight, y, s) { text(font, size, xRight - textWidth(font, size, s), y, s); };
+        var center = function (font, size, xCenter, y, s) { text(font, size, xCenter - textWidth(font, size, s) / 2, y, s); };
+        // tamano que entra en el ancho: de size hacia abajo en medios puntos, hasta min
+        var fit = function (font, size, min, s, max) { while (size > min && textWidth(font, size, s) > max) size -= 0.5; return size; };
         var numero = d.numero === null || d.numero === undefined ? 'S/N' : String(d.numero);
         var monto = fmtMoney(Math.abs(Number(d.monto) || 0));
-        // cheque
-        text('F2', 12, 112, 750, 'Cuenta No.  ' + (d.cuentaBanco || ''));
-        text('F2', 12, 435, 750, 'Cheque: N\u00famero:  ' + numero);
-        text('F2', 12, 400, 734, d.fechaLarga);
-        text('F2', 7, 80, 696, 'Paguese a la');
-        text('F2', 7, 88, 688, 'orden de:');
-        text('F2', 12, 126, 689, '*' + wrapText(d.beneficiario, 48, 1)[0] + '*');
-        text('F2', 12, 126, 675, '***' + amountWords(d.monto, 'B/') + '***');
-        text('F2', 7, 421, 697, 'B/');
-        text('F2', 7, 421, 689, 'US$');
-        text('F2', 12, 476, 690, '***' + monto + '***');
-        text('F1', 10, 421, 675, 'D\u00f3lares o');
-        text('F1', 10, 421, 663, 'Balboas');
-        var micr = micrLine(d.numero, d.cuentaBanco);
-        spaced(11, 119, 497, micr[0], 2.4);
-        spaced(11, 260, 497, micr[1], 2.4);
-        spaced(11, 384, 497, micr[2], 2.4);
-        // talon
-        text('F2', 12, 40, 390, COMPANY_NAME);
-        text('F2', 12, 397, 390, 'Cheque: N\u00famero:  ' + numero);
-        text('F2', 12, 40, 353, 'Concepto:');
-        var y = 353;
-        wrapText(d.concepto || '-', 62, 4).forEach(function (l) { text('F5', 11, 125, y, l); y -= 13; });
-        y = Math.min(y - 10, 292);
-        // bloques contables (uno por asiento del pago)
+        // cheque: fecha, un digito por casilla D D M M A A A A
+        var fecha = d.fecha ? moment.utc(d.fecha).local().format('DDMMYYYY') : '';
+        fecha.split('').forEach(function (ch, i) { center('F2', 12, FORM.fechaX[i], FORM.fechaY, ch); });
+        // beneficiario
+        var fb = FORM.beneficiario, nombre = String(d.beneficiario || '').replace(/\s+/g, ' ').trim();
+        var sb = fit('F2', 12, 8, '*' + nombre + '*', fb.w);
+        text('F2', sb, fb.x, fb.y, '*' + clip('F2', sb, nombre, fb.w - textWidth('F2', sb, '**')) + '*');
+        // monto en letras; si a 8 puntos no entra en la linea, en dos lineas
+        var fl = FORM.letras, letras = '***' + amountWords(d.monto, 'B/') + '***';
+        var sl = fit('F2', 12, 8, letras, fl.w);
+        if (textWidth('F2', sl, letras) <= fl.w) text('F2', sl, fl.x, fl.y, letras);
+        else wrapWidth('F2', 8, letras, fl.w, 2).forEach(function (l, i, all) { text('F2', 8, fl.x, fl.y + (all.length - 1 - i) * 9, l); });
+        // monto en cifras, centrado en el recuadro
+        var fm = FORM.monto, cifras = '***' + monto + '***';
+        center('F2', fit('F2', 12, 8, cifras, fm.x1 - fm.x0 - 6), (fm.x0 + fm.x1) / 2, fm.y, cifras);
+        // talon: CUENTA No. (cuentas) | CONCEPTO DE PAGO (empresa, concepto, descripciones, pie) | IMPORTE (debe y haber)
+        var col = FORM.col, xCta = col[0] + 6, xCon = col[1] + 6, wCta = col[1] - col[0] - 12, wCon = col[2] - col[1] - 12;
+        var xDebe = col[2] + 64, xHaber = col[3] - 5;
+        var y = FORM.cuerpo.top - 15;
+        text('F2', 10, xCon, y, COMPANY_NAME);
+        right('F2', 10, col[2] - 6, y, 'Cheque: N\u00famero:  ' + numero);
+        y -= 15;
+        text('F2', 10, xCon, y, 'Concepto:');
+        var xTexto = xCon + textWidth('F2', 10, 'Concepto:') + 6;
+        wrapWidth('F5', 9, d.concepto || '-', col[2] - 6 - xTexto, 4).forEach(function (l) { text('F5', 9, xTexto, y, l); y -= 11; });
+        y -= 7;
+        // bloques contables (uno por asiento del pago), sobre el pie del talon
+        var FOOT = FORM.cuerpo.bottom + 32, BOTTOM = FOOT + 12;
         var bloques = d.bloques && d.bloques.length ? d.bloques : [{ lineas: [], totalDebe: 0, totalHaber: 0 }];
-        var BOTTOM = 175;
         bloques.forEach(function (b) {
-          if (y < BOTTOM + 40) return;
-          hline(40, 574, y);
-          text('F2', 9, 437, y - 9, 'MONEDA NACIONAL');
-          text('F2', 9, 40, y - 24, 'CUENTA');
-          text('F2', 9, 165, y - 24, 'DESCRIPCION');
-          right('F2', 9, 482, y - 24, 'DEBE');
-          right('F2', 9, 574, y - 24, 'HABER');
-          y -= 34;
+          if (y < BOTTOM + 32) return;
+          center('F2', 8, (col[2] + col[3]) / 2, y, 'MONEDA NACIONAL');
+          y -= 10;
+          text('F2', 8, xCta, y, 'CUENTA');
+          text('F2', 8, xCon, y, 'DESCRIPCION');
+          right('F2', 8, xDebe, y, 'DEBE');
+          right('F2', 8, xHaber, y, 'HABER');
+          y -= 11;
           var shown = 0;
           b.lineas.forEach(function (l) {
             if (y < BOTTOM + 12) return;
-            text('F1', 8, 40, y, wrapText(l.cuenta, 30, 1)[0]);
-            text('F1', 8, 165, y, wrapText(l.descripcion, 55, 1)[0]);
-            right('F1', 8, 482, y, fmtMoney(l.debe));
-            right('F1', 8, 574, y, fmtMoney(l.haber));
+            text('F1', 8, xCta, y, clip('F1', 8, l.cuenta, wCta));
+            text('F1', 8, xCon, y, clip('F1', 8, l.descripcion, wCon));
+            right('F1', 8, xDebe, y, fmtMoney(l.debe));
+            right('F1', 8, xHaber, y, fmtMoney(l.haber));
             y -= 10;
             shown++;
           });
-          if (shown < b.lineas.length) { text('F4', 8, 165, y, '(' + (b.lineas.length - shown) + ' l\u00edneas m\u00e1s en el asiento)'); y -= 10; }
-          text('F2', 9, 40, y - 1, 'TOTAL');
-          right('F2', 9, 482, y - 1, fmtMoney(b.totalDebe));
-          right('F2', 9, 574, y - 1, fmtMoney(b.totalHaber));
-          y -= 12;
+          if (shown < b.lineas.length) { text('F4', 8, xCon, y, '(' + (b.lineas.length - shown) + ' l\u00edneas m\u00e1s en el asiento)'); y -= 10; }
+          text('F2', 9, xCta, y - 1, 'TOTAL');
+          right('F2', 9, xDebe, y - 1, fmtMoney(b.totalDebe));
+          right('F2', 9, xHaber, y - 1, fmtMoney(b.totalHaber));
+          y -= 16;
         });
-        // pie: transaccion, solicitud y comprobante
-        var fy = Math.min(146, y - 30);
-        var tx = String(d.transaccion || '');
-        var foot = [[40, 'Transacci\u00f3n :'], [133 - numWidth(tx, 8.5), tx], [142, d.fechaPago || ''], [196, d.horaPago || ''],
-          [246, 'Solicitud  :'], [311, d.solicitudPeriodo || ''], [362, String(d.id)], [400, 'Comprobante :'],
-          [471, d.comprobantePeriodo || ''], [574 - numWidth(String(d.comprobanteNumero || ''), 8.5), String(d.comprobanteNumero || '')]];
-        foot.forEach(function (f) { text('F1', 8.5, f[0], fy, f[1]); });
+        // pie del talon: transaccion; solicitud y comprobante
+        var tx = String(d.transaccion || ''), comp = String(d.comprobanteNumero || '');
+        text('F1', 8.5, xCon, FOOT, 'Transacci\u00f3n :');
+        right('F1', 8.5, xCon + 90, FOOT, tx);
+        text('F1', 8.5, xCon + 97, FOOT, d.fechaPago || '');
+        text('F1', 8.5, xCon + 148, FOOT, d.horaPago || '');
+        text('F1', 8.5, xCon, FOOT - 10, 'Solicitud  :');
+        text('F1', 8.5, xCon + 48, FOOT - 10, d.solicitudPeriodo || '');
+        text('F1', 8.5, xCon + 80, FOOT - 10, String(d.id));
+        text('F1', 8.5, xCon + 130, FOOT - 10, 'Comprobante :');
+        text('F1', 8.5, xCon + 188, FOOT - 10, d.comprobantePeriodo || '');
+        right('F1', 8.5, col[2] - 6, FOOT - 10, comp);
         var content = ops.join('\n');
         var objs = [
           '<< /Type /Catalog /Pages 2 0 R >>',
@@ -4062,23 +4092,18 @@
             if ((docs.outData || []).length) return { skipped: 'exists', doc: docs.outData[0] };
             return Promise.all([
               exe('RepoTransfer', { operation: 'GET', filter: 'claimPaymentId IN (' + id + ')', size: 0 }),
-              p.sourceAccountId ? exe('RepoAccount', { operation: 'GET', filter: 'id IN (' + p.sourceAccountId + ')', size: 0 }) : Promise.resolve({ ok: true, outData: [] }),
               exe('GetCurrentUser', {}),
               exe('RepoTransaction', { operation: 'GET', filter: "entity = 'ClaimPayment' AND entityId = " + id, include: ['Lines', 'Lines.Account'], size: 0 })
             ]).then(function (res) {
               okOrThrow(res[0], 'no se pudo leer la transferencia del pago');
-              okOrThrow(res[1], 'no se pudo leer la cuenta bancaria');
-              okOrThrow(res[3], 'no se pudieron leer los asientos del pago');
+              okOrThrow(res[2], 'no se pudieron leer los asientos del pago');
               var t = null;
               (res[0].outData || []).forEach(function (x) { if (!t || moment.utc(x.date).isBefore(moment.utc(t.date))) t = x; });
-              var acc = (res[1].outData || []).filter(function (a) { return a.id === p.sourceAccountId; })[0] || null;
               var numero = p.checkNum === null || p.checkNum === undefined ? null : p.checkNum;
               var fecha = t ? t.date : p.date;
-              var cuenta = acc ? (acc.accNo || acc.name || String(acc.id)) : (p.sourceAccountId ? String(p.sourceAccountId) : '');
-              var cuentaNo = acc ? acc.accNo || '' : '';
-              var user = res[2] && res[2].ok && res[2].outData ? res[2].outData : {};
+              var user = res[1] && res[1].ok && res[1].outData ? res[1].outData : {};
               // Asientos del pago (sin sus reversas): un bloque contable por asiento, como en el cheque de referencia.
-              var entries = (res[3].outData || []).filter(function (e) { return !e.reversalOfId; }).sort(function (a, b) { return a.id - b.id; });
+              var entries = (res[2].outData || []).filter(function (e) { return !e.reversalOfId; }).sort(function (a, b) { return a.id - b.id; });
               var bloques = entries.map(function (e) {
                 var lineas = (e.Lines || []).slice().sort(function (a, b) { return (a.order || 0) - (b.order || 0); }).map(function (l) {
                   return { cuenta: l.account || '', descripcion: l.Account ? l.Account.name : (l.comments || ''), debe: Number(l.debit) || 0, haber: Number(l.credit) || 0 };
@@ -4091,8 +4116,8 @@
               var now = moment();
               var fileName = 'Cheque' + (numero === null ? 'SN' : numero) + '_Solicitud' + id + '_' + now.format('YYYYMMDD-HHmmss') + '.pdf';
               var bin = buildChequePdf({
-                id: id, numero: numero, fechaLarga: longDate(fecha), beneficiario: (p.beneficiaryName || '').trim(), monto: p.total,
-                cuentaBanco: cuentaNo || cuenta, concepto: p.concept || '', bloques: bloques,
+                id: id, numero: numero, fecha: fecha, beneficiario: (p.beneficiaryName || '').trim(), monto: p.total,
+                concepto: p.concept || '', bloques: bloques,
                 transaccion: t ? t.id : '',
                 fechaPago: paid ? paid.format('D/MM/YYYY') : '', horaPago: paid ? paid.format('HH:mm:ss') : '',
                 solicitudPeriodo: p.date ? moment.utc(p.date).local().format('YYYYMM') : '',

@@ -17,6 +17,7 @@
  * @changes MSN-000338 - ramo 96, producto CAR: el recuadro «Proyecto» de la extensión de vigencia (EndosoExtensionVigenciaCAR) muestra sólo el proyecto: sin los tramos UBICACIÓN, LOCALIZACIÓN, PROPIETARIO, DUEÑO ni PERÍODO DE EJECUCIÓN/MANTENIMIENTO de la descripción del riesgo, en su propia línea o seguidos en la misma. Los demás endosos, productos y ramos no cambian.
  * @changes MSN-000002 - ramo 96, producto CAR: los documentos de endoso (extensión y reducción de vigencia, aumento y disminución de suma asegurada y los demás) muestran sólo las coberturas principales A–G, en el orden de Coverages[].number del producto; una inclusión o exclusión muestra además la cobertura que incluye o excluye. El endoso sigue aplicándose a todas las coberturas. Los demás productos y ramos no cambian.
  * @changes MSN-000006 - ramo 96, producto CAR: el aumento de suma asegurada (CHANGE_INSURED_SUM_SURETY que sube la cobertura A) usa la plantilla EndosoAumentoSumaCAR del modelo del cliente: «A PARTIR DEL … SE AUMENTA LA SUMA ASEGURADA EN …» y «NUEVA SUMA ASEGURADA: …». La disminución y los cambios que no suben A siguen con FormatoEndososRT. Montos en letras: 600-999 decían la centena siguiente (faltaba SEISCIENTOS) y las centenas cerradas dejaban un espacio doble («NOVECIENTOS  MIL»), en todos los documentos de esta cadena.
+ * @changes MSN-000047 - ramo 96, producto CAR: la orden de proceder (PROCEEDORDER) con la vigencia nueva conocida usa la plantilla EndosoOrdenProcederCAR del modelo del cliente: «SE ESTABLECE LA VIGENCIA DE LA POLIZA DE ACUERDO A LA ORDEN DE PROCEDER», NUEVA VIGENCIA DESDE/HASTA, recuadro Vigencia con la vigencia nueva, proyecto, prima adicional, impuesto y total. Sin la vigencia nueva sigue con FormatoEndososRT / FormatoEndososSinCoberturaRT (MSN-000334). Los demás productos, ramos y tipos de endoso no cambian.
 */
 
 const changeId = context.changeId;
@@ -66,7 +67,8 @@ const reportesEndoso = {
     conPrima: 'FormatoEndososRT.docx',
     sinPrima: 'FormatoEndososSinCoberturaRT.docx',
     extensionVigenciaCAR: 'EndosoExtensionVigenciaCAR.docx',
-    aumentoSumaCAR: 'EndosoAumentoSumaCAR.docx'
+    aumentoSumaCAR: 'EndosoAumentoSumaCAR.docx',
+    ordenProcederCAR: 'EndosoOrdenProcederCAR.docx'
   },
   ramoDiverso: {
     conPrima: 'FormatoEndososRD.docx',
@@ -722,6 +724,8 @@ function seleccionarReporteEndoso(policy, change, billDiff, reportes) {
     if (extensionVigenciaCAR(policy, change)) return reportes.ramoTecnico.extensionVigenciaCAR;
     // MSN-000006: el aumento de suma asegurada del CAR tiene su propio formato.
     if (aumentoSumaCAR(policy, change)) return reportes.ramoTecnico.aumentoSumaCAR;
+    // MSN-000047: la orden de proceder del CAR con la vigencia nueva conocida tiene su propio formato.
+    if (ordenProcederCARConVigencia(vigenciaOrdenProcederCAR(policy, change))) return reportes.ramoTecnico.ordenProcederCAR;
     return esCambioCoberturaActual || hasEndorsementPremium(billDiff, change)
       ? reportes.ramoTecnico.conPrima
       : reportes.ramoTecnico.sinPrima;
@@ -1992,6 +1996,8 @@ function buildCustomForTemplate({ policy, row, change, coverages, primas, billDi
   // MSN-000334: orden de proceder del CAR.
   const ordenProcederCAR = vigenciaOrdenProcederCAR(policy, change);
   if (ordenProcederCAR) aplicarOrdenProcederCAR(custom, ordenProcederCAR, insuredData, change);
+  // MSN-000047: datos de EndosoOrdenProcederCAR (modelo del cliente).
+  if (ordenProcederCARConVigencia(ordenProcederCAR)) aplicarOrdenProcederModeloCAR(custom, ordenProcederCAR, insuredData, billDiff, policy, insuredContact);
 
   return custom;
 }
@@ -2187,6 +2193,41 @@ function vigenciaOrdenProcederCAR(policy, change) {
     if (!posteriores.length) nueva = extremos(Array.isArray(policy.Coverages) ? policy.Coverages : []);
   }
   return { oldStart: anterior.start, oldEnd: anterior.end, newStart: nueva.start, newEnd: nueva.end };
+}
+
+// MSN-000047: la orden de proceder del CAR usa EndosoOrdenProcederCAR sólo cuando se conocen las fechas nuevas
+// (desde y hasta); sin ellas sigue con FormatoEndososRT / FormatoEndososSinCoberturaRT.
+function ordenProcederCARConVigencia(vigencia) {
+  return !!(vigencia && vigencia.newStart && vigencia.newEnd);
+}
+
+// MSN-000047: datos de la plantilla EndosoOrdenProcederCAR (modelo del cliente «ENDOSO ORDEN DE PROCEDER»). El
+// recuadro Vigencia y «NUEVA VIGENCIA: DESDE … HASTA …» muestran la vigencia que fija la orden de proceder; el
+// proyecto sin la línea «PERIODO DE EJECUCION», que la orden cambia; «IMPUESTO n%» con la tasa del endoso o, si no
+// genera prima, la de la póliza; la fecha de firma, la de impresión; la identificación del asegurado rotulada
+// «R.U.C.» si es una empresa y «cédula:» si es una persona.
+function aplicarOrdenProcederModeloCAR(custom, vigencia, insuredData, billDiff, policy, insuredContact) {
+  const meses = ['ENERO', 'FEBRERO', 'MARZO', 'ABRIL', 'MAYO', 'JUNIO', 'JULIO', 'AGOSTO', 'SEPTIEMBRE', 'OCTUBRE', 'NOVIEMBRE', 'DICIEMBRE'];
+  const corta = dia => `${dia.slice(8, 10)}/${dia.slice(5, 7)}/${dia.slice(0, 4)}`;
+  const larga = dia => `${dia.slice(8, 10)} DE ${meses[Number(dia.slice(5, 7)) - 1]} DE ${dia.slice(0, 4)}`;
+  const datos = insuredData || {};
+  const diferencia = billDiff || {};
+  custom.FechaInicioVigencia = corta(vigencia.newStart);
+  custom.FechaFinVigencia = corta(vigencia.newEnd);
+  custom.OrdenProcederDesde = larga(vigencia.newStart);
+  custom.OrdenProcederHasta = larga(vigencia.newEnd);
+  const proyecto = lineasTexto(soloProyectoCAR(datos.txtDescripcion || datos.txtProyecto))
+    .filter(linea => !/^\s*PER[IÍ]ODO\s+DE\s+EJECUCI[OÓ]N\b/i.test(linea));
+  custom.ProyectoLineas = proyecto.map((Linea, indice) => ({ Linea, Salto: indice < proyecto.length - 1 }));
+  const tasaDe = (impuesto, prima) => (prima ? Math.round(impuesto / prima * 1000) / 10 : 0);
+  const tasa = tasaDe(numericValue(diferencia.tax), numericValue(diferencia.annualPremium))
+    || tasaDe(numericValue(policy && policy.tax), numericValue(policy && policy.anualPremium));
+  custom.EtiquetaImpuestoOrdenProceder = tasa > 0 ? `IMPUESTO ${tasa}%` : 'IMPUESTO';
+  const firma = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(String(custom.FechaImpresion || ''));
+  custom.FechaFirmaTexto = firma ? `${firma[1]} de ${meses[Number(firma[2]) - 1].toLowerCase()} de ${firma[3]}` : '';
+  const persona = !!insuredContact && (insuredContact.isPerson === true || Number(insuredContact.isPerson) === 1
+    || String(insuredContact.isPerson).toLowerCase() === 'true');
+  custom.EtiquetaIdentificacionAsegurado = insuredContact && !persona ? 'R.U.C.' : 'cédula:';
 }
 
 // MSN-000334: datos de la orden de proceder del CAR para FormatoEndososSinCoberturaRT y FormatoEndososRT: la

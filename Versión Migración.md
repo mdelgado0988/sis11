@@ -141,3 +141,14 @@ Ambas vistas coincidieron con los archivos locales mediante longitud y hash SHA-
 - La vista incorpora la apertura del reporte nativo `EstadoCuentaCliente` y reintentos para guardar archivos Excel en el repositorio.
 - No se detectaron comandos ni formularios modificados en esta tanda.
 - Verificación: longitud `80,345` caracteres y hash SHA-256 coincidente entre DEV y el archivo local (`C5247B5692E941E0F3980AA423933E85078FA04FB7074A00F8714D44AAC5673E`).
+
+## Nueva sincronización de comandos y vistas — 18 de diciembre de 2026
+
+- Comando: `cmdGenertFormatoEmdoso` → UAT ID `722`, DEV ID `740`.
+- Vistas: `ConsultaChequesTransferencias` → UAT/DEV ID `75` y `ControlDePago` → UAT/DEV ID `93`.
+- Se reemplazó el código en DEV con el contenido de los archivos locales, conservando los IDs y la metadata propios de DEV.
+- `cmdGenertFormatoEmdoso` incorpora la plantilla `EndosoOrdenProcederCAR` para órdenes de proceder CAR con vigencia nueva.
+- `ConsultaChequesTransferencias` incorpora efectivo, estado Impresa y la impresión de fiel copia sobre hoja preimpresa.
+- `ControlDePago` se sincronizó con sus cambios locales.
+- No se detectaron formularios modificados en esta tanda.
+- Verificación: los tres elementos coincidieron con los archivos locales mediante longitud y hash SHA-256.
