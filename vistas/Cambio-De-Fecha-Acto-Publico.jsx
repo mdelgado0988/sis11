@@ -3,11 +3,15 @@
  * @email michael.delgado@axxis-systems.com
  * @created 2026/09/07
  * @name Cambio-De-Fecha-Acto-Publico
- * @version 1.1
+ * @version 1.3
  * @purpose: Manage proceed-order endorsements by calculating coverage validity changes,
  * executing the ChangeCoverage endorsement, and synchronizing insured-object data.
  * AXX-1978 / GLOBUAT-261: coverage durations come from the insured-object tariff grid
  * (hiddenCobtar "Duración Días"); the endorsement shows no premium information.
+ * MSN-000184: pending installments are dated by the command cmdEndorsementPayPlanByPolicy,
+ * one period of the policy's periodicity apart.
+ * MSN-000054: the reinsurance percentages are shown as placed (10 / 90), without the noise of recalculating
+ * them from amounts already rounded to cents per coverage (same rule as ProceedOrderEndorsement 1.5).
  */
 () => {
   const { Card, Row, Col, Form, DatePicker, Input, InputNumber, Button, Table, Descriptions, Alert, Tag, Skeleton, Space, Divider, Popconfirm, Spin, Tabs, Empty, Select, message } = A;
@@ -125,14 +129,6 @@
     if (originalMonth === 1 && originalDay === 29 && result.getMonth() !== 1) {
       result.setMonth(1, 28);
     }
-    return result;
-  };
-  const addMonths = (date, months) => {
-    if (!date || !Number.isFinite(months)) return null;
-    const result = new Date(date.getFullYear(), date.getMonth(), 1);
-    result.setMonth(result.getMonth() + months);
-    const lastDay = new Date(result.getFullYear(), result.getMonth() + 1, 0).getDate();
-    result.setDate(Math.min(date.getDate(), lastDay));
     return result;
   };
   const txt = (v) => String(v == null ? '' : v).trim();
@@ -888,51 +884,24 @@
     return Array.isArray(response.outData) ? response.outData : [];
   };
 
-  const getPayPlanFrequencyMonths = function () {
-    const value = txt(
-      policy && (policy.periodicity || policy.frequency || policy.paymentFrequency || policy.frecuencia)
-    ).toLowerCase();
-    if (['y', 'year', 'yearly', 'annual', 'anual', '12'].includes(value)) return 12;
-    if (['s', 'semiannual', 'semi-annual', 'semestral', 'semestrally', '6'].includes(value)) return 6;
-    if (['t', 'quarter', 'quarterly', 'trimestral', 'trimestralmente', '3'].includes(value)) return 3;
-    if (['b', 'bimonthly', 'bi-monthly', 'bimensual', 'bimestral', '2'].includes(value)) return 2;
-    return 1;
-  };
-
-  const recalculateAdjustablePayPlanDates = function (payPlan, firstDueDate, frequencyMonths) {
-    const rows = Array.isArray(payPlan) ? payPlan : [];
-    let pendingIndex = 0;
-    return rows.map((installment) => {
-      const row = { ...installment };
-      const concept = txt(row.concept || row.Concept).toUpperCase();
-      const dueDateKey = row.dueDate !== undefined ? 'dueDate' : (row.DueDate !== undefined ? 'DueDate' : null);
-      const normalDueDateKey = row.normalDueDate !== undefined ? 'normalDueDate' : (row.NormalDueDate !== undefined ? 'NormalDueDate' : null);
-      const paidValue = row.payed !== undefined
-        ? Number(row.payed)
-        : (row.paid !== undefined ? Number(row.paid) : 0);
-      const installmentAmount = row.minimum !== undefined
-        ? Number(row.minimum)
-        : Number(row.expected);
-      const isFullyPaid = Number.isFinite(paidValue)
-        && Number.isFinite(installmentAmount)
-        && paidValue >= installmentAmount - 0.005;
-      const isCancellation = concept === 'CANCELLATION' || row.cancellationDate;
-
-      // Only fully paid installments remain locked. Pending and partially paid
-      // installments are rebuilt from the endorsement date; cancellation rows
-      // keep their original dates.
-      if (!dueDateKey || isFullyPaid || isCancellation || !firstDueDate || !Number.isFinite(frequencyMonths)) {
-        return row;
-      }
-
-      const nextDueDate = addMonths(firstDueDate, pendingIndex * frequencyMonths);
-      pendingIndex += 1;
-      row[dueDateKey] = fmtAtNoon(nextDueDate);
-      if (normalDueDateKey) {
-        row[normalDueDateKey] = fmtAtNoon(nextDueDate);
-      }
-      return row;
+  // MSN-000184: the policy's periodicity decides how far apart the pending installments fall.
+  const calculatePolicyPayPlan = async function (payPlan, firstDueDate) {
+    const response = await exe('ExeChain', {
+      chain: 'cmdEndorsementPayPlanByPolicy',
+      context: JSON.stringify({
+        mode: 'REDATE',
+        policyId: Number(policyId),
+        effectiveDate: firstDueDate,
+        payPlan: Array.isArray(payPlan) ? payPlan : []
+      })
     });
+    let data = response && response.outData;
+    if (typeof data === 'string') data = parseJson(data, null);
+    if (Array.isArray(data) && data.length === 1) data = data[0];
+    if (!response || response.ok === false || !data || data.ok === false || !Array.isArray(data.plan)) {
+      throw new Error(translatedMessage((data && data.msg) || (response && response.msg), 'The installment dates could not be calculated.'));
+    }
+    return data.plan;
   };
 
   const getCoverageChangePayload = function (effectiveDateValue, oldPayPlan, newPayPlan) {
@@ -1248,6 +1217,11 @@
     return reinsuranceNumber(value);
   };
   const moneyValue = (value) => Number(reinsuranceNumber(value).toFixed(2));
+  // MSN-000054: a line adds one amount per coverage, each already rounded to
+  // cents, so it can differ from base x rate by half a cent per coverage. The
+  // small margin absorbs floating-point noise (393.04 - 393.03 > 0.01).
+  const withinCentRounding = (calculated, stored, coverageCount) =>
+    Math.abs(moneyValue(calculated) - moneyValue(stored)) <= Math.max(0.01, 0.005 * Number(coverageCount || 0)) + 0.000001;
   const finalCoinsuranceBase = function () {
     let quotedCoverages = [];
     try { quotedCoverages = JSON.parse((calculation && calculation.quote && calculation.quote.jNewCoverages) || '[]'); } catch (error) { quotedCoverages = []; }
@@ -1631,7 +1605,7 @@
   };
   // GLOB-1201: sin FAC solo se corrige ruido de coma flotante cercano a 2
   // decimales; con FAC se conserva la precision original del reaseguro.
-  const normalizeReinsuranceRate = (value, hasFacultativeLine, premium, amount) => {
+  const normalizeReinsuranceRate = (value, hasFacultativeLine, premium, amount, coverageCount) => {
     const number = Number(value || 0);
     if (!Number.isFinite(number) || hasFacultativeLine) return number;
     const basePremium = Number(premium);
@@ -1642,7 +1616,7 @@
     }
     for (let decimals = 2; decimals <= 10; decimals += 1) {
       const rounded = Number(number.toFixed(decimals));
-      if (Math.abs(moneyValue(basePremium * rounded / 100) - moneyValue(expectedAmount)) <= 0.01) {
+      if (withinCentRounding(basePremium * rounded / 100, expectedAmount, coverageCount)) {
         return rounded;
       }
     }
@@ -1661,7 +1635,7 @@
     const premium = field === 'commissionPercentage' || field === 'taxPercentage'
       ? row && (row._rateBasisPremiumRe !== undefined ? row._rateBasisPremiumRe : row.premiumRe)
       : undefined;
-    const displayValue = normalizeReinsuranceRate(number, row && row.hasFacultativeLine, premium, amount);
+    const displayValue = normalizeReinsuranceRate(number, row && row.hasFacultativeLine, premium, amount, row && row.rows && row.rows.length);
     return displayValue.toLocaleString('en-US', { minimumFractionDigits: 10, maximumFractionDigits: 10 });
   };
   const roundedFinalReinsuranceLines = function (rows) {
@@ -1702,10 +1676,9 @@
       if (Math.abs(rounded.reduce((sum, value) => sum + value, 0) - 100) > 0.000001) continue;
       const preservesAmounts = rounded.every((value, index) => {
         const row = eligible[index];
-        const calculatedSum = moneyValue(totalSum * value / 100);
-        const calculatedPremium = moneyValue(totalPremium * value / 100);
-        return Math.abs(calculatedSum - moneyValue(row.sum)) <= 0.01
-          && Math.abs(calculatedPremium - moneyValue(row.premium)) <= 0.01;
+        const coverageCount = (row.rows || []).length;
+        return withinCentRounding(totalSum * value / 100, row.sum, coverageCount)
+          && withinCentRounding(totalPremium * value / 100, row.premium, coverageCount);
       });
       if (preservesAmounts) return assign(rounded);
     }
@@ -2178,11 +2151,7 @@
     try {
       const eff = fmt(toLocalDate(effectiveDate));
       const oldPayPlan = await loadPayPlanSnapshot();
-      const newPayPlan = recalculateAdjustablePayPlanDates(
-        oldPayPlan,
-        toLocalDate(eff),
-        getPayPlanFrequencyMonths()
-      );
+      const newPayPlan = await calculatePolicyPayPlan(oldPayPlan, eff);
       const quote = await exe('ChangeCoverage', getCoverageChangePayload(eff, oldPayPlan, newPayPlan));
 
       if (!quote || !quote.ok || !quote.outData) {
@@ -2712,11 +2681,11 @@
     { title: t('Premium'), dataIndex: 'premium', key: 'premium', width: 170, align: 'right',
       render: (value, row) => <EditableFormattedNumber disabled={isReinsuranceReadonlyLine(row)} value={value} width={145} onCommit={(next) => updateReinsuranceLine(row.key, 'premium', next)} /> },
     { title: t('Commission %'), dataIndex: 'commissionPercentage', key: 'commissionPercentage', width: 180, align: 'right',
-      render: (value, row) => <EditableFormattedNumber disabled={isReinsuranceReadonlyLine(row)} decimals={10} value={normalizeReinsuranceRate(value, row.hasFacultativeLine, row.premiumRe, row.commission)} width={145} onCommit={(next) => updateReinsuranceLine(row.key, 'commissionPercentage', next)} /> },
+      render: (value, row) => <EditableFormattedNumber disabled={isReinsuranceReadonlyLine(row)} decimals={10} value={normalizeReinsuranceRate(value, row.hasFacultativeLine, row.premiumRe, row.commission, (row.rows || []).length)} width={145} onCommit={(next) => updateReinsuranceLine(row.key, 'commissionPercentage', next)} /> },
     { title: t('Commission'), dataIndex: 'commission', key: 'commission', width: 160, align: 'right',
       render: (value, row) => <EditableFormattedNumber disabled={isReinsuranceReadonlyLine(row)} value={value} width={125} onCommit={(next) => updateReinsuranceLine(row.key, 'commission', next)} /> },
     { title: t('Tax %'), dataIndex: 'taxPercentage', key: 'taxPercentage', width: 180, align: 'right',
-      render: (value, row) => <EditableFormattedNumber disabled={isReinsuranceReadonlyLine(row)} decimals={10} value={normalizeReinsuranceRate(value, row.hasFacultativeLine, row.premiumRe, row.tax)} width={125} onCommit={(next) => updateReinsuranceLine(row.key, 'taxPercentage', next)} /> },
+      render: (value, row) => <EditableFormattedNumber disabled={isReinsuranceReadonlyLine(row)} decimals={10} value={normalizeReinsuranceRate(value, row.hasFacultativeLine, row.premiumRe, row.tax, (row.rows || []).length)} width={125} onCommit={(next) => updateReinsuranceLine(row.key, 'taxPercentage', next)} /> },
     { title: t('Tax'), dataIndex: 'tax', key: 'tax', width: 140, align: 'right',
       render: (value, row) => <EditableFormattedNumber disabled={isReinsuranceReadonlyLine(row)} value={value} width={105} onCommit={(next) => updateReinsuranceLine(row.key, 'tax', next)} /> },
     { title: t('Balance'), key: 'balance', width: 140, align: 'right', render: (value, row) => {

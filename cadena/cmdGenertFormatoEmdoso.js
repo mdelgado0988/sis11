@@ -18,6 +18,7 @@
  * @changes MSN-000002 - ramo 96, producto CAR: los documentos de endoso (extensión y reducción de vigencia, aumento y disminución de suma asegurada y los demás) muestran sólo las coberturas principales A–G, en el orden de Coverages[].number del producto; una inclusión o exclusión muestra además la cobertura que incluye o excluye. El endoso sigue aplicándose a todas las coberturas. Los demás productos y ramos no cambian.
  * @changes MSN-000006 - ramo 96, producto CAR: el aumento de suma asegurada (CHANGE_INSURED_SUM_SURETY que sube la cobertura A) usa la plantilla EndosoAumentoSumaCAR del modelo del cliente: «A PARTIR DEL … SE AUMENTA LA SUMA ASEGURADA EN …» y «NUEVA SUMA ASEGURADA: …». La disminución y los cambios que no suben A siguen con FormatoEndososRT. Montos en letras: 600-999 decían la centena siguiente (faltaba SEISCIENTOS) y las centenas cerradas dejaban un espacio doble («NOVECIENTOS  MIL»), en todos los documentos de esta cadena.
  * @changes MSN-000047 - ramo 96, producto CAR: la orden de proceder (PROCEEDORDER) con la vigencia nueva conocida usa la plantilla EndosoOrdenProcederCAR del modelo del cliente: «SE ESTABLECE LA VIGENCIA DE LA POLIZA DE ACUERDO A LA ORDEN DE PROCEDER», NUEVA VIGENCIA DESDE/HASTA, recuadro Vigencia con la vigencia nueva, proyecto, prima adicional, impuesto y total. Sin la vigencia nueva sigue con FormatoEndososRT / FormatoEndososSinCoberturaRT (MSN-000334). Los demás productos, ramos y tipos de endoso no cambian.
+ * @changes MSN-000052 - ramo 96, producto CAR: el cambio de objeto asegurado (InsuredObjectChange) usa las plantillas EndosoObjetoAseguradoCAR (sin prima) y EndosoObjetoAseguradoConPrimaCAR (con prima): descripción del riesgo con los saltos de línea y espacios registrados en la pestaña Riesgo, sin el cuadro de equipo (categoría, marca/modelo, año, serie, tipo, cantidad, propiedad) y con los datos propios del CAR que tengan valor, como en la póliza. Los demás endosos, productos y ramos no cambian.
 */
 
 const changeId = context.changeId;
@@ -68,7 +69,9 @@ const reportesEndoso = {
     sinPrima: 'FormatoEndososSinCoberturaRT.docx',
     extensionVigenciaCAR: 'EndosoExtensionVigenciaCAR.docx',
     aumentoSumaCAR: 'EndosoAumentoSumaCAR.docx',
-    ordenProcederCAR: 'EndosoOrdenProcederCAR.docx'
+    ordenProcederCAR: 'EndosoOrdenProcederCAR.docx',
+    objetoAseguradoCAR: 'EndosoObjetoAseguradoCAR.docx',
+    objetoAseguradoConPrimaCAR: 'EndosoObjetoAseguradoConPrimaCAR.docx'
   },
   ramoDiverso: {
     conPrima: 'FormatoEndososRD.docx',
@@ -726,6 +729,12 @@ function seleccionarReporteEndoso(policy, change, billDiff, reportes) {
     if (aumentoSumaCAR(policy, change)) return reportes.ramoTecnico.aumentoSumaCAR;
     // MSN-000047: la orden de proceder del CAR con la vigencia nueva conocida tiene su propio formato.
     if (ordenProcederCARConVigencia(vigenciaOrdenProcederCAR(policy, change))) return reportes.ramoTecnico.ordenProcederCAR;
+    // MSN-000052: el cambio de objeto asegurado del CAR tiene su propio formato, sin los datos de equipo.
+    if (esCambioObjetoCAR(policy, change)) {
+      return hasEndorsementPremium(billDiff, change)
+        ? reportes.ramoTecnico.objetoAseguradoConPrimaCAR
+        : reportes.ramoTecnico.objetoAseguradoCAR;
+    }
     return esCambioCoberturaActual || hasEndorsementPremium(billDiff, change)
       ? reportes.ramoTecnico.conPrima
       : reportes.ramoTecnico.sinPrima;
@@ -1999,6 +2008,9 @@ function buildCustomForTemplate({ policy, row, change, coverages, primas, billDi
   // MSN-000047: datos de EndosoOrdenProcederCAR (modelo del cliente).
   if (ordenProcederCARConVigencia(ordenProcederCAR)) aplicarOrdenProcederModeloCAR(custom, ordenProcederCAR, insuredData, billDiff, policy, insuredContact);
 
+  // MSN-000052: cambio de objeto asegurado del CAR.
+  if (esCambioObjetoCAR(policy, change)) aplicarCambioObjetoCAR(custom, insuredData);
+
   return custom;
 }
 
@@ -2228,6 +2240,36 @@ function aplicarOrdenProcederModeloCAR(custom, vigencia, insuredData, billDiff, 
   const persona = !!insuredContact && (insuredContact.isPerson === true || Number(insuredContact.isPerson) === 1
     || String(insuredContact.isPerson).toLowerCase() === 'true');
   custom.EtiquetaIdentificacionAsegurado = insuredContact && !persona ? 'R.U.C.' : 'cédula:';
+}
+
+// MSN-000052: cambio de objeto asegurado del producto CAR (ramo 96).
+function esCambioObjetoCAR(policy, change) {
+  return esProductoCAR(policy) && String(change?.Discriminator ?? '').trim() === 'InsuredObjectChange';
+}
+
+// MSN-000052: datos de EndosoObjetoAseguradoCAR y EndosoObjetoAseguradoConPrimaCAR. Riesgo.DescripcionLineas lleva la
+// descripción del riesgo tal como se escribió (saltos de línea, líneas en blanco y espacios) y, debajo, los demás datos
+// del CAR que tengan valor, con los rótulos y el orden del documento de póliza.
+function aplicarCambioObjetoCAR(custom, insuredData) {
+  const datos = insuredData || {};
+  const lineas = nombre => {
+    const texto = String(suretyValue(datos, [nombre])).replace(/\r\n?/g, '\n').replace(/\t/g, '    ').replace(/\s+$/, '');
+    return texto ? texto.split('\n') : [];
+  };
+  const rotulado = (rotulo, nombre) => {
+    const texto = lineas(nombre);
+    return texto.length ? [`${rotulo}: ${texto[0]}`, ...texto.slice(1)] : [];
+  };
+  const impresas = [
+    ...lineas('txtDescripcion'),
+    ...rotulado('Proyecto', 'txtProyecto'),
+    ...rotulado('Código de Proyecto', 'txtCodigoProyecto'),
+    ...rotulado('Localización', 'txtLocalizacion'),
+    ...rotulado('Período de Mantenimiento', 'txtPeriodoMantenimiento'),
+    ...rotulado('Período de Prueba', 'txtPeriodoPrueba')
+  ];
+  custom.Riesgo = custom.Riesgo || {};
+  custom.Riesgo.DescripcionLineas = impresas.map((Linea, indice) => ({ Linea, Salto: indice < impresas.length - 1 }));
 }
 
 // MSN-000334: datos de la orden de proceder del CAR para FormatoEndososSinCoberturaRT y FormatoEndososRT: la

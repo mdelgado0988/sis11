@@ -3,7 +3,7 @@
  * @email michael.delgado@axxis-systems.com
  * @created 2026/09/07
  * @name ProceedOrderEndorsement
- * @version 1.4
+ * @version 1.5
  * @purpose: Manage proceed-order endorsements by calculating coverage validity changes,
  * executing the ChangeCoverage endorsement, and synchronizing insured-object data.
  * AXX-1978 / GLOBUAT-261: coverage durations come from the insured-object tariff grid
@@ -14,6 +14,8 @@
  * installment after execution (custom installments: annual total ÷ Payment duration).
  * MSN-000334: jAdditional.proceedOrder carries the previous and the new validity of the coverages,
  * because the endorsement document is printed while the endorsement is registered (ChangeCoverage ADD).
+ * MSN-000054: the reinsurance percentages are shown as placed (10 / 90), without the noise of recalculating
+ * them from amounts already rounded to cents per coverage.
  */
 () => {
   const { Card, Row, Col, Form, DatePicker, Input, InputNumber, Button, Table, Descriptions, Alert, Tag, Skeleton, Space, Divider, Popconfirm, Spin, Tabs, Empty, Select, message } = A;
@@ -1235,6 +1237,11 @@
     return reinsuranceNumber(value);
   };
   const moneyValue = (value) => Number(reinsuranceNumber(value).toFixed(2));
+  // MSN-000054: a line adds one amount per coverage, each already rounded to
+  // cents, so it can differ from base x rate by half a cent per coverage. The
+  // small margin absorbs floating-point noise (393.04 - 393.03 > 0.01).
+  const withinCentRounding = (calculated, stored, coverageCount) =>
+    Math.abs(moneyValue(calculated) - moneyValue(stored)) <= Math.max(0.01, 0.005 * Number(coverageCount || 0)) + 0.000001;
   const finalCoinsuranceBase = function () {
     let quotedCoverages = [];
     try { quotedCoverages = JSON.parse((calculation && calculation.quote && calculation.quote.jNewCoverages) || '[]'); } catch (error) { quotedCoverages = []; }
@@ -1623,7 +1630,7 @@
   };
   // GLOB-1201: sin FAC solo se corrige ruido de coma flotante cercano a 2
   // decimales; con FAC se conserva la precision original del reaseguro.
-  const normalizeReinsuranceRate = (value, hasFacultativeLine, premium, amount) => {
+  const normalizeReinsuranceRate = (value, hasFacultativeLine, premium, amount, coverageCount) => {
     const number = Number(value || 0);
     if (!Number.isFinite(number) || hasFacultativeLine) return number;
     const basePremium = Number(premium);
@@ -1634,7 +1641,7 @@
     }
     for (let decimals = 2; decimals <= 10; decimals += 1) {
       const rounded = Number(number.toFixed(decimals));
-      if (Math.abs(moneyValue(basePremium * rounded / 100) - moneyValue(expectedAmount)) <= 0.01) {
+      if (withinCentRounding(basePremium * rounded / 100, expectedAmount, coverageCount)) {
         return rounded;
       }
     }
@@ -1654,7 +1661,7 @@
     const premium = field === 'commissionPercentage' || field === 'taxPercentage'
       ? row && (row._rateBasisPremiumRe !== undefined ? row._rateBasisPremiumRe : row.premiumRe)
       : undefined;
-    const displayValue = normalizeReinsuranceRate(number, row && row.hasFacultativeLine, premium, amount);
+    const displayValue = normalizeReinsuranceRate(number, row && row.hasFacultativeLine, premium, amount, row && row.rows && row.rows.length);
     return displayValue.toLocaleString('en-US', { minimumFractionDigits: 10, maximumFractionDigits: 10 });
   };
   const roundedFinalReinsuranceLines = function (rows) {
@@ -1695,10 +1702,9 @@
       if (Math.abs(rounded.reduce((sum, value) => sum + value, 0) - 100) > 0.000001) continue;
       const preservesAmounts = rounded.every((value, index) => {
         const row = eligible[index];
-        const calculatedSum = moneyValue(totalSum * value / 100);
-        const calculatedPremium = moneyValue(totalPremium * value / 100);
-        return Math.abs(calculatedSum - moneyValue(row.sum)) <= 0.01
-          && Math.abs(calculatedPremium - moneyValue(row.premium)) <= 0.01;
+        const coverageCount = (row.rows || []).length;
+        return withinCentRounding(totalSum * value / 100, row.sum, coverageCount)
+          && withinCentRounding(totalPremium * value / 100, row.premium, coverageCount);
       });
       if (preservesAmounts) return assign(rounded);
     }
@@ -2832,11 +2838,11 @@
     { title: t('Premium'), dataIndex: 'premium', key: 'premium', width: 170, align: 'right',
       render: (value, row) => <EditableFormattedNumber disabled={isReinsuranceReadonlyLine(row)} value={value} width={145} onCommit={(next) => updateReinsuranceLine(row.key, 'premium', next)} /> },
     { title: t('Commission %'), dataIndex: 'commissionPercentage', key: 'commissionPercentage', width: 180, align: 'right',
-      render: (value, row) => <EditableFormattedNumber disabled={isReinsuranceReadonlyLine(row)} decimals={10} value={normalizeReinsuranceRate(value, row.hasFacultativeLine, row.premiumRe, row.commission)} width={145} onCommit={(next) => updateReinsuranceLine(row.key, 'commissionPercentage', next)} /> },
+      render: (value, row) => <EditableFormattedNumber disabled={isReinsuranceReadonlyLine(row)} decimals={10} value={normalizeReinsuranceRate(value, row.hasFacultativeLine, row.premiumRe, row.commission, (row.rows || []).length)} width={145} onCommit={(next) => updateReinsuranceLine(row.key, 'commissionPercentage', next)} /> },
     { title: t('Commission'), dataIndex: 'commission', key: 'commission', width: 160, align: 'right',
       render: (value, row) => <EditableFormattedNumber disabled={isReinsuranceReadonlyLine(row)} value={value} width={125} onCommit={(next) => updateReinsuranceLine(row.key, 'commission', next)} /> },
     { title: t('Tax %'), dataIndex: 'taxPercentage', key: 'taxPercentage', width: 180, align: 'right',
-      render: (value, row) => <EditableFormattedNumber disabled={isReinsuranceReadonlyLine(row)} decimals={10} value={normalizeReinsuranceRate(value, row.hasFacultativeLine, row.premiumRe, row.tax)} width={125} onCommit={(next) => updateReinsuranceLine(row.key, 'taxPercentage', next)} /> },
+      render: (value, row) => <EditableFormattedNumber disabled={isReinsuranceReadonlyLine(row)} decimals={10} value={normalizeReinsuranceRate(value, row.hasFacultativeLine, row.premiumRe, row.tax, (row.rows || []).length)} width={125} onCommit={(next) => updateReinsuranceLine(row.key, 'taxPercentage', next)} /> },
     { title: t('Tax'), dataIndex: 'tax', key: 'tax', width: 140, align: 'right',
       render: (value, row) => <EditableFormattedNumber disabled={isReinsuranceReadonlyLine(row)} value={value} width={105} onCommit={(next) => updateReinsuranceLine(row.key, 'tax', next)} /> },
     { title: t('Balance'), key: 'balance', width: 140, align: 'right', render: (value, row) => {
