@@ -162,3 +162,11 @@ Ambas vistas coincidieron con los archivos locales mediante longitud y hash SHA-
 - `Cambio-De-Fecha-Acto-Publico` y `ProceedOrderEndorsement` incorporan los ajustes recientes de cuotas, reaseguro y endosos CAR.
 - No se detectaron formularios modificados en esta tanda.
 - Verificación: los tres elementos coincidieron con los archivos locales mediante longitud y hash SHA-256.
+
+## Nueva sincronización de vistas — 18 de diciembre de 2026
+
+- Vistas sincronizadas: `Cambio-De-Fecha-Acto-Publico` → UAT ID `67`, DEV ID `66`; `ProceedOrderEndorsement` → UAT/DEV ID `42`.
+- Se trasladó el código local a DEV conservando los IDs y la metadata propios de DEV.
+- Ambas vistas incorporan `MSN-000056`, que ordena visualmente las coberturas según el orden del producto, manteniendo sin cambios el orden guardado para cálculos y payloads.
+- No se detectaron comandos ni formularios modificados en esta tanda.
+- Verificación: ambas vistas coincidieron con los archivos locales mediante longitud y hash SHA-256.

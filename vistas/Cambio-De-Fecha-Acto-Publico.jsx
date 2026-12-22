@@ -3,7 +3,7 @@
  * @email michael.delgado@axxis-systems.com
  * @created 2026/09/07
  * @name Cambio-De-Fecha-Acto-Publico
- * @version 1.3
+ * @version 1.4
  * @purpose: Manage proceed-order endorsements by calculating coverage validity changes,
  * executing the ChangeCoverage endorsement, and synchronizing insured-object data.
  * AXX-1978 / GLOBUAT-261: coverage durations come from the insured-object tariff grid
@@ -12,6 +12,7 @@
  * one period of the policy's periodicity apart.
  * MSN-000054: the reinsurance percentages are shown as placed (10 / 90), without the noise of recalculating
  * them from amounts already rounded to cents per coverage (same rule as ProceedOrderEndorsement 1.5).
+ * MSN-000056: the coverage lists follow the product order (lettered coverages, then numbered endorsements).
  */
 () => {
   const { Card, Row, Col, Form, DatePicker, Input, InputNumber, Button, Table, Descriptions, Alert, Tag, Skeleton, Space, Divider, Popconfirm, Spin, Tabs, Empty, Select, message } = A;
@@ -836,6 +837,15 @@
       newBondEnd: rows.reduce((a, r) => (r.newEnd && (!a || r.newEnd > a) ? r.newEnd : a), null),
     };
   })();
+
+  // MSN-000056: coverages are listed in the product order (coverage number: the lettered coverages first, then the
+  // numbered endorsements), as on the policy screen. Display only: calculations and payloads keep the saved order.
+  const inProductOrder = (rows, codeField) => {
+    const position = {};
+    coverages.forEach((c) => { position[txt(c.code)] = Number(c.number); });
+    const positionOf = (row) => position[txt(row[codeField])] || 99999;
+    return rows.slice().sort((a, b) => positionOf(a) - positionOf(b));
+  };
 
   // ---------------------------------------------------------------- validation
   const missing = [];
@@ -2869,7 +2879,7 @@
                     {renderCoinsuranceTab()}
                   </TabPane>
                   <TabPane tab={t('Coverage')} key="coverage">
-                    <Table size="small" pagination={false} rowKey={(row) => String(row.coverageId || row.coverageCode)} dataSource={selectedRows} columns={reinsuranceCoverageColumns} />
+                    <Table size="small" pagination={false} rowKey={(row) => String(row.coverageId || row.coverageCode)} dataSource={inProductOrder(selectedRows, 'coverageCode')} columns={reinsuranceCoverageColumns} />
                   </TabPane>
                 </Tabs>
               ) : null}
@@ -3050,7 +3060,7 @@
         <Tabs className="proceed-order-result-tabs" activeKey={resultTab} onChange={(key) => { setResultTab(key); }} type="card">
           <TabPane tab={t('Coverage comparison')} key="coverage">
             <Divider orientation="left">{t('Coverage comparison')}</Divider>
-            <Table className="proceed-order-coverage-table" size="small" pagination={false} rowKey="key" dataSource={model.rows} columns={columns} />
+            <Table className="proceed-order-coverage-table" size="small" pagination={false} rowKey="key" dataSource={inProductOrder(model.rows, 'code')} columns={columns} />
 
             <Divider orientation="left">{t('Bond validity summary')}</Divider>
             <Descriptions className="proceed-order-summary-table" size="small" column={2} bordered>
