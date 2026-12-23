@@ -52,3 +52,13 @@ Los siete comandos coincidieron con sus archivos locales mediante longitud y has
 ## Exclusión de seguridad
 
 El archivo local `cadena/sysKeys.js` no se sincronizó ni se incluyó en el commit porque contiene valores que pueden ser secretos, incluyendo API keys. Debe mantenerse fuera del repositorio y gestionarse mediante variables de entorno o un gestor de secretos.
+
+## Nueva sincronización de comandos y vista — 23 de diciembre de 2026
+
+- Comandos sincronizados: `cmdCalcChangeCoverageSurety` → DEV ID `853` y `cmdGenertFormatoEmdoso` → DEV ID `740`.
+- Vista sincronizada: `ProceedOrderEndorsement` → DEV ID `42`.
+- `cmdCalcChangeCoverageSurety` incorpora el cálculo del período de mantenimiento CAR considerando el tramo posterior al fin de la cobertura principal y años calendario exactos.
+- `cmdGenertFormatoEmdoso` incorpora los formatos CAR de vigencia/mantenimiento y los formatos con y sin prima para cambios de objeto, acreedor y recargos/descuentos.
+- `ProceedOrderEndorsement` envía los términos de vigencia de las coberturas A y D para que el documento muestre por separado la vigencia principal y el mantenimiento.
+- No se detectaron formularios modificados en esta tanda.
+- Verificación: los tres elementos coincidieron con los archivos locales mediante longitud y hash SHA-256.

@@ -819,13 +819,25 @@
       ? endFromDays(newMainStart, hasRelationship ? configuredDaysOf(mainCode) : null, mainDateOffset)
       : null;
 
+    // AXX-17594: in CAR (line 96) the maintenance coverage D (23) starts when A (20) ends and lasts what the policy
+    // conditions say: the time it runs after the end of A. When D started before the end of A (an earlier extension did
+    // not move its start), the overlap does not count. Exact years stay calendar years.
+    const isCarMaintenance = (code) => txt(policy.lob) === '96' && txt(policy.productCode).toUpperCase() === 'CAR'
+      && mainCode === '20' && code === '23';
+    const maintenanceDays = (start, end) => {
+      const from = curMainEnd < end && curMainEnd > start ? curMainEnd : start;
+      const years = end.getFullYear() - from.getFullYear();
+      const wholeYears = years > 0 && from.getMonth() === end.getMonth() && from.getDate() === end.getDate();
+      return wholeYears ? years * 365 : daysBetween(from, end);
+    };
+
     const rows = coverages.map((c) => {
       const code = txt(c.code);
       const cfg = cfgByCov[code];
       const curStart = toPolicyLocalDate(c.start);
       const curEnd = toPolicyLocalDate(c.end);
       const dateOffset = daysBetween(curStart, curEnd);
-      const configuredDays = configuredDaysOf(code);
+      const configuredDays = isCarMaintenance(code) && curStart && curEnd ? maintenanceDays(curStart, curEnd) : configuredDaysOf(code);
       const duration = configuredDays || inclusiveDaysBetween(curStart, curEnd);
       const isMain = hasRelationship && code === mainCode;
       // Configured as taking part in the relationship, and not the main one.
@@ -849,9 +861,9 @@
         // AXX-1978: the offset is read from the tariff tab when both coverages
         // have their dates registered there.
         const depTariff = tariffDays[code];
-        const offset = mainTariff && mainTariff.end && depTariff && depTariff.start
+        const offset = isCarMaintenance(code) ? 0 : (mainTariff && mainTariff.end && depTariff && depTariff.start
           ? daysBetween(mainTariff.end, depTariff.start)
-          : daysBetween(curMainEnd, curStart);
+          : daysBetween(curMainEnd, curStart));
         newStart = addDays(newMainEnd, offset);
         newEnd = endFromDays(newStart, configuredDays, dateOffset);
       } else {
@@ -974,6 +986,16 @@
     };
   };
 
+  // AXX-17594: dates of each coverage, as view 54 sends them; the document prints A and D (maintenance) separately.
+  const coverageTerms = function () {
+    if (!model || model.error || !model.rows) return [];
+    return model.rows.map((row) => ({
+      code: row.code,
+      oldStart: fmt(row.curStart), oldEnd: fmt(row.curEnd),
+      newStart: fmt(row.newStart), newEnd: fmt(row.newEnd)
+    }));
+  };
+
   const getCoverageChangePayload = function (effectiveDateValue, oldPayPlan, newPayPlan) {
     const oldCoverages = coverages.map((coverage) => ({ ...coverage }));
     const newCoverages = coverages.map((coverage) => {
@@ -1000,7 +1022,8 @@
         endorsementType: 'PROCEEDORDER',
         // Orden de proceder no debe volver a aplicar la distribucion del movimiento.
         preserveActiveReinsurance: true,
-        proceedOrder: proceedOrderTerms()
+        proceedOrder: proceedOrderTerms(),
+        coverageTerms: coverageTerms()
       })
     };
   };
@@ -1059,7 +1082,8 @@
       // El comando debe versionar la distribucion vigente sin sumarle el movimiento.
       preserveActiveReinsurance: true,
       reinsuranceSnapshot: snapshot,
-      proceedOrder: proceedOrderTerms()
+      proceedOrder: proceedOrderTerms(),
+      coverageTerms: coverageTerms()
     }).replace(/'/g, "''");
     const response = await exe('SetField', {
       entity: 'Change',
@@ -2474,7 +2498,8 @@
         // La orden de proceder conserva el reaseguro vigente; no se suma otra vez el movimiento.
         preserveActiveReinsurance: true,
         reinsuranceSnapshot: reinsuranceSnapshot,
-        proceedOrder: proceedOrderTerms()
+        proceedOrder: proceedOrderTerms(),
+        coverageTerms: coverageTerms()
       });
       Object.keys(calculation.quote).forEach((k) => { if (addPayload[k] === undefined) addPayload[k] = calculation.quote[k]; });
       addPayload.operation = 'ADD';
@@ -2618,6 +2643,10 @@
           if (end && (!maxCoverageEnd || end > toLocalDate(maxCoverageEnd))) maxCoverageEnd = fmt(end);
         });
       }
+      // AXX-17594: in CAR the coverages read above still have the dates before the endorsement (the insured-object
+      // synchronisation below writes the new ones). The model has every coverage of the policy, so the policy ends
+      // when the last of them ends.
+      if (txt(policy.lob) === '96' && txt(policy.productCode).toUpperCase() === 'CAR' && model.newBondEnd) maxCoverageEnd = fmt(model.newBondEnd);
       const policyStart = eff;
       const policyEnd = maxCoverageEnd || executedData.newEnd || created.outData.newEnd || addPayload.newEnd;
       if (!policyStart || !policyEnd) {
@@ -2664,7 +2693,10 @@
         chain: 'cmdUpdateInsuredObjectData',
         context: JSON.stringify({
           policyId: policyId,
-          jNewCoverages: addPayload.jNewCoverages
+          jNewCoverages: addPayload.jNewCoverages,
+          // AXX-17594: the insured object keeps the days of the maintenance that this endorsement leaves.
+          syncDays: model.rows.some((row) => txt(policy.lob) === '96' && txt(policy.productCode).toUpperCase() === 'CAR' && row.code === '23'
+            && row.isDependent && !!tariffDays['23'] && !!tariffDays['23'].days && Number(tariffDays['23'].days) !== Number(row.configuredDays))
         })
       });
       let syncData = synced && synced.outData;

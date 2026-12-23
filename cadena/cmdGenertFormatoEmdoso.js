@@ -19,6 +19,8 @@
  * @changes MSN-000006 - ramo 96, producto CAR: el aumento de suma asegurada (CHANGE_INSURED_SUM_SURETY que sube la cobertura A) usa la plantilla EndosoAumentoSumaCAR del modelo del cliente: «A PARTIR DEL … SE AUMENTA LA SUMA ASEGURADA EN …» y «NUEVA SUMA ASEGURADA: …». La disminución y los cambios que no suben A siguen con FormatoEndososRT. Montos en letras: 600-999 decían la centena siguiente (faltaba SEISCIENTOS) y las centenas cerradas dejaban un espacio doble («NOVECIENTOS  MIL»), en todos los documentos de esta cadena.
  * @changes MSN-000047 - ramo 96, producto CAR: la orden de proceder (PROCEEDORDER) con la vigencia nueva conocida usa la plantilla EndosoOrdenProcederCAR del modelo del cliente: «SE ESTABLECE LA VIGENCIA DE LA POLIZA DE ACUERDO A LA ORDEN DE PROCEDER», NUEVA VIGENCIA DESDE/HASTA, recuadro Vigencia con la vigencia nueva, proyecto, prima adicional, impuesto y total. Sin la vigencia nueva sigue con FormatoEndososRT / FormatoEndososSinCoberturaRT (MSN-000334). Los demás productos, ramos y tipos de endoso no cambian.
  * @changes MSN-000052 - ramo 96, producto CAR: el cambio de objeto asegurado (InsuredObjectChange) usa las plantillas EndosoObjetoAseguradoCAR (sin prima) y EndosoObjetoAseguradoConPrimaCAR (con prima): descripción del riesgo con los saltos de línea y espacios registrados en la pestaña Riesgo, sin el cuadro de equipo (categoría, marca/modelo, año, serie, tipo, cantidad, propiedad) y con los datos propios del CAR que tengan valor, como en la póliza. Los demás endosos, productos y ramos no cambian.
+ * @changes AXX-17594 - ramo 96, producto CAR con cobertura D (Mantenimiento): la extensión de vigencia, la extensión sólo del mantenimiento y la orden de proceder usan la plantilla EndosoVigenciaMantenimientoCAR de los modelos del cliente: NUEVA VIGENCIA con las fechas de la cobertura A y PERIODO DE MANTENIMIENTO con las de D (de jAdditional.coverageTerms, que mandan las vistas 42 y 54). Antes la orden de proceder imprimía como fin de vigencia el del mantenimiento. Sin cobertura D, y en los demás endosos, productos y ramos, no cambia.
+ * @changes AXX-17603 - ramo 96, producto CAR: el cambio de objeto asegurado, el cambio de acreedor (CessionBeneficiaryChange) y los recargos/descuentos (LoadingChange) usan las plantillas FormatoEndososSinCoberturaCAR y FormatoEndososCAR, que reemplazan a EndosoObjetoAseguradoCAR y EndosoObjetoAseguradoConPrimaCAR: recuadro del asegurado como en la póliza (nombre y dirección a todo el ancho), descripción del riesgo con sus saltos de línea y sin el cuadro de equipo ni «Descripción Extra». Los demás endosos, productos y ramos no cambian.
 */
 
 const changeId = context.changeId;
@@ -70,8 +72,9 @@ const reportesEndoso = {
     extensionVigenciaCAR: 'EndosoExtensionVigenciaCAR.docx',
     aumentoSumaCAR: 'EndosoAumentoSumaCAR.docx',
     ordenProcederCAR: 'EndosoOrdenProcederCAR.docx',
-    objetoAseguradoCAR: 'EndosoObjetoAseguradoCAR.docx',
-    objetoAseguradoConPrimaCAR: 'EndosoObjetoAseguradoConPrimaCAR.docx'
+    vigenciaMantenimientoCAR: 'EndosoVigenciaMantenimientoCAR.docx',
+    sinPrimaCAR: 'FormatoEndososSinCoberturaCAR.docx',
+    conPrimaCAR: 'FormatoEndososCAR.docx'
   },
   ramoDiverso: {
     conPrima: 'FormatoEndososRD.docx',
@@ -700,7 +703,7 @@ function seleccionarReporteEndoso(policy, change, billDiff, reportes) {
   if (isLoadingChange) {
     if (isLifePolicyLob(policy?.lob)) return reportes.vida.sinPrima;
     if (isDiversosPolicy(policy)) return reportes.ramoDiverso.sinPrima;
-    if (isTechnicalPolicy(policy)) return reportes.ramoTecnico.sinPrima;
+    if (isTechnicalPolicy(policy)) return usaFormatoCAR(policy, change) ? reportes.ramoTecnico.sinPrimaCAR : reportes.ramoTecnico.sinPrima;
     if (isSuretyPolicy(policy)) {
       return (isSuretyV2Policy(policy) ? reportes.fianza.anticipo : reportes.fianza).sinPrima;
     }
@@ -723,17 +726,19 @@ function seleccionarReporteEndoso(policy, change, billDiff, reportes) {
   }
 
   if (isTechnicalPolicy(policy)) {
+    // AXX-17594: con cobertura D, la extensión de vigencia y la orden de proceder del CAR muestran el período de mantenimiento.
+    if (vigenciaMantenimientoCAR(policy, change)) return reportes.ramoTecnico.vigenciaMantenimientoCAR;
     // MSN-000333: la extensión de vigencia del CAR tiene su propio formato.
     if (extensionVigenciaCAR(policy, change)) return reportes.ramoTecnico.extensionVigenciaCAR;
     // MSN-000006: el aumento de suma asegurada del CAR tiene su propio formato.
     if (aumentoSumaCAR(policy, change)) return reportes.ramoTecnico.aumentoSumaCAR;
     // MSN-000047: la orden de proceder del CAR con la vigencia nueva conocida tiene su propio formato.
     if (ordenProcederCARConVigencia(vigenciaOrdenProcederCAR(policy, change))) return reportes.ramoTecnico.ordenProcederCAR;
-    // MSN-000052: el cambio de objeto asegurado del CAR tiene su propio formato, sin los datos de equipo.
-    if (esCambioObjetoCAR(policy, change)) {
+    // AXX-17603: formato propio del CAR, sin los datos de equipo.
+    if (usaFormatoCAR(policy, change)) {
       return hasEndorsementPremium(billDiff, change)
-        ? reportes.ramoTecnico.objetoAseguradoConPrimaCAR
-        : reportes.ramoTecnico.objetoAseguradoCAR;
+        ? reportes.ramoTecnico.conPrimaCAR
+        : reportes.ramoTecnico.sinPrimaCAR;
     }
     return esCambioCoberturaActual || hasEndorsementPremium(billDiff, change)
       ? reportes.ramoTecnico.conPrima
@@ -2008,8 +2013,12 @@ function buildCustomForTemplate({ policy, row, change, coverages, primas, billDi
   // MSN-000047: datos de EndosoOrdenProcederCAR (modelo del cliente).
   if (ordenProcederCARConVigencia(ordenProcederCAR)) aplicarOrdenProcederModeloCAR(custom, ordenProcederCAR, insuredData, billDiff, policy, insuredContact);
 
-  // MSN-000052: cambio de objeto asegurado del CAR.
-  if (esCambioObjetoCAR(policy, change)) aplicarCambioObjetoCAR(custom, insuredData);
+  // AXX-17594: datos de EndosoVigenciaMantenimientoCAR (modelos del cliente con cobertura D).
+  const vigenciaConMantenimiento = vigenciaMantenimientoCAR(policy, change);
+  if (vigenciaConMantenimiento) aplicarVigenciaMantenimientoCAR(custom, vigenciaConMantenimiento, insuredData, billDiff, policy, insuredContact);
+
+  // AXX-17603: endosos del CAR con formato propio.
+  if (usaFormatoCAR(policy, change)) aplicarDescripcionRiesgoCAR(custom, insuredData);
 
   return custom;
 }
@@ -2242,15 +2251,79 @@ function aplicarOrdenProcederModeloCAR(custom, vigencia, insuredData, billDiff, 
   custom.EtiquetaIdentificacionAsegurado = insuredContact && !persona ? 'R.U.C.' : 'cédula:';
 }
 
-// MSN-000052: cambio de objeto asegurado del producto CAR (ramo 96).
-function esCambioObjetoCAR(policy, change) {
-  return esProductoCAR(policy) && String(change?.Discriminator ?? '').trim() === 'InsuredObjectChange';
+// AXX-17594: vigencia nueva de las coberturas A (20) y D (23) en una orden de proceder del CAR; null si la póliza no tiene
+// D o no se conocen las fechas. Salen de jAdditional.coverageTerms, que la vista 42 manda en ChangeCoverage ADD (el
+// documento se genera dentro de ese ADD). Un endoso anterior sin ellas las toma de las coberturas de la póliza mientras
+// sigan siendo las que fijó la orden: A empieza y D termina en la vigencia nueva del endoso.
+function terminosOrdenProcederCAR(policy, change) {
+  const texto = valor => (valor === null || valor === undefined ? '' : String(valor).trim());
+  const dia = valor => (/^\d{4}-\d{2}-\d{2}/.test(texto(valor)) ? texto(valor).slice(0, 10) : '');
+  const orden = vigenciaOrdenProcederCAR(policy, change);
+  if (!orden) return null;
+  const enviados = (safeJson(change.jAdditional, {}) || {}).coverageTerms;
+  const conTerminos = Array.isArray(enviados) && enviados.length > 0;
+  const terminos = conTerminos ? enviados : (Array.isArray(policy.Coverages) ? policy.Coverages : [])
+    .map(cobertura => ({ code: cobertura && cobertura.code, newStart: cobertura && cobertura.start, newEnd: cobertura && cobertura.end }));
+  const periodo = code => {
+    const termino = terminos.find(item => texto(item && item.code) === code);
+    const fechas = { desde: dia(termino && termino.newStart), hasta: dia(termino && termino.newEnd) };
+    return fechas.desde && fechas.hasta ? fechas : null;
+  };
+  const principal = periodo('20');
+  const mantenimiento = periodo('23');
+  if (!principal || !mantenimiento) return null;
+  if (!conTerminos && (principal.desde !== orden.newStart || mantenimiento.hasta !== orden.newEnd)) return null;
+  return { principal, mantenimiento };
 }
 
-// MSN-000052: datos de EndosoObjetoAseguradoCAR y EndosoObjetoAseguradoConPrimaCAR. Riesgo.DescripcionLineas lleva la
+// AXX-17594: contenido de EndosoVigenciaMantenimientoCAR; null si el endoso no es una extensión de vigencia ni una orden de
+// proceder del CAR o si la póliza no tiene cobertura D. `recuadro` es el período del recuadro Vigencia; `vigencia`, el
+// de «NUEVA VIGENCIA» (null cuando sólo se extiende el mantenimiento).
+function vigenciaMantenimientoCAR(policy, change) {
+  const extension = extensionVigenciaCAR(policy, change);
+  if (extension) {
+    const termino = extension.mantenimiento;
+    if (!termino || !termino.newStart || !termino.newEnd) return null;
+    const mantenimiento = { desde: termino.newStart, hasta: termino.newEnd };
+    if (extension.cobertura === '23') {
+      const efectiva = String(change.effectiveDate ?? '').slice(0, 10);
+      return { tipo: 'MANTENIMIENTO', efectiva: /^\d{4}-\d{2}-\d{2}$/.test(efectiva) ? efectiva : '', recuadro: mantenimiento, vigencia: null, mantenimiento };
+    }
+    const vigencia = { desde: extension.desde, hasta: extension.hasta };
+    return { tipo: 'EXTENSION', recuadro: vigencia, vigencia, mantenimiento };
+  }
+  const orden = terminosOrdenProcederCAR(policy, change);
+  return orden ? { tipo: 'ORDEN', recuadro: orden.principal, vigencia: orden.principal, mantenimiento: orden.mantenimiento } : null;
+}
+
+// AXX-17594: datos de la plantilla EndosoVigenciaMantenimientoCAR. Recuadro Vigencia, proyecto, tasa del impuesto, firma e
+// identificación del asegurado, como en la orden de proceder.
+function aplicarVigenciaMantenimientoCAR(custom, datosEndoso, insuredData, billDiff, policy, insuredContact) {
+  const meses = ['ENERO', 'FEBRERO', 'MARZO', 'ABRIL', 'MAYO', 'JUNIO', 'JULIO', 'AGOSTO', 'SEPTIEMBRE', 'OCTUBRE', 'NOVIEMBRE', 'DICIEMBRE'];
+  const larga = dia => `${dia.slice(8, 10)} DE ${meses[Number(dia.slice(5, 7)) - 1]} DE ${dia.slice(0, 4)}`;
+  const bloque = periodo => (periodo ? [{ Desde: larga(periodo.desde), Hasta: larga(periodo.hasta) }] : []);
+  aplicarOrdenProcederModeloCAR(custom, { newStart: datosEndoso.recuadro.desde, newEnd: datosEndoso.recuadro.hasta }, insuredData, billDiff, policy, insuredContact);
+  custom.TextoEndosoVigencia = {
+    ORDEN: 'POR MEDIO DEL PRESENTE ENDOSO SE ESTABLECE LA VIGENCIA DE LA POLIZA DE ACUERDO A LA ORDEN DE PROCEDER, PARA QUE EN ADELANTE LEA:',
+    EXTENSION: 'POR MEDIO DEL PRESENTE ENDOSO SE EXTIENDE LA VIGENCIA DE LA PRESENTE POLIZA PARA QUE EN ADELANTE LEA:',
+    MANTENIMIENTO: `${datosEndoso.efectiva ? `A PARTIR DEL ${larga(datosEndoso.efectiva)}` : 'POR MEDIO DEL PRESENTE ENDOSO'} SE EXTIENDE LA VIGENCIA DE LA COBERTURA DE MANTENIMIENTO PARA QUE EN ADELANTE LEA:`
+  }[datosEndoso.tipo];
+  custom.NuevaVigencia = bloque(datosEndoso.vigencia);
+  custom.MantenimientoVigencia = bloque(datosEndoso.mantenimiento);
+  custom.EtiquetaImpuestoMantenimiento = custom.EtiquetaImpuestoOrdenProceder.replace('IMPUESTO', 'Impuesto');
+}
+
+// AXX-17603: endosos del producto CAR (ramo 96) que usan FormatoEndososSinCoberturaCAR / FormatoEndososCAR: cambio de
+// objeto asegurado, cambio de acreedor y recargos/descuentos.
+function usaFormatoCAR(policy, change) {
+  return esProductoCAR(policy)
+    && ['InsuredObjectChange', 'CessionBeneficiaryChange', 'LoadingChange'].includes(String(change?.Discriminator ?? '').trim());
+}
+
+// MSN-000052: descripción del riesgo de los formatos propios del CAR. Riesgo.DescripcionLineas lleva la
 // descripción del riesgo tal como se escribió (saltos de línea, líneas en blanco y espacios) y, debajo, los demás datos
 // del CAR que tengan valor, con los rótulos y el orden del documento de póliza.
-function aplicarCambioObjetoCAR(custom, insuredData) {
+function aplicarDescripcionRiesgoCAR(custom, insuredData) {
   const datos = insuredData || {};
   const lineas = nombre => {
     const texto = String(suretyValue(datos, [nombre])).replace(/\r\n?/g, '\n').replace(/\t/g, '    ').replace(/\s+$/, '');

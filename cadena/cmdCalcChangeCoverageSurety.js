@@ -72,6 +72,18 @@ const addCoverageDuration = function (timestamp, days) {
   return result.getTime();
 };
 
+// AXX-17594: el mantenimiento del CAR (D, 23) dura lo que fijan las condiciones de la poliza: lo que corre despues de
+// terminar A (20). Si D empezaba antes del fin de A (polizas cuya extension anterior no movio su inicio), el tramo comun no
+// cuenta. Un periodo de anos exactos se mantiene en anos calendario.
+const carMaintenanceEnd = function (principalEnd, maintenanceStart, maintenanceEnd, newStart) {
+  const from = principalEnd < maintenanceEnd ? Math.max(principalEnd, maintenanceStart) : maintenanceStart;
+  const a = new Date(from);
+  const b = new Date(maintenanceEnd);
+  const years = b.getUTCFullYear() - a.getUTCFullYear();
+  const wholeYears = years > 0 && a.getUTCMonth() === b.getUTCMonth() && a.getUTCDate() === b.getUTCDate();
+  return addCoverageDuration(newStart, wholeYears ? years * 365 : Math.round((maintenanceEnd - from) / day));
+};
+
 // ---------- barrido del residuo fiscal que dejaron cotizaciones anteriores ----------
 const staleFilter = 'lifePolicyId=' + policyId + " AND action='ChangeCoverage' AND changeId IS NULL AND disabled=1";
 // lectura por proyeccion: un Repo GET deja la fila trackeada y el DELETE posterior no puede adjuntarla
@@ -247,7 +259,9 @@ if ((coverageCfg[selCode] && coverageCfg[selCode].principal === '-1') || selecte
     // GLOBUAT-392: durations that are multiples of 365/366 are evaluated as
     // calendar years, avoiding a leap-day offset while retaining the value in days.
     c.start = iso(newEnd);
-    c.end = iso(addCoverageDuration(newEnd, (pe - ps) / day));
+    c.end = iso(isTechnicalCarMaintenance
+      ? carMaintenanceEnd(oldEnd, ps, pe, newEnd)
+      : addCoverageDuration(newEnd, (pe - ps) / day));
     rows.push({
       code: code, name: c.name, reason: 'DEPENDENT',
       oldStart: iso(ps), newStart: c.start, oldEnd: iso(pe), newEnd: c.end,
