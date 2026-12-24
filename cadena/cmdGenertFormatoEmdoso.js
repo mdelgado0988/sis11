@@ -21,6 +21,7 @@
  * @changes MSN-000052 - ramo 96, producto CAR: el cambio de objeto asegurado (InsuredObjectChange) usa las plantillas EndosoObjetoAseguradoCAR (sin prima) y EndosoObjetoAseguradoConPrimaCAR (con prima): descripción del riesgo con los saltos de línea y espacios registrados en la pestaña Riesgo, sin el cuadro de equipo (categoría, marca/modelo, año, serie, tipo, cantidad, propiedad) y con los datos propios del CAR que tengan valor, como en la póliza. Los demás endosos, productos y ramos no cambian.
  * @changes AXX-17594 - ramo 96, producto CAR con cobertura D (Mantenimiento): la extensión de vigencia, la extensión sólo del mantenimiento y la orden de proceder usan la plantilla EndosoVigenciaMantenimientoCAR de los modelos del cliente: NUEVA VIGENCIA con las fechas de la cobertura A y PERIODO DE MANTENIMIENTO con las de D (de jAdditional.coverageTerms, que mandan las vistas 42 y 54). Antes la orden de proceder imprimía como fin de vigencia el del mantenimiento. Sin cobertura D, y en los demás endosos, productos y ramos, no cambia.
  * @changes AXX-17603 - ramo 96, producto CAR: el cambio de objeto asegurado, el cambio de acreedor (CessionBeneficiaryChange) y los recargos/descuentos (LoadingChange) usan las plantillas FormatoEndososSinCoberturaCAR y FormatoEndososCAR, que reemplazan a EndosoObjetoAseguradoCAR y EndosoObjetoAseguradoConPrimaCAR: recuadro del asegurado como en la póliza (nombre y dirección a todo el ancho), descripción del riesgo con sus saltos de línea y sin el cuadro de equipo ni «Descripción Extra». Los demás endosos, productos y ramos no cambian.
+ * @changes AXX-17610 - ramo 96, producto CAR: el cambio de intermediario imprime el corredor nuevo del endoso (el documento se genera antes de ejecutarlo) con su licencia («Nº Lic.»), igual que la póliza.
 */
 
 const changeId = context.changeId;
@@ -161,6 +162,11 @@ if (changeName === "IntermediaryChange") {
   policy.oldSellerId = oldSellerId ?? 0;
   if (!xContactsFilterArray.includes(policy.oldSellerId)) {
     xContactsFilterArray.push(policy.oldSellerId);
+  }
+  // AXX-17610: el documento se genera antes de ejecutar el endoso; en CAR el corredor que se imprime es el nuevo.
+  if (esProductoCAR(policy)) {
+    policy.sellerId = newSellerId ?? 0;
+    if (!xContactsFilterArray.includes(policy.sellerId)) xContactsFilterArray.push(policy.sellerId);
   }
 
   const records = (RepoCommission.outData && RepoCommission.outData.records) || [];
@@ -1180,6 +1186,7 @@ function generateDocWithCustom({ row, policy, change, billDiff }) {
   }
 
   calculateEndorsmentNote(change, changeName, custom, policy);
+  if (changeName === "IntermediaryChange" && esProductoCAR(policy)) agregarLicenciaCorredor(custom, policy.sellerId);
 
   const isLifeBeneficiaryChange = esCambioBeneficiarioVida(policy, beneficiaryDocumentPlan);
   const templates = isLifeBeneficiaryChange
@@ -2311,6 +2318,31 @@ function aplicarVigenciaMantenimientoCAR(custom, datosEndoso, insuredData, billD
   custom.NuevaVigencia = bloque(datosEndoso.vigencia);
   custom.MantenimientoVigencia = bloque(datosEndoso.mantenimiento);
   custom.EtiquetaImpuestoMantenimiento = custom.EtiquetaImpuestoOrdenProceder.replace('IMPUESTO', 'Impuesto');
+}
+
+// AXX-17610: campo «Licencia de corredor» (licenciaCorredor) de los formularios del contacto, sin el «Lic.»/«N°» que traiga adelante.
+function getLicenciaCorredor(contact) {
+  const leer = valor => {
+    try { return typeof valor === 'string' ? JSON.parse(valor) : valor; } catch (e) { return null; }
+  };
+  for (const formulario of Object.values(leer(contact?.jCustomForms) || {})) {
+    const campos = leer(formulario);
+    const campo = Array.isArray(campos) ? campos.find(x => x?.name === 'licenciaCorredor') : null;
+    if (!campo) continue;
+    return String((Array.isArray(campo.userData) ? campo.userData.join(' ') : campo.userData) ?? '').trim()
+      .replace(/^lic(?:encia)?\.?\s*/i, '')
+      .replace(/^(?:n\s*[°º]|nro\.?|no\.|n\.)\s*/i, '')
+      .trim();
+  }
+  return '';
+}
+
+// AXX-17610: «NOMBRE  Nº Lic. XXX» en el corredor del endoso; sin corredor o sin licencia queda como estaba.
+function agregarLicenciaCorredor(custom, sellerId) {
+  if (!(Number(sellerId) > 0)) return;
+  doCmd({ cmd: "GetContacts", data: { operation: "GET", filter: `id = ${Number(sellerId)}` } });
+  const licencia = getLicenciaCorredor(GetContacts.outData?.[0]);
+  if (licencia) custom.Productor.NombreCompleto = `${String(custom.Productor.NombreCompleto).replace(/\s+/g, " ").trim()}  Nº Lic. ${licencia}`;
 }
 
 // AXX-17603: endosos del producto CAR (ramo 96) que usan FormatoEndososSinCoberturaCAR / FormatoEndososCAR: cambio de

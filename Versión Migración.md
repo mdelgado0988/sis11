@@ -79,3 +79,13 @@ El archivo local `cadena/sysKeys.js` no se sincronizó ni se incluyó en el comm
 
 - `cmdDocumentoRamoTecnicoDTO` y `cmdGenertFormatoEmdoso` tienen cambios locales, pero no pertenecen a la tarea de facturación electrónica y no se sincronizaron ni se incluyeron en el commit.
 - `cadena/sysKeys.js` no se sincronizó ni se incluyó porque contiene secretos y API keys.
+
+## Nueva sincronización de comandos — 24 de diciembre de 2026
+
+- Comandos actualizados: `cmdDocumentoRamoTecnicoDTO` → UAT ID `762`, DEV ID `782`; `cmdGenertFormatoEmdoso` → UAT ID `722`, DEV ID `740`.
+- Comando creado: `cmdSyncIssuedPolicyStepMSN62` → UAT ID `993`, DEV ID `1015`.
+- `cmdDocumentoRamoTecnicoDTO` incorpora los ajustes de documentos CAR, incluyendo corredor, orden de coberturas y datos de endosos.
+- `cmdGenertFormatoEmdoso` incorpora la licencia del corredor nuevo en documentos de endoso CAR.
+- `cmdSyncIssuedPolicyStepMSN62` lleva al flujo de una póliza emitida al paso `Activa` cuando corresponde, sin volver a emitirla.
+- No se detectaron vistas ni formularios modificados en esta tanda.
+- Verificación: los tres comandos coincidieron con sus archivos locales mediante longitud y hash SHA-256.

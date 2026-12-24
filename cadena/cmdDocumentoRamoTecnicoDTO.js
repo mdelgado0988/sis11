@@ -16,6 +16,7 @@
   *@Changes: MSN-000314 - ramo 96: sin plan de pagos (oferta), las cuotas siguen la «Duración del pago» personalizada, como el plan del convenio.
   *@Changes: MSN-000002 - CAR: la oferta y la póliza listan las coberturas en el orden del producto (Coverages[].number y, a igual número, la posición en la lista) en vez de por nombre. Los demás productos no cambian.
   *@Changes: MSN-000010 - CAR: el Endoso 004 imprime el período de mantenimiento en meses (EDS004_<cobertura>_Meses, de Parametro1 desde y Parametro2 hasta; una fracción de mes cuenta como mes), el Endoso 005 las semanas sin decimales, y FechaLetras ("02 de julio de 2026") para el Endoso 200 Acreedor Hipotecario. En EndososOferta, un endoso cuya condición no depende de una cobertura (el 200) sale con su propio nombre, sin parámetros y al final.
+  *@Changes: AXX-17610 - CAR: la póliza y la oferta imprimen el corredor con su licencia («Nº Lic.», campo «Licencia de corredor» del contacto), igual que Automóvil.
 */
 
 const policyId = context.policyId;
@@ -147,6 +148,9 @@ resultado.insuredName = insured.FullName;
 //Datos del corredor
 resultado.Corredor = getNombreCompleto(seller);
 resultado.Corredor = resultado.Corredor == "" ? "No Tiene" : resultado.Corredor;
+// AXX-17610: en CAR, nombre y licencia del corredor (esOfertaCompleta = producto CAR).
+const licenciaCorredor = esOfertaCompleta ? getLicenciaCorredor(seller) : "";
+if (licenciaCorredor) resultado.Corredor = `${resultado.Corredor}  Nº Lic. ${licenciaCorredor}`;
 
 //Datos del cesionario
 resultado.Acreedor = getNombreCompleto(acreedor);
@@ -631,6 +635,23 @@ function mapearTablaConfig(data) {
 
 function vEqual(value) {
   return String(value || '').trim().toUpperCase()
+}
+
+// AXX-17610: campo «Licencia de corredor» (licenciaCorredor) de los formularios del contacto, sin el «Lic.»/«N°» que traiga adelante.
+function getLicenciaCorredor(contact) {
+  const leer = valor => {
+    try { return typeof valor === 'string' ? JSON.parse(valor) : valor; } catch (e) { return null; }
+  };
+  for (const formulario of Object.values(leer(contact?.jCustomForms) || {})) {
+    const campos = leer(formulario);
+    const campo = Array.isArray(campos) ? campos.find(x => x?.name === 'licenciaCorredor') : null;
+    if (!campo) continue;
+    return String((Array.isArray(campo.userData) ? campo.userData.join(' ') : campo.userData) ?? '').trim()
+      .replace(/^lic(?:encia)?\.?\s*/i, '')
+      .replace(/^(?:n\s*[°º]|nro\.?|no\.|n\.)\s*/i, '')
+      .trim();
+  }
+  return '';
 }
 
 function getNombreCompleto(contact) {
