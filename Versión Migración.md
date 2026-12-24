@@ -62,3 +62,20 @@ El archivo local `cadena/sysKeys.js` no se sincronizó ni se incluyó en el comm
 - `ProceedOrderEndorsement` envía los términos de vigencia de las coberturas A y D para que el documento muestre por separado la vigencia principal y el mantenimiento.
 - No se detectaron formularios modificados en esta tanda.
 - Verificación: los tres elementos coincidieron con los archivos locales mediante longitud y hash SHA-256.
+
+## Nueva sincronización de facturación electrónica — 24 de diciembre de 2026
+
+- Comando actualizado: `cmdFacturacionElectronicaInterconexion` → UAT ID `991`, DEV ID `1007`.
+- Comando creado: `cmdCargaFacturacionElectronica` → UAT ID `992`, DEV ID `1014`.
+- Vista creada: `FacturacionElectronica` → UAT ID `95`, DEV ID `97`.
+- Import creado: `CargaFacturacionElectronica` → UAT ID `93`, DEV ID `92`.
+- El import conserva sus 29 mapeos y apunta al comando emisor de DEV `cmdFacturacionElectronicaInterconexion` (ID `1007`).
+- Contador creado: `FACTURA-ELECTRONICA`, con `digits = 10` y `last = 0`.
+- No se modificó la configuración del menú ni se trasladaron cargas existentes.
+- No se detectaron formularios modificados en esta tanda.
+- Verificación: los comandos y la vista coincidieron con sus archivos locales mediante longitud y hash SHA-256; el import y el contador fueron verificados por contenido y referencias.
+
+### Exclusiones de esta tanda
+
+- `cmdDocumentoRamoTecnicoDTO` y `cmdGenertFormatoEmdoso` tienen cambios locales, pero no pertenecen a la tarea de facturación electrónica y no se sincronizaron ni se incluyeron en el commit.
+- `cadena/sysKeys.js` no se sincronizó ni se incluyó porque contiene secretos y API keys.
